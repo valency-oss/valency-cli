@@ -79,7 +79,6 @@ pub enum SkillCommand {
     },
 }
 
-/// A failure the CLI reports itself.
 #[derive(Debug)]
 pub enum CliError {
     NotImplemented(&'static str),

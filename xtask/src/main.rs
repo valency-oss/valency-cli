@@ -80,8 +80,9 @@ fn gen_wire(doc: &Value, roots: &[String]) -> Result<String> {
 /// Rewrites the two FastAPI idioms typify 0.8 gets wrong, in every schema below a component.
 ///
 /// Pydantic titles each field after its name, and typify names an inline type by its title, so
-/// two different `role` enums become one `Role` and generation fails. Without the title, typify
-/// names it after its parent and field (`AncillaryItemInputRole`).
+/// two different `role` enums merge into one `Role` that keeps one set of values, and generation
+/// fails if the other's default is not among them. Without the title, typify names it after its
+/// parent and field (`AncillaryItemInputRole`).
 ///
 /// typify drops `const` when the schema also has `type`, so `Literal["pending"]` becomes any
 /// string. A one-value `enum` keeps it, and makes a discriminated union check its tag.
