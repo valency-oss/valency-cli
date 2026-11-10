@@ -62,7 +62,7 @@ fn gen_wire(doc: &Value, roots: &[String]) -> Result<String> {
         collect_refs(schema, &mut pending);
         let mut schema = schema.clone();
         if let Value::Object(map) = &mut schema {
-            normalize_below(map);
+            normalize_object(map);
         }
         picked.insert(name, schema);
     }
@@ -77,12 +77,12 @@ fn gen_wire(doc: &Value, roots: &[String]) -> Result<String> {
     Ok(prettyplease::unparse(&syn::parse2(space.to_stream())?))
 }
 
-/// Rewrites the two FastAPI idioms typify 0.8 gets wrong, in every schema below a component.
+/// Rewrites the two FastAPI idioms typify 0.8 gets wrong.
 ///
 /// Pydantic titles each field after its name, and typify names an inline type by its title, so
 /// two different `role` enums merge into one `Role` that keeps one set of values, and generation
-/// fails if the other's default is not among them. Without the title, typify names it after its
-/// parent and field (`AncillaryItemInputRole`).
+/// fails if the other's default is not among them. Below a component the title goes, and typify
+/// names the type after its parent and field (`AncillaryItemInputRole`).
 ///
 /// typify drops `const` when the schema also has `type`, so `Literal["pending"]` becomes any
 /// string. A one-value `enum` keeps it, and makes a discriminated union check its tag.
@@ -90,17 +90,17 @@ fn normalize(schema: &mut Value) {
     match schema {
         Value::Object(map) => {
             map.remove("title");
-            if let Some(value) = map.remove("const") {
-                map.insert("enum".to_owned(), Value::Array(vec![value]));
-            }
-            normalize_below(map);
+            normalize_object(map);
         }
         Value::Array(items) => items.iter_mut().for_each(normalize),
         _ => {}
     }
 }
 
-fn normalize_below(schema: &mut Map<String, Value>) {
+fn normalize_object(schema: &mut Map<String, Value>) {
+    if let Some(value) = schema.remove("const") {
+        schema.insert("enum".to_owned(), Value::Array(vec![value]));
+    }
     for (key, value) in schema.iter_mut() {
         match key.as_str() {
             "properties" | "$defs" => {
@@ -141,11 +141,13 @@ mod tests {
         let doc = json!({ "components": { "schemas": {
             "Member": { "type": "object", "title": "Member", "required": ["role"],
                 "properties": { "role": role(&["VIEWER", "EDITOR"]) } },
+            "Tag": { "type": "string", "const": "pending", "title": "Tag" },
             "Item": { "type": "object", "title": "Item", "required": ["role"], "properties": {
                 "role": role(&["code", "data"]),
                 "state": { "type": "string", "const": "pending", "title": "State", "default": "pending" },
                 "title": { "type": "string", "title": "Title" },
                 "member": { "$ref": "#/components/schemas/Member" },
+                "tag": { "$ref": "#/components/schemas/Tag" },
             } },
         } } });
 
@@ -155,6 +157,7 @@ mod tests {
         assert!(out.contains("pub enum MemberRole"), "{out}");
         assert!(out.contains("pub enum ItemRole"), "{out}");
         assert!(out.contains("pub state: ItemState"), "{out}");
+        assert!(out.contains("pub enum Tag"), "{out}");
         assert!(
             out.contains("pub title: ::std::option::Option<::std::string::String>"),
             "{out}"
