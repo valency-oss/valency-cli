@@ -1,0 +1,20 @@
+[package]
+name = "valency"
+version = "0.1.0-dev"
+edition = "2024"
+description = "Submit papers to Valency Hub from the folder they live in"
+license = "MIT"
+repository = "https://github.com/valency-oss/valency-cli"
+publish = false
+
+[workspace]
+members = ["xtask"]
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+humantime = "2.4"
+serde_json = "1"
+
+[dev-dependencies]
+assert_cmd = "2.2"
+predicates = "3"
