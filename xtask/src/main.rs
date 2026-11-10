@@ -127,3 +127,36 @@ fn collect_refs(value: &Value, out: &mut Vec<String>) {
         _ => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn rewrites_fastapi_idioms() {
+        let role = |values: &[&str]| json!({ "type": "string", "enum": values, "title": "Role" });
+        let doc = json!({ "components": { "schemas": {
+            "Member": { "type": "object", "title": "Member", "required": ["role"],
+                "properties": { "role": role(&["VIEWER", "EDITOR"]) } },
+            "Item": { "type": "object", "title": "Item", "required": ["role"], "properties": {
+                "role": role(&["code", "data"]),
+                "state": { "type": "string", "const": "pending", "title": "State", "default": "pending" },
+                "title": { "type": "string", "title": "Title" },
+                "member": { "$ref": "#/components/schemas/Member" },
+            } },
+        } } });
+
+        let out = gen_wire(&doc, &["Item".to_owned()]).unwrap();
+
+        assert!(out.contains("pub struct Member"), "{out}");
+        assert!(out.contains("pub enum MemberRole"), "{out}");
+        assert!(out.contains("pub enum ItemRole"), "{out}");
+        assert!(out.contains("pub state: ItemState"), "{out}");
+        assert!(
+            out.contains("pub title: ::std::option::Option<::std::string::String>"),
+            "{out}"
+        );
+    }
+}
