@@ -7,6 +7,14 @@ license = "MIT"
 repository = "https://github.com/valency-oss/valency-cli"
 publish = false
 
+[package.metadata.dist]
+dist = true
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"
+
 [workspace]
 members = ["xtask"]
 
