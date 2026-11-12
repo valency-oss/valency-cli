@@ -15,7 +15,7 @@ The CLI is not usable yet: every command answers `not implemented yet` and exits
 macOS and Linux:
 
 ```sh
-curl -LsSf https://hub.valency.io/install.sh | sh
+curl -fsSL https://hub.valency.io/install.sh | sh
 ```
 
 Windows (PowerShell):
@@ -28,7 +28,7 @@ The installer puts `valency` in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Wi
 folder to your `PATH`. Open a new terminal, then run `valency --version`.
 
 - To install a specific version, use the installer from its release:
-  `curl -LsSf https://github.com/valency-oss/valency-cli/releases/download/vX.Y.Z/valency-installer.sh | sh`.
+  `curl -fsSL https://github.com/valency-oss/valency-cli/releases/download/vX.Y.Z/valency-installer.sh | sh`.
 - To install somewhere else, set `VALENCY_INSTALL_DIR`. To leave your shell profiles unchanged, set
   `VALENCY_NO_MODIFY_PATH=1`.
 - To update, run the install command again.
