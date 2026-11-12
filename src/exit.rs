@@ -26,7 +26,7 @@ impl From<Exit> for ExitCode {
 impl From<&CliError> for Exit {
     fn from(err: &CliError) -> Self {
         match err {
-            CliError::NotImplemented(_) => Exit::Error,
+            CliError::NotImplemented(_) | CliError::Pack(_) => Exit::Error,
         }
     }
 }

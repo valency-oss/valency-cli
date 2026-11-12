@@ -3,12 +3,14 @@
     expect(dead_code, reason = "init and submit are its callers")
 )]
 mod answers;
+mod archive;
 #[expect(
     dead_code,
     reason = "init is its caller; tests never open the real book"
 )]
 mod authors_book;
 mod cli;
+mod commands;
 mod exit;
 #[cfg_attr(
     not(test),
