@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -162,7 +163,7 @@ pub fn pack(root: &Path) -> Result<Packed, PackError> {
                 continue;
             }
             let is_dir = child.file_type().map_err(read_err)?.is_dir();
-            let reason = if child.file_name().as_encoded_bytes().starts_with(b".") {
+            let reason = if is_dot_file(&child.file_name()) {
                 Reason::Hidden
             } else {
                 Reason::Ignored
@@ -206,7 +207,13 @@ fn walk_reading_only_the_folders_ignore_files(root: &Path) -> ignore::Walk {
         .add_custom_ignore_filename(".valencyignore")
         .follow_links(false)
         .sort_by_file_path(Ord::cmp)
+        // hidden(true) yields to a whitelist match, so `!*/` would let .git/ and .venv/ back in.
+        .filter_entry(|entry| entry.depth() == 0 || !is_dot_file(entry.file_name()))
         .build()
+}
+
+fn is_dot_file(name: &OsStr) -> bool {
+    name.as_encoded_bytes().starts_with(b".")
 }
 
 fn archive_path(rel: &Path) -> Result<String, PackError> {

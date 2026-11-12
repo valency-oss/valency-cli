@@ -131,6 +131,27 @@ fn gitignore_applies_without_git_and_parents_do_not() {
 }
 
 #[test]
+fn a_whitelist_pattern_does_not_bring_hidden_files_back() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write(root, ".gitignore", "*\n!*/\n!*.tex\n!.env\n");
+    write(root, "paper.tex", "x");
+    write(root, ".env", "SECRET=1");
+    write(root, ".venv/lib/x.tex", "x");
+
+    let packed = pack(root).unwrap();
+    assert_eq!(paths(&packed), ["paper.tex"]);
+    assert_eq!(
+        skipped(&packed),
+        [
+            (".env", Reason::Hidden),
+            (".gitignore", Reason::Hidden),
+            (".venv/", Reason::Hidden),
+        ]
+    );
+}
+
+#[test]
 fn only_the_top_level_valency_toml_is_left_out() {
     let dir = paper_with_untracked_files();
     write(dir.path(), "sections/valency.toml", "x");
