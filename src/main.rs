@@ -1,5 +1,20 @@
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "init and submit are its callers")
+)]
+mod answers;
+#[expect(
+    dead_code,
+    reason = "init is its caller; tests never open the real book"
+)]
+mod authors_book;
 mod cli;
 mod exit;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "init and submit are its callers")
+)]
+mod valency_toml;
 
 use std::process::ExitCode;
 

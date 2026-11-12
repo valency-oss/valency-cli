@@ -1,0 +1,643 @@
+//! The answers to Hub's submission questions: the schema of `valency.toml`.
+//!
+//! The types reject only what is structurally wrong. Hub's `check` owns every
+//! rule that needs reference data or policy, such as which licenses exist or
+//! that each co-author has an email.
+
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answers {
+    pub schema_version: SchemaVersion,
+    pub license: LicenseId,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<RelatedIdentifier>,
+    pub fields: Fields,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<String>,
+    pub authors: Vec<Author>,
+    pub ai: AiUse,
+    pub ancillary: Ancillary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#abstract: Option<String>,
+    pub attested: Attested,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub: Option<HubPointer>,
+}
+
+/// Deserializes only from `1`, the one version this CLI writes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SchemaVersion;
+
+impl SchemaVersion {
+    const CURRENT: u32 = 1;
+}
+
+impl Serialize for SchemaVersion {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u32(Self::CURRENT)
+    }
+}
+
+impl<'de> Deserialize<'de> for SchemaVersion {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match u32::deserialize(deserializer)? {
+            Self::CURRENT => Ok(SchemaVersion),
+            other => Err(serde::de::Error::custom(format!(
+                "schema_version {other} is not one this valency understands (it writes {}); \
+                 update valency",
+                Self::CURRENT
+            ))),
+        }
+    }
+}
+
+/// An SPDX id from `valency reference`, such as `CC-BY-4.0`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct LicenseId(pub String);
+
+/// Another record of this paper, such as a preprint's DOI.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RelatedIdentifier {
+    pub scheme: IdentifierScheme,
+    pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation: Option<Relation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attested_relation: Option<AttestedRelation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IdentifierScheme {
+    Doi,
+    Url,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Relation {
+    IsVersionOf,
+    IsPreprintOf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[expect(clippy::enum_variant_names, reason = "DataCite's relation type names")]
+pub enum AttestedRelation {
+    IsVersionOf,
+    IsPreprintOf,
+    IsIdenticalTo,
+}
+
+/// Field and topic slugs from `valency reference`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fields {
+    pub primary: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secondary: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub topics: Vec<String>,
+}
+
+/// One byline entry. Order in the file is the byline order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "AuthorRepr", into = "AuthorRepr")]
+pub enum Author {
+    Person(Person),
+    Organization { organization: OrgId },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Person {
+    pub given_names: String,
+    pub family_name: Option<String>,
+    /// How the byline prints the name; Hub uses "given family" without it.
+    pub appears_as: Option<String>,
+    pub email: Option<Email>,
+    pub orcid: Option<Orcid>,
+    /// The submitter.
+    pub me: bool,
+    pub affiliations: Vec<Affiliation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Affiliation {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+}
+
+/// An organization's public identifier, `O_` and eight characters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct OrgId(pub String);
+
+/// One flat table, so an unknown key gets serde's "unknown field" error, which
+/// an untagged enum would swallow.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuthorRepr {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    given_names: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    family_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    appears_as: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    email: Option<Email>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    orcid: Option<Orcid>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    me: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    affiliations: Vec<Affiliation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    organization: Option<OrgId>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+impl TryFrom<AuthorRepr> for Author {
+    type Error = String;
+
+    fn try_from(repr: AuthorRepr) -> Result<Self, String> {
+        let AuthorRepr {
+            given_names,
+            family_name,
+            appears_as,
+            email,
+            orcid,
+            me,
+            affiliations,
+            organization,
+        } = repr;
+        if let Some(organization) = organization {
+            let has_person_keys = given_names.is_some()
+                || family_name.is_some()
+                || appears_as.is_some()
+                || email.is_some()
+                || orcid.is_some()
+                || me
+                || !affiliations.is_empty();
+            if has_person_keys {
+                return Err("an author with `organization` takes no other keys; \
+                            give a person their own [[authors]] entry"
+                    .into());
+            }
+            return Ok(Author::Organization { organization });
+        }
+        let Some(given_names) = given_names else {
+            return Err(
+                "an author needs `given_names`, or `organization` for an organization".into(),
+            );
+        };
+        Ok(Author::Person(Person {
+            given_names,
+            family_name,
+            appears_as,
+            email,
+            orcid,
+            me,
+            affiliations,
+        }))
+    }
+}
+
+impl From<Author> for AuthorRepr {
+    fn from(author: Author) -> Self {
+        match author {
+            Author::Person(person) => AuthorRepr {
+                given_names: Some(person.given_names),
+                family_name: person.family_name,
+                appears_as: person.appears_as,
+                email: person.email,
+                orcid: person.orcid,
+                me: person.me,
+                affiliations: person.affiliations,
+                organization: None,
+            },
+            Author::Organization { organization } => AuthorRepr {
+                given_names: None,
+                family_name: None,
+                appears_as: None,
+                email: None,
+                orcid: None,
+                me: false,
+                affiliations: Vec::new(),
+                organization: Some(organization),
+            },
+        }
+    }
+}
+
+/// An address with one `@` between a non-empty local part and domain, and no
+/// whitespace. Hub decides whether it is deliverable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Email(String);
+
+impl Email {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for Email {
+    type Err = String;
+
+    fn from_str(raw: &str) -> Result<Self, String> {
+        let value = raw.trim();
+        let well_formed = match value.split_once('@') {
+            Some((local, domain)) => {
+                !local.is_empty()
+                    && !domain.is_empty()
+                    && !domain.contains('@')
+                    && !value.chars().any(|c| c.is_whitespace() || c.is_control())
+            }
+            None => false,
+        };
+        if well_formed {
+            Ok(Email(value.to_owned()))
+        } else {
+            Err(format!("{raw:?} is not an email address"))
+        }
+    }
+}
+
+impl TryFrom<String> for Email {
+    type Error = String;
+
+    fn try_from(raw: String) -> Result<Self, String> {
+        raw.parse()
+    }
+}
+
+impl From<Email> for String {
+    fn from(email: Email) -> Self {
+        email.0
+    }
+}
+
+/// An ORCID iD in its canonical bare form, `0000-0002-1825-0097`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Orcid(String);
+
+impl Orcid {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Accepts what Hub accepts: the bare form or the `orcid.org/` URL (with or
+/// without `http(s)://` and `www.`), surrounding whitespace, one trailing `/`
+/// and a lowercase `x` check character.
+impl FromStr for Orcid {
+    type Err = String;
+
+    fn from_str(raw: &str) -> Result<Self, String> {
+        let mut value = raw.trim();
+        for prefix in ["https://", "http://"] {
+            if let Some(rest) = strip_prefix_ignore_case(value, prefix) {
+                value = rest;
+                break;
+            }
+        }
+        if let Some(rest) = strip_prefix_ignore_case(value, "www.") {
+            value = rest;
+        }
+        if let Some(rest) = strip_prefix_ignore_case(value, "orcid.org/") {
+            value = rest;
+        }
+        let value = value.strip_suffix('/').unwrap_or(value);
+        let canonical = match value.strip_suffix('x') {
+            Some(base) => format!("{base}X"),
+            None => value.to_owned(),
+        };
+        if is_valid_orcid(&canonical) {
+            Ok(Orcid(canonical))
+        } else {
+            Err(format!(
+                "{raw:?} is not a valid ORCID iD. An ORCID iD looks like 0000-0002-1825-0097, \
+                 and its last character is a check digit"
+            ))
+        }
+    }
+}
+
+fn strip_prefix_ignore_case<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = value.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &value[prefix.len()..])
+}
+
+/// Four hyphenated groups of four, the last character an ISO 7064 MOD 11-2
+/// check over the first fifteen digits (`X` for 10).
+fn is_valid_orcid(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let shaped = bytes.len() == 19
+        && bytes.iter().enumerate().all(|(i, &b)| match i {
+            4 | 9 | 14 => b == b'-',
+            18 => b.is_ascii_digit() || b == b'X',
+            _ => b.is_ascii_digit(),
+        });
+    if !shaped {
+        return false;
+    }
+    let digits: Vec<u32> = bytes
+        .iter()
+        .filter(|b| b.is_ascii_digit())
+        .take(15)
+        .map(|b| u32::from(b - b'0'))
+        .collect();
+    let total = digits.iter().fold(0, |total, digit| (total + digit) * 2);
+    let check = match (12 - total % 11) % 11 {
+        10 => b'X',
+        n => b'0' + n as u8,
+    };
+    bytes[18] == check
+}
+
+impl TryFrom<String> for Orcid {
+    type Error = String;
+
+    fn try_from(raw: String) -> Result<Self, String> {
+        raw.parse()
+    }
+}
+
+impl From<Orcid> for String {
+    fn from(orcid: Orcid) -> Self {
+        orcid.0
+    }
+}
+
+/// How AI was used: exactly one of `none = true` or a list of contributors.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "AiUseRepr", into = "AiUseRepr")]
+pub enum AiUse {
+    None,
+    Contributors(Vec<MachineContributor>),
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AiUseRepr {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    none: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    contributors: Vec<MachineContributor>,
+}
+
+impl TryFrom<AiUseRepr> for AiUse {
+    type Error = &'static str;
+
+    fn try_from(repr: AiUseRepr) -> Result<Self, &'static str> {
+        match (repr.none.unwrap_or(false), repr.contributors.is_empty()) {
+            (true, true) => Ok(AiUse::None),
+            (false, false) => Ok(AiUse::Contributors(repr.contributors)),
+            (true, false) => Err("[ai] takes `none = true` or [[ai.contributors]], not both"),
+            (false, true) => Err("[ai] needs `none = true` or at least one [[ai.contributors]]"),
+        }
+    }
+}
+
+impl From<AiUse> for AiUseRepr {
+    fn from(ai: AiUse) -> Self {
+        match ai {
+            AiUse::None => AiUseRepr {
+                none: Some(true),
+                contributors: Vec::new(),
+            },
+            AiUse::Contributors(contributors) => AiUseRepr {
+                none: None,
+                contributors,
+            },
+        }
+    }
+}
+
+/// One AI contributor, as Hub's finalize takes it: keep one the work already
+/// credits (`author_id`) or add one from a catalog template (`template_id`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MachineContributor {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub component_ids: Vec<String>,
+    pub credit_roles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribution_level: Option<AttributionLevel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AttributionLevel {
+    Author,
+    Collaborator,
+}
+
+/// The code, data, formal proofs and ASTRA workflows behind the paper.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ancillary {
+    pub answer: AncillaryAnswer,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<AncillaryItem>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AncillaryAnswer {
+    Yes,
+    No,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AncillaryItem {
+    pub role: AncillaryRole,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof_system: Option<ProofSystem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AncillaryRole {
+    FormalProof,
+    FormalProofRegistry,
+    Astra,
+    ProofLink,
+    Code,
+    Data,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProofSystem {
+    Lean4,
+    Bend2,
+}
+
+/// The attestation "I am an author of this work and have the right to submit
+/// it". Deserializes only from `true`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Attested;
+
+impl Serialize for Attested {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bool(true)
+    }
+}
+
+impl<'de> Deserialize<'de> for Attested {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if bool::deserialize(deserializer)? {
+            Ok(Attested)
+        } else {
+            Err(serde::de::Error::custom(
+                "set `attested = true` to confirm you are an author of this work \
+                 and have the right to submit it",
+            ))
+        }
+    }
+}
+
+/// Where this folder's paper is on Hub. `valency submit` writes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HubPointer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submission: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<String>,
+}
+
+impl fmt::Display for Orcid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl fmt::Display for Email {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn orcid_accepts_a_valid_check_digit() {
+        let orcid: Orcid = "0000-0002-1825-0097".parse().unwrap();
+        assert_eq!(orcid.as_str(), "0000-0002-1825-0097");
+    }
+
+    #[test]
+    fn orcid_refuses_a_bad_check_digit() {
+        let err = "0000-0002-1825-0098".parse::<Orcid>().unwrap_err();
+        assert!(err.contains("check digit"), "{err}");
+    }
+
+    #[test]
+    fn orcid_strips_the_url_and_uppercases_x() {
+        let orcid: Orcid = " https://orcid.org/0000-0002-9079-593x/ ".parse().unwrap();
+        assert_eq!(orcid.as_str(), "0000-0002-9079-593X");
+        let orcid: Orcid = "www.ORCID.org/0000-0002-1825-0097".parse().unwrap();
+        assert_eq!(orcid.as_str(), "0000-0002-1825-0097");
+    }
+
+    #[test]
+    fn orcid_refuses_the_wrong_shape() {
+        for raw in [
+            "0000000218250097",
+            "0000-0002-1825-009",
+            "０000-0002-1825-0097",
+            "",
+        ] {
+            assert!(raw.parse::<Orcid>().is_err(), "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn email_needs_one_at_and_no_spaces() {
+        assert_eq!(
+            Email::from_str(" ada@example.edu ").unwrap().as_str(),
+            "ada@example.edu"
+        );
+        for raw in [
+            "ada",
+            "@example.edu",
+            "ada@",
+            "a@b@c",
+            "ada lovelace@example.edu",
+        ] {
+            assert!(raw.parse::<Email>().is_err(), "{raw:?}");
+        }
+    }
+
+    fn answers_with_ai(ai: &str) -> Result<Answers, toml::de::Error> {
+        toml::from_str(&format!(
+            r#"
+            schema_version = 1
+            license = "CC-BY-4.0"
+            attested = true
+            [fields]
+            primary = "oceanography"
+            [[authors]]
+            given_names = "Ada"
+            [ancillary]
+            answer = "no"
+            {ai}
+            "#
+        ))
+    }
+
+    #[test]
+    fn answers_ai_none_and_contributors_are_exclusive() {
+        let both = "[ai]\nnone = true\n[[ai.contributors]]\ntemplate_id = \"t\"\ncredit_roles = []";
+        let err = answers_with_ai(both).unwrap_err();
+        assert!(err.message().contains("not both"), "{err}");
+
+        let neither = "[ai]";
+        let err = answers_with_ai(neither).unwrap_err();
+        assert!(err.message().contains("at least one"), "{err}");
+
+        let none = answers_with_ai("[ai]\nnone = true").unwrap();
+        assert_eq!(none.ai, AiUse::None);
+    }
+
+    #[test]
+    fn answers_author_is_a_person_or_an_organization() {
+        let mixed =
+            "[ai]\nnone = true\n[[authors]]\norganization = \"O_7f3k2m9q\"\nemail = \"x@y.z\"";
+        let err = answers_with_ai(mixed).unwrap_err();
+        assert!(err.message().contains("takes no other keys"), "{err}");
+    }
+}
