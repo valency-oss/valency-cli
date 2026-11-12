@@ -1,4 +1,3 @@
-// The crate is a binary, so the test compiles the module from its source.
 #[path = "../src/archive.rs"]
 #[allow(dead_code)]
 mod archive;
@@ -12,8 +11,6 @@ use archive::{PackError, Reason, pack};
 use sha2::Digest;
 use tempfile::TempDir;
 
-/// The SHA-256 of `tests/fixtures/paper` packed. If a dependency upgrade changes it, every
-/// unchanged folder looks new to Hub; find out why before you update it.
 const GOLDEN: &str = "250c0ee56986a09f41fa374219493674fb8d4cdf8eea6442186b529c176f310d";
 
 const INCLUDED: [&str; 4] = [
@@ -23,9 +20,7 @@ const INCLUDED: [&str; 4] = [
     "sections/intro.tex",
 ];
 
-/// The fixture plus what the repository can't hold: build output, a secret, valency.toml and
-/// symlinks.
-fn paper() -> TempDir {
+fn paper_with_untracked_files() -> TempDir {
     let dir = TempDir::new().unwrap();
     copy_dir(Path::new("tests/fixtures/paper"), dir.path());
     let root = dir.path();
@@ -75,15 +70,20 @@ fn skipped(packed: &archive::Packed) -> Vec<(&str, Reason)> {
 
 #[test]
 fn golden_sha256() {
-    let dir = paper();
+    let dir = paper_with_untracked_files();
     let packed = pack(dir.path()).unwrap();
     assert_eq!(paths(&packed), INCLUDED);
-    assert_eq!(packed.sha256.to_string(), GOLDEN);
+    assert_eq!(
+        packed.sha256.to_string(),
+        GOLDEN,
+        "the archive bytes changed, so every unchanged folder would look new to Hub; \
+         find out why before you update GOLDEN"
+    );
 }
 
 #[test]
 fn touching_every_file_keeps_the_sha256() {
-    let dir = paper();
+    let dir = paper_with_untracked_files();
     let before = pack(dir.path()).unwrap().sha256;
     let later = SystemTime::now() + Duration::from_secs(3600);
     for rel in INCLUDED {
@@ -98,7 +98,7 @@ fn touching_every_file_keeps_the_sha256() {
 
 #[test]
 fn skipped_entries_say_why() {
-    let dir = paper();
+    let dir = paper_with_untracked_files();
     let packed = pack(dir.path()).unwrap();
     let mut expected = vec![
         (".env", Reason::Hidden),
@@ -132,7 +132,7 @@ fn gitignore_applies_without_git_and_parents_do_not() {
 
 #[test]
 fn only_the_top_level_valency_toml_is_left_out() {
-    let dir = paper();
+    let dir = paper_with_untracked_files();
     write(dir.path(), "sections/valency.toml", "x");
     let packed = pack(dir.path()).unwrap();
     let included = paths(&packed);
@@ -144,7 +144,7 @@ fn only_the_top_level_valency_toml_is_left_out() {
 #[cfg(unix)]
 #[test]
 fn a_symlink_to_a_directory_is_not_followed() {
-    let dir = paper();
+    let dir = paper_with_untracked_files();
     let packed = pack(dir.path()).unwrap();
     assert!(
         !paths(&packed)
@@ -158,7 +158,7 @@ fn a_symlink_to_a_directory_is_not_followed() {
 #[test]
 fn a_non_utf8_file_name_is_refused() {
     use std::os::unix::ffi::OsStrExt;
-    let dir = paper();
+    let dir = paper_with_untracked_files();
     let name = std::ffi::OsStr::from_bytes(b"fig\xff.png");
     fs::write(dir.path().join("figs").join(name), "x").unwrap();
     match pack(dir.path()) {
@@ -172,7 +172,7 @@ fn a_non_utf8_file_name_is_refused() {
 
 #[test]
 fn the_archive_holds_exactly_the_manifest_with_fixed_metadata() {
-    let dir = paper();
+    let dir = paper_with_untracked_files();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

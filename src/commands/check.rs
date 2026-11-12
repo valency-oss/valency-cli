@@ -18,7 +18,7 @@ fn files(packed: &Packed) -> String {
     let mut out = format!(
         "Included {count} {} ({})\n",
         if count == 1 { "file" } else { "files" },
-        size(total)
+        decimal_size(total)
     );
     for entry in &packed.manifest {
         out += &format!("  {}\n", entry.path);
@@ -34,7 +34,7 @@ fn files(packed: &Packed) -> String {
     out += &format!(
         "sha256:{} ({} archive)\n",
         packed.sha256,
-        size(packed.bytes.len() as u64)
+        decimal_size(packed.bytes.len() as u64)
     );
     out
 }
@@ -58,8 +58,7 @@ fn files_json(packed: &Packed) -> serde_json::Value {
     }})
 }
 
-/// Decimal units, as file managers show them.
-fn size(bytes: u64) -> String {
+fn decimal_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
     if bytes < 1000 {
         return format!("{bytes} B");
@@ -75,14 +74,14 @@ fn size(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::size;
+    use super::decimal_size;
 
     #[test]
     fn sizes() {
-        assert_eq!(size(0), "0 B");
-        assert_eq!(size(999), "999 B");
-        assert_eq!(size(1000), "1.0 KB");
-        assert_eq!(size(1_234_567), "1.2 MB");
-        assert_eq!(size(999_960), "1.0 MB");
+        assert_eq!(decimal_size(0), "0 B");
+        assert_eq!(decimal_size(999), "999 B");
+        assert_eq!(decimal_size(1000), "1.0 KB");
+        assert_eq!(decimal_size(1_234_567), "1.2 MB");
+        assert_eq!(decimal_size(999_960), "1.0 MB");
     }
 }

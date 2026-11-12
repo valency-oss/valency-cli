@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use flate2::{Compression, GzBuilder};
 use sha2::Digest;
 
-/// The answers file. Its contents travel in Hub's PATCH and finalize calls, not in the archive.
 const ANSWERS_FILE: &str = "valency.toml";
 
 pub struct Packed {
@@ -18,14 +17,12 @@ pub struct Packed {
 }
 
 pub struct Entry {
-    /// Relative to the folder, with `/` between components on every platform.
     pub path: String,
     pub size: u64,
     pub sha256: Sha256,
 }
 
 pub struct Skipped {
-    /// Relative to the folder; a directory ends in `/`.
     pub path: String,
     pub reason: Reason,
 }
@@ -35,8 +32,7 @@ pub enum Reason {
     Hidden,
     Ignored,
     Symlink,
-    /// A socket, FIFO or device.
-    Special,
+    NotRegular,
 }
 
 impl Reason {
@@ -45,7 +41,7 @@ impl Reason {
             Reason::Hidden => "hidden",
             Reason::Ignored => "ignored",
             Reason::Symlink => "symlink",
-            Reason::Special => "not a regular file",
+            Reason::NotRegular => "not a regular file",
         }
     }
 }
@@ -103,23 +99,8 @@ impl fmt::Display for PackError {
     }
 }
 
-/// Packs the files a researcher would commit into a tar.gz whose bytes depend only on their
-/// paths, contents and executable bits, so an unchanged folder always gets the same SHA-256.
 pub fn pack(root: &Path) -> Result<Packed, PackError> {
-    // Nothing outside the folder decides what is in it: no global or parent gitignore, no
-    // .git/info/exclude, no ripgrep .ignore.
-    let walk = ignore::WalkBuilder::new(root)
-        .hidden(true)
-        .parents(false)
-        .ignore(false)
-        .git_ignore(true)
-        .require_git(false)
-        .git_global(false)
-        .git_exclude(false)
-        .add_custom_ignore_filename(".valencyignore")
-        .follow_links(false)
-        .sort_by_file_path(Ord::cmp)
-        .build();
+    let walk = walk_reading_only_the_folders_ignore_files(root);
     let gz = GzBuilder::new()
         .mtime(0)
         .operating_system(255)
@@ -143,7 +124,7 @@ pub fn pack(root: &Path) -> Result<Packed, PackError> {
         } else if file_type.is_symlink() {
             skipped.push((rel.to_path_buf(), Reason::Symlink, false));
         } else if !file_type.is_file() {
-            skipped.push((rel.to_path_buf(), Reason::Special, false));
+            skipped.push((rel.to_path_buf(), Reason::NotRegular, false));
         } else if rel != Path::new(ANSWERS_FILE) {
             let name = archive_path(rel)?;
             let read_err = |source| PackError::Read {
@@ -169,8 +150,6 @@ pub fn pack(root: &Path) -> Result<Packed, PackError> {
         }
     }
 
-    // The walk drops hidden and ignored entries without a word, so they are what is left in
-    // each directory it entered.
     for dir in &dirs {
         let read_err = |source| PackError::Read {
             path: dir.strip_prefix(root).unwrap_or(dir).to_path_buf(),
@@ -213,6 +192,21 @@ pub fn pack(root: &Path) -> Result<Packed, PackError> {
         manifest,
         skipped,
     })
+}
+
+fn walk_reading_only_the_folders_ignore_files(root: &Path) -> ignore::Walk {
+    ignore::WalkBuilder::new(root)
+        .hidden(true)
+        .parents(false)
+        .ignore(false)
+        .git_ignore(true)
+        .require_git(false)
+        .git_global(false)
+        .git_exclude(false)
+        .add_custom_ignore_filename(".valencyignore")
+        .follow_links(false)
+        .sort_by_file_path(Ord::cmp)
+        .build()
 }
 
 fn archive_path(rel: &Path) -> Result<String, PackError> {
