@@ -138,22 +138,22 @@ impl fmt::Display for PackError {
             PackError::FileTooLarge { path, size, limit } => write!(
                 f,
                 "{} is {size} bytes, over Hub's limit of {limit} bytes per file; \
-                 list it in .valencyignore if the paper does not need it",
+                 list it in .hubignore if the paper does not need it",
                 path.display()
             ),
             PackError::ArchiveTooLarge { limit } => write!(
                 f,
                 "the archive is over Hub's limit of {limit} bytes; list large files the paper \
-                 does not need in .valencyignore"
+                 does not need in .hubignore"
             ),
             PackError::TooManyFiles { kind, limit } => write!(
                 f,
                 "the folder has more than {limit} {kind} to pack, Hub's limit; run valency in the \
-                 paper's folder, or list what the paper does not need in .valencyignore"
+                 paper's folder, or list what the paper does not need in .hubignore"
             ),
             PackError::NonUtf8 { path } => write!(
                 f,
-                "{}: the file name is not valid UTF-8; rename it, or list it in .valencyignore",
+                "{}: the file name is not valid UTF-8; rename it, or list it in .hubignore",
                 path.display()
             ),
         }
@@ -404,7 +404,7 @@ fn walk_reading_only_the_folders_ignore_files(root: &Path) -> ignore::Walk {
         .require_git(false)
         .git_global(false)
         .git_exclude(false)
-        .add_custom_ignore_filename(".valencyignore")
+        .add_custom_ignore_filename(".hubignore")
         .follow_links(false)
         // hidden(true) yields to a whitelist match, so `!*/` would let .git/ and .venv/ back in.
         .filter_entry(|entry| entry.depth() == 0 || !is_dot_file(entry.file_name()))

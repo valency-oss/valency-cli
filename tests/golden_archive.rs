@@ -103,7 +103,7 @@ fn skipped_entries_say_why() {
     let mut expected = vec![
         (".env", Reason::Hidden),
         (".gitignore", Reason::Hidden),
-        (".valencyignore", Reason::Hidden),
+        (".hubignore", Reason::Hidden),
         ("build/", Reason::Ignored),
         ("main.aux", Reason::Ignored),
         ("notes/", Reason::Ignored),
@@ -270,7 +270,7 @@ fn the_answers_file_is_matched_without_case() {
 #[test]
 fn an_unparsable_ignore_file_stops_the_pack() {
     for (rel, pattern) in [
-        (".valencyignore", "drafts/*.{aux\n"),
+        (".hubignore", "drafts/*.{aux\n"),
         ("sections/.gitignore", "*.{aux\n"),
     ] {
         let dir = paper_with_untracked_files();
