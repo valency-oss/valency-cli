@@ -124,7 +124,7 @@ impl fmt::Display for PackError {
                 write!(f, "cannot read {}: {source}", path.display())
             }
             PackError::IgnoreFile { message } => {
-                write!(f, "cannot parse an ignore file: {message}")
+                write!(f, "cannot use an ignore file: {message}")
             }
             PackError::FileTooLarge { path, size, limit } => write!(
                 f,
