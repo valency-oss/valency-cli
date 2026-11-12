@@ -33,7 +33,9 @@ folder to your `PATH`. Open a new terminal, then run `valency --version`.
   `VALENCY_NO_MODIFY_PATH=1`.
 - To update, run the install command again.
 - To uninstall, delete `~/.local/bin/valency` and `~/.config/valency/`, and remove the
-  `. "$HOME/.config/valency/env.sh"` line from your shell profiles.
+  `. "$HOME/.config/valency/env.sh"` line from your shell profiles. On Windows, delete
+  `%USERPROFILE%\.local\bin\valency.exe` and `%LOCALAPPDATA%\valency\`, and remove
+  `%USERPROFILE%\.local\bin` from your user `Path` if nothing else uses it.
 
 The shell installer checks each download against the SHA-256 recorded in the release. Every release
 archive also has a GitHub artifact attestation. To check an archive you downloaded:
@@ -92,8 +94,9 @@ cargo deny check
 Releases are built by [dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`.
 After changing that file, run `dist generate` to update `.github/workflows/release.yml`, and
 `dist plan` to list what a release would contain. To build all five targets without publishing,
-run the Release workflow from the Actions tab with the default tag `dry-run`. To publish, run it
-with the tag, for example `v0.1.0`. To run the tests on macOS and Windows, run the CI workflow
+run the Release workflow from the Actions tab with the default tag `dry-run`. To publish, set
+`version` in `Cargo.toml` to the release version on `main`, then run it with that version as the
+tag, for example `v0.1.0`. To run the tests on macOS and Windows, run the CI workflow
 from the Actions tab.
 
 `cargo xtask gen-wire --spike <openapi.json>` prints the Rust types typify generates for Hub's
