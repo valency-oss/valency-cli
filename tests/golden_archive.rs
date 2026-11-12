@@ -7,7 +7,7 @@ use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use archive::{PackError, Reason, pack};
+use archive::{Limits, PackError, Reason, pack, pack_within};
 use sha2::Digest;
 use tempfile::TempDir;
 
@@ -192,7 +192,7 @@ fn a_non_utf8_file_name_is_refused() {
 }
 
 #[test]
-fn the_archive_holds_exactly_the_manifest_with_fixed_metadata() {
+fn the_archive_holds_exactly_the_manifest_with_fixed_metadata_and_no_exec_bits() {
     let dir = paper_with_untracked_files();
     #[cfg(unix)]
     {
@@ -218,9 +218,8 @@ fn the_archive_holds_exactly_the_manifest_with_fixed_metadata() {
         let mut entry = entry.unwrap();
         let header = entry.header();
         let path = header.path().unwrap().to_str().unwrap().to_owned();
-        let want_mode = if path == "build.sh" { 0o755 } else { 0o644 };
         assert_eq!(header.entry_type(), tar::EntryType::Regular, "{path}");
-        assert_eq!(header.mode().unwrap(), want_mode, "{path}");
+        assert_eq!(header.mode().unwrap(), 0o644, "{path}");
         assert_eq!(header.mtime().unwrap(), 0, "{path}");
         assert_eq!(header.uid().unwrap(), 0, "{path}");
         assert_eq!(header.gid().unwrap(), 0, "{path}");
@@ -239,6 +238,95 @@ fn the_archive_holds_exactly_the_manifest_with_fixed_metadata() {
     let on_disk = fs::read(dir.path().join("main.tex")).unwrap();
     let main = seen.iter().find(|(p, ..)| p == "main.tex").unwrap();
     assert_eq!(main.2, hex(&sha2::Sha256::digest(&on_disk)));
+}
+
+#[test]
+fn entries_are_ordered_by_their_archive_path() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "a/b.tex", "x");
+    write(dir.path(), "a.tex", "x");
+    write(dir.path(), "a-b.tex", "x");
+    let packed = pack(dir.path()).unwrap();
+    assert_eq!(paths(&packed), ["a-b.tex", "a.tex", "a/b.tex"]);
+}
+
+#[test]
+fn the_answers_file_is_matched_without_case() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "paper.tex", "x");
+    write(dir.path(), "Valency.TOML", "version = 1\n");
+    assert_eq!(paths(&pack(dir.path()).unwrap()), ["paper.tex"]);
+}
+
+#[test]
+fn an_unparsable_ignore_file_stops_the_pack() {
+    for (rel, pattern) in [
+        (".valencyignore", "drafts/*.{aux\n"),
+        ("sections/.gitignore", "*.{aux\n"),
+    ] {
+        let dir = paper_with_untracked_files();
+        write(dir.path(), rel, pattern);
+        match pack(dir.path()) {
+            Err(err @ PackError::IgnoreFile { .. }) => {
+                assert_eq!(err.code(), "ignore_file_invalid");
+                assert!(err.to_string().contains(rel), "{err}");
+            }
+            other => panic!("{rel}: expected IgnoreFile, got {:?}", other.err()),
+        }
+    }
+}
+
+#[test]
+fn the_limits_are_hubs() {
+    assert_eq!(Limits::HUB.archive_bytes, 50 * 1024 * 1024);
+    assert_eq!(Limits::HUB.file_bytes, 100 * 1024 * 1024);
+}
+
+#[test]
+fn a_file_over_the_per_file_limit_is_refused() {
+    let dir = paper_with_untracked_files();
+    let limits = |file_bytes| Limits {
+        archive_bytes: u64::MAX,
+        file_bytes,
+    };
+    assert!(
+        pack_within(dir.path(), limits(192)).is_ok(),
+        "main.tex is 192 bytes"
+    );
+    match pack_within(dir.path(), limits(191)) {
+        Err(PackError::FileTooLarge {
+            path,
+            size: 192,
+            limit: 191,
+        }) => {
+            assert_eq!(path, Path::new("main.tex"));
+        }
+        other => panic!("expected FileTooLarge, got {:?}", other.err()),
+    }
+}
+
+#[test]
+fn an_archive_over_the_limit_is_refused_even_by_its_last_bytes() {
+    let dir = paper_with_untracked_files();
+    let size = pack(dir.path()).unwrap().bytes.len() as u64;
+    let at = |archive_bytes| {
+        pack_within(
+            dir.path(),
+            Limits {
+                archive_bytes,
+                file_bytes: u64::MAX,
+            },
+        )
+    };
+    assert_eq!(at(size).unwrap().bytes.len() as u64, size);
+    match at(size - 1) {
+        Err(PackError::ArchiveTooLarge { limit }) => assert_eq!(limit, size - 1),
+        other => panic!("expected ArchiveTooLarge, got {:?}", other.err()),
+    }
+    assert!(matches!(
+        at(64),
+        Err(PackError::ArchiveTooLarge { limit: 64 })
+    ));
 }
 
 fn hex(bytes: &[u8]) -> String {

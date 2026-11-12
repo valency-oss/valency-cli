@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
-use std::io;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use flate2::{Compression, GzBuilder};
@@ -68,11 +68,40 @@ impl fmt::Debug for Sha256 {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct Limits {
+    pub archive_bytes: u64,
+    pub file_bytes: u64,
+}
+
+impl Limits {
+    pub const HUB: Limits = Limits {
+        archive_bytes: 50 * 1024 * 1024,
+        file_bytes: 100 * 1024 * 1024,
+    };
+}
+
 #[derive(Debug)]
 pub enum PackError {
     Walk(ignore::Error),
-    Read { path: PathBuf, source: io::Error },
-    NonUtf8 { path: PathBuf },
+    IgnoreFile {
+        message: String,
+    },
+    FileTooLarge {
+        path: PathBuf,
+        size: u64,
+        limit: u64,
+    },
+    ArchiveTooLarge {
+        limit: u64,
+    },
+    Read {
+        path: PathBuf,
+        source: io::Error,
+    },
+    NonUtf8 {
+        path: PathBuf,
+    },
 }
 
 impl PackError {
@@ -80,6 +109,9 @@ impl PackError {
         match self {
             PackError::Walk(_) | PackError::Read { .. } => "folder_unreadable",
             PackError::NonUtf8 { .. } => "path_not_utf8",
+            PackError::IgnoreFile { .. } => "ignore_file_invalid",
+            PackError::FileTooLarge { .. } => "file_too_large",
+            PackError::ArchiveTooLarge { .. } => "archive_too_large",
         }
     }
 }
@@ -91,6 +123,20 @@ impl fmt::Display for PackError {
             PackError::Read { path, source } => {
                 write!(f, "cannot read {}: {source}", path.display())
             }
+            PackError::IgnoreFile { message } => {
+                write!(f, "cannot parse an ignore file: {message}")
+            }
+            PackError::FileTooLarge { path, size, limit } => write!(
+                f,
+                "{} is {size} bytes, over Hub's limit of {limit} bytes per file; \
+                 list it in .valencyignore if the paper does not need it",
+                path.display()
+            ),
+            PackError::ArchiveTooLarge { limit } => write!(
+                f,
+                "the archive is over Hub's limit of {limit} bytes; list large files the paper \
+                 does not need in .valencyignore"
+            ),
             PackError::NonUtf8 { path } => write!(
                 f,
                 "{}: the file name is not valid UTF-8; rename it, or list it in .valencyignore",
@@ -101,19 +147,22 @@ impl fmt::Display for PackError {
 }
 
 pub fn pack(root: &Path) -> Result<Packed, PackError> {
-    let walk = walk_reading_only_the_folders_ignore_files(root);
-    let gz = GzBuilder::new()
-        .mtime(0)
-        .operating_system(255)
-        .write(Vec::new(), Compression::default());
-    let mut tar = tar::Builder::new(gz);
-    let mut manifest = Vec::new();
+    pack_within(root, Limits::HUB)
+}
+
+pub fn pack_within(root: &Path, limits: Limits) -> Result<Packed, PackError> {
+    let mut files = Vec::new();
     let mut skipped = Vec::new();
     let mut walked = HashSet::new();
     let mut dirs = Vec::new();
 
-    for entry in walk {
+    for entry in walk_reading_only_the_folders_ignore_files(root) {
         let entry = entry.map_err(PackError::Walk)?;
+        if let Some(err) = entry.error() {
+            return Err(PackError::IgnoreFile {
+                message: err.to_string(),
+            });
+        }
         let path = entry.path();
         walked.insert(path.to_path_buf());
         let rel = path
@@ -123,46 +172,31 @@ pub fn pack(root: &Path) -> Result<Packed, PackError> {
         if file_type.is_dir() {
             dirs.push(path.to_path_buf());
         } else if file_type.is_symlink() {
-            skipped.push((rel.to_path_buf(), Reason::Symlink, false));
+            skipped.push((display_path(rel), Reason::Symlink, false));
         } else if !file_type.is_file() {
-            skipped.push((rel.to_path_buf(), Reason::NotRegular, false));
-        } else if rel != Path::new(ANSWERS_FILE) {
-            let name = archive_path(rel)?;
-            let read_err = |source| PackError::Read {
-                path: rel.to_path_buf(),
-                source,
-            };
-            let data = fs::read(path).map_err(read_err)?;
-            let executable = is_executable(&fs::metadata(path).map_err(read_err)?);
-            let mut header = tar::Header::new_gnu();
-            header.set_entry_type(tar::EntryType::Regular);
-            header.set_size(data.len() as u64);
-            header.set_mode(if executable { 0o755 } else { 0o644 });
-            header.set_mtime(0);
-            header.set_uid(0);
-            header.set_gid(0);
-            tar.append_data(&mut header, &name, data.as_slice())
-                .map_err(read_err)?;
-            manifest.push(Entry {
-                path: name,
-                size: data.len() as u64,
-                sha256: Sha256::of(&data),
-            });
+            skipped.push((display_path(rel), Reason::NotRegular, false));
+        } else if !is_answers_file(rel) {
+            let size = fs::symlink_metadata(path).map_err(read_err(rel))?.len();
+            if size > limits.file_bytes {
+                return Err(PackError::FileTooLarge {
+                    path: rel.to_path_buf(),
+                    size,
+                    limit: limits.file_bytes,
+                });
+            }
+            files.push((archive_path(rel)?, rel.to_path_buf(), size));
         }
     }
 
     for dir in &dirs {
-        let read_err = |source| PackError::Read {
-            path: dir.strip_prefix(root).unwrap_or(dir).to_path_buf(),
-            source,
-        };
-        for child in fs::read_dir(dir).map_err(read_err)? {
-            let child = child.map_err(read_err)?;
+        let rel_dir = dir.strip_prefix(root).unwrap_or(dir);
+        for child in fs::read_dir(dir).map_err(read_err(rel_dir))? {
+            let child = child.map_err(read_err(rel_dir))?;
             let path = child.path();
             if walked.contains(&path) {
                 continue;
             }
-            let is_dir = child.file_type().map_err(read_err)?.is_dir();
+            let is_dir = child.file_type().map_err(read_err(rel_dir))?.is_dir();
             let reason = if is_dot_file(&child.file_name()) {
                 Reason::Hidden
             } else {
@@ -171,28 +205,134 @@ pub fn pack(root: &Path) -> Result<Packed, PackError> {
             let rel = path
                 .strip_prefix(root)
                 .expect("children of the root are under it");
-            skipped.push((rel.to_path_buf(), reason, is_dir));
+            skipped.push((display_path(rel), reason, is_dir));
         }
     }
     skipped.sort_by(|a, b| a.0.cmp(&b.0));
     let skipped = skipped
         .into_iter()
         .map(|(path, reason, is_dir)| Skipped {
-            path: display_path(&path) + if is_dir { "/" } else { "" },
+            path: path + if is_dir { "/" } else { "" },
             reason,
         })
         .collect();
 
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let over_limit = |err: io::Error, otherwise: &dyn Fn(io::Error) -> PackError| {
+        if err.get_ref().is_some_and(|inner| inner.is::<OverLimit>()) {
+            PackError::ArchiveTooLarge {
+                limit: limits.archive_bytes,
+            }
+        } else {
+            otherwise(err)
+        }
+    };
+    let out = Capped {
+        bytes: Vec::new(),
+        limit: limits.archive_bytes,
+    };
+    let gz = GzBuilder::new()
+        .mtime(0)
+        .operating_system(255)
+        .write(out, Compression::default());
+    let mut tar = tar::Builder::new(gz);
+    let mut manifest = Vec::with_capacity(files.len());
+    for (name, rel, size) in files {
+        let file = fs::File::open(root.join(&rel)).map_err(read_err(&rel))?;
+        let mut reader = Hashing {
+            inner: file.take(size),
+            hasher: sha2::Sha256::new(),
+            read: 0,
+        };
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_size(size);
+        header.set_mode(0o644);
+        header.set_mtime(0);
+        header.set_uid(0);
+        header.set_gid(0);
+        tar.append_data(&mut header, &name, &mut reader)
+            .map_err(|err| over_limit(err, &read_err(&rel)))?;
+        if reader.read != size {
+            return Err(read_err(&rel)(io::Error::other(
+                "the file changed while it was being packed",
+            )));
+        }
+        manifest.push(Entry {
+            path: name,
+            size,
+            sha256: Sha256(reader.hasher.finalize().into()),
+        });
+    }
     let bytes = tar
         .into_inner()
         .and_then(|gz| gz.finish())
-        .expect("writing to memory cannot fail");
+        .map_err(|err| over_limit(err, &|err| panic!("writing to memory failed: {err}")))?
+        .bytes;
     Ok(Packed {
         sha256: Sha256::of(&bytes),
         bytes,
         manifest,
         skipped,
     })
+}
+
+fn read_err(rel: &Path) -> impl Fn(io::Error) -> PackError + '_ {
+    move |source| PackError::Read {
+        path: rel.to_path_buf(),
+        source,
+    }
+}
+
+fn is_answers_file(rel: &Path) -> bool {
+    rel.to_str()
+        .is_some_and(|name| name.eq_ignore_ascii_case(ANSWERS_FILE))
+}
+
+/// The archive's bytes, refusing any write past the limit.
+struct Capped {
+    bytes: Vec<u8>,
+    limit: u64,
+}
+
+#[derive(Debug)]
+struct OverLimit;
+
+impl fmt::Display for OverLimit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the archive is over its size limit")
+    }
+}
+
+impl std::error::Error for OverLimit {}
+
+impl Write for Capped {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if (self.bytes.len() + buf.len()) as u64 > self.limit {
+            return Err(io::Error::other(OverLimit));
+        }
+        self.bytes.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+struct Hashing<R> {
+    inner: R,
+    hasher: sha2::Sha256,
+    read: u64,
+}
+
+impl<R: Read> Read for Hashing<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.hasher.update(&buf[..n]);
+        self.read += n as u64;
+        Ok(n)
+    }
 }
 
 fn walk_reading_only_the_folders_ignore_files(root: &Path) -> ignore::Walk {
@@ -206,7 +346,6 @@ fn walk_reading_only_the_folders_ignore_files(root: &Path) -> ignore::Walk {
         .git_exclude(false)
         .add_custom_ignore_filename(".valencyignore")
         .follow_links(false)
-        .sort_by_file_path(Ord::cmp)
         // hidden(true) yields to a whitelist match, so `!*/` would let .git/ and .venv/ back in.
         .filter_entry(|entry| entry.depth() == 0 || !is_dot_file(entry.file_name()))
         .build()
@@ -231,15 +370,4 @@ fn display_path(rel: &Path) -> String {
         .map(|part| part.to_string_lossy())
         .collect::<Vec<_>>()
         .join("/")
-}
-
-#[cfg(unix)]
-fn is_executable(metadata: &fs::Metadata) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    metadata.permissions().mode() & 0o111 != 0
-}
-
-#[cfg(not(unix))]
-fn is_executable(_: &fs::Metadata) -> bool {
-    false
 }

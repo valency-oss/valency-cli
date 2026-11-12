@@ -13,8 +13,9 @@ SHA-256, without contacting Hub. Every other command answers `not implemented ye
 
 `submit` sends the folder as a tar.gz. It leaves out hidden files (`.git/`, `.env`), anything
 matched by a `.gitignore` or `.valencyignore` in the folder (even when the folder is not a git
-repository), symlinks, and `valency.toml`. The archive depends only on file paths, contents and
-executable bits, so an unchanged folder always has the same SHA-256.
+repository), symlinks, and `valency.toml`. The archive depends only on file paths and contents,
+so an unchanged folder always has the same SHA-256. A file over 100 MiB, or an archive over 50 MiB,
+stops the command with an error.
 
 ## Configuration
 
