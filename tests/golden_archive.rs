@@ -280,6 +280,7 @@ fn an_unparsable_ignore_file_stops_the_pack() {
 fn the_limits_are_hubs() {
     assert_eq!(Limits::HUB.archive_bytes, 50 * 1024 * 1024);
     assert_eq!(Limits::HUB.file_bytes, 100 * 1024 * 1024);
+    assert_eq!(Limits::HUB.files, 1000);
 }
 
 #[test]
@@ -288,6 +289,7 @@ fn a_file_over_the_per_file_limit_is_refused() {
     let limits = |file_bytes| Limits {
         archive_bytes: u64::MAX,
         file_bytes,
+        ..Limits::HUB
     };
     assert!(
         pack_within(dir.path(), limits(192)).is_ok(),
@@ -315,6 +317,7 @@ fn an_archive_over_the_limit_is_refused_even_by_its_last_bytes() {
             Limits {
                 archive_bytes,
                 file_bytes: u64::MAX,
+                ..Limits::HUB
             },
         )
     };
@@ -327,6 +330,52 @@ fn an_archive_over_the_limit_is_refused_even_by_its_last_bytes() {
         at(64),
         Err(PackError::ArchiveTooLarge { limit: 64 })
     ));
+}
+
+#[test]
+fn a_file_that_grows_or_shrinks_after_the_walk_stops_the_pack() {
+    for (change, contents) in [("grows", "xx"), ("shrinks", "")] {
+        let dir = TempDir::new().unwrap();
+        write(dir.path(), "z.txt", "x");
+        let listing = archive::list(dir.path(), Limits::HUB).unwrap();
+        write(dir.path(), "z.txt", contents);
+        match archive::write_archive(dir.path(), listing, Limits::HUB) {
+            Err(err @ PackError::Read { .. }) => {
+                assert!(err.to_string().contains("z.txt"), "{err}");
+                assert!(err.to_string().contains("changed while"), "{err}");
+            }
+            Err(other) => panic!("{change}: expected Read, got {other:?}"),
+            Ok(packed) => panic!("{change}: packed {} bytes", packed.manifest[0].size),
+        }
+    }
+}
+
+#[test]
+fn too_many_files_or_folders_stop_the_walk() {
+    let limits = Limits {
+        files: 3,
+        ..Limits::HUB
+    };
+    let files = TempDir::new().unwrap();
+    let folders = TempDir::new().unwrap();
+    for name in ["a", "b", "c"] {
+        write(files.path(), &format!("{name}.tex"), "x");
+        fs::create_dir(folders.path().join(name)).unwrap();
+    }
+    assert!(pack_within(files.path(), limits).is_ok());
+    assert!(pack_within(folders.path(), limits).is_ok());
+
+    write(files.path(), "d.tex", "x");
+    fs::create_dir(folders.path().join("d")).unwrap();
+    for (dir, want) in [(&files, "files"), (&folders, "folders")] {
+        match pack_within(dir.path(), limits) {
+            Err(err @ PackError::TooManyFiles { kind, limit: 3 }) => {
+                assert_eq!(kind, want);
+                assert_eq!(err.code(), "too_many_files");
+            }
+            other => panic!("{want}: expected TooManyFiles, got {:?}", other.err()),
+        }
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {

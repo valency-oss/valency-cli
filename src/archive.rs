@@ -72,12 +72,14 @@ impl fmt::Debug for Sha256 {
 pub struct Limits {
     pub archive_bytes: u64,
     pub file_bytes: u64,
+    pub files: usize,
 }
 
 impl Limits {
     pub const HUB: Limits = Limits {
         archive_bytes: 50 * 1024 * 1024,
         file_bytes: 100 * 1024 * 1024,
+        files: 1000,
     };
 }
 
@@ -94,6 +96,10 @@ pub enum PackError {
     },
     ArchiveTooLarge {
         limit: u64,
+    },
+    TooManyFiles {
+        kind: &'static str,
+        limit: usize,
     },
     Read {
         path: PathBuf,
@@ -112,6 +118,7 @@ impl PackError {
             PackError::IgnoreFile { .. } => "ignore_file_invalid",
             PackError::FileTooLarge { .. } => "file_too_large",
             PackError::ArchiveTooLarge { .. } => "archive_too_large",
+            PackError::TooManyFiles { .. } => "too_many_files",
         }
     }
 }
@@ -137,6 +144,11 @@ impl fmt::Display for PackError {
                 "the archive is over Hub's limit of {limit} bytes; list large files the paper \
                  does not need in .valencyignore"
             ),
+            PackError::TooManyFiles { kind, limit } => write!(
+                f,
+                "the folder has more than {limit} {kind} to pack, Hub's limit; run valency in the \
+                 paper's folder, or list what the paper does not need in .valencyignore"
+            ),
             PackError::NonUtf8 { path } => write!(
                 f,
                 "{}: the file name is not valid UTF-8; rename it, or list it in .valencyignore",
@@ -151,6 +163,21 @@ pub fn pack(root: &Path) -> Result<Packed, PackError> {
 }
 
 pub fn pack_within(root: &Path, limits: Limits) -> Result<Packed, PackError> {
+    write_archive(root, list(root, limits)?, limits)
+}
+
+pub(crate) struct Listing {
+    files: Vec<Listed>,
+    skipped: Vec<Skipped>,
+}
+
+struct Listed {
+    name: String,
+    rel: PathBuf,
+    size: u64,
+}
+
+pub(crate) fn list(root: &Path, limits: Limits) -> Result<Listing, PackError> {
     let mut files = Vec::new();
     let mut skipped = Vec::new();
     let mut walked = HashSet::new();
@@ -170,6 +197,12 @@ pub fn pack_within(root: &Path, limits: Limits) -> Result<Packed, PackError> {
             .expect("the walk stays under its root");
         let file_type = entry.file_type().expect("only stdin has no file type");
         if file_type.is_dir() {
+            if dirs.len() > limits.files {
+                return Err(PackError::TooManyFiles {
+                    kind: "folders",
+                    limit: limits.files,
+                });
+            }
             dirs.push(path.to_path_buf());
         } else if file_type.is_symlink() {
             skipped.push((display_path(rel), Reason::Symlink, false));
@@ -184,7 +217,17 @@ pub fn pack_within(root: &Path, limits: Limits) -> Result<Packed, PackError> {
                     limit: limits.file_bytes,
                 });
             }
-            files.push((archive_path(rel)?, rel.to_path_buf(), size));
+            if files.len() == limits.files {
+                return Err(PackError::TooManyFiles {
+                    kind: "files",
+                    limit: limits.files,
+                });
+            }
+            files.push(Listed {
+                name: archive_path(rel)?,
+                rel: rel.to_path_buf(),
+                size,
+            });
         }
     }
 
@@ -216,8 +259,15 @@ pub fn pack_within(root: &Path, limits: Limits) -> Result<Packed, PackError> {
             reason,
         })
         .collect();
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(Listing { files, skipped })
+}
 
-    files.sort_by(|a, b| a.0.cmp(&b.0));
+pub(crate) fn write_archive(
+    root: &Path,
+    listing: Listing,
+    limits: Limits,
+) -> Result<Packed, PackError> {
     let over_limit = |err: io::Error, otherwise: &dyn Fn(io::Error) -> PackError| {
         if err.get_ref().is_some_and(|inner| inner.is::<OverLimit>()) {
             PackError::ArchiveTooLarge {
@@ -236,8 +286,8 @@ pub fn pack_within(root: &Path, limits: Limits) -> Result<Packed, PackError> {
         .operating_system(255)
         .write(out, Compression::default());
     let mut tar = tar::Builder::new(gz);
-    let mut manifest = Vec::with_capacity(files.len());
-    for (name, rel, size) in files {
+    let mut manifest = Vec::with_capacity(listing.files.len());
+    for Listed { name, rel, size } in listing.files {
         let file = fs::File::open(root.join(&rel)).map_err(read_err(&rel))?;
         let mut reader = Hashing {
             inner: file.take(size),
@@ -253,7 +303,13 @@ pub fn pack_within(root: &Path, limits: Limits) -> Result<Packed, PackError> {
         header.set_gid(0);
         tar.append_data(&mut header, &name, &mut reader)
             .map_err(|err| over_limit(err, &read_err(&rel)))?;
-        if reader.read != size {
+        let grew = reader
+            .inner
+            .get_mut()
+            .read(&mut [0])
+            .map_err(read_err(&rel))?
+            > 0;
+        if reader.read != size || grew {
             return Err(read_err(&rel)(io::Error::other(
                 "the file changed while it was being packed",
             )));
@@ -273,7 +329,7 @@ pub fn pack_within(root: &Path, limits: Limits) -> Result<Packed, PackError> {
         sha256: Sha256::of(&bytes),
         bytes,
         manifest,
-        skipped,
+        skipped: listing.skipped,
     })
 }
 
