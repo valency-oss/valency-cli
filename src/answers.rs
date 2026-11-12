@@ -146,16 +146,12 @@ struct AuthorRepr {
     email: Option<Email>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     orcid: Option<Orcid>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    me: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    affiliations: Vec<Affiliation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    me: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    affiliations: Option<Vec<Affiliation>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     organization: Option<OrgId>,
-}
-
-fn is_false(value: &bool) -> bool {
-    !value
 }
 
 impl TryFrom<AuthorRepr> for Author {
@@ -178,8 +174,8 @@ impl TryFrom<AuthorRepr> for Author {
                 || appears_as.is_some()
                 || email.is_some()
                 || orcid.is_some()
-                || me
-                || !affiliations.is_empty();
+                || me.is_some()
+                || affiliations.is_some();
             if has_person_keys {
                 return Err("an author with `organization` takes no other keys; \
                             give a person their own [[authors]] entry"
@@ -198,8 +194,8 @@ impl TryFrom<AuthorRepr> for Author {
             appears_as,
             email,
             orcid,
-            submitter: me,
-            affiliations,
+            submitter: me.unwrap_or(false),
+            affiliations: affiliations.unwrap_or_default(),
         }))
     }
 }
@@ -213,8 +209,8 @@ impl From<Author> for AuthorRepr {
                 appears_as: person.appears_as,
                 email: person.email,
                 orcid: person.orcid,
-                me: person.submitter,
-                affiliations: person.affiliations,
+                me: person.submitter.then_some(true),
+                affiliations: Some(person.affiliations).filter(|list| !list.is_empty()),
                 organization: None,
             },
             Author::Organization { organization } => AuthorRepr {
@@ -223,8 +219,8 @@ impl From<Author> for AuthorRepr {
                 appears_as: None,
                 email: None,
                 orcid: None,
-                me: false,
-                affiliations: Vec::new(),
+                me: None,
+                affiliations: None,
                 organization: Some(organization),
             },
         }
@@ -291,19 +287,8 @@ impl FromStr for Orcid {
     type Err = String;
 
     fn from_str(raw: &str) -> Result<Self, String> {
-        let mut value = raw.trim();
-        for prefix in ["https://", "http://"] {
-            if let Some(rest) = strip_prefix_ignore_case(value, prefix) {
-                value = rest;
-                break;
-            }
-        }
-        if let Some(rest) = strip_prefix_ignore_case(value, "www.") {
-            value = rest;
-        }
-        if let Some(rest) = strip_prefix_ignore_case(value, "orcid.org/") {
-            value = rest;
-        }
+        let value = raw.trim();
+        let value = strip_resolver_prefix(value).unwrap_or(value);
         let value = value.strip_suffix('/').unwrap_or(value);
         let canonical = match value.strip_suffix('x') {
             Some(base) => format!("{base}X"),
@@ -318,6 +303,20 @@ impl FromStr for Orcid {
             ))
         }
     }
+}
+
+/// `orcid.org/` with an optional `http(s)://` and `www.` before it, all or
+/// nothing, as Hub matches it.
+fn strip_resolver_prefix(value: &str) -> Option<&str> {
+    let mut rest = value;
+    for scheme in ["https://", "http://"] {
+        if let Some(after) = strip_prefix_ignore_case(rest, scheme) {
+            rest = after;
+            break;
+        }
+    }
+    let rest = strip_prefix_ignore_case(rest, "www.").unwrap_or(rest);
+    strip_prefix_ignore_case(rest, "orcid.org/")
 }
 
 fn strip_prefix_ignore_case<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
@@ -641,6 +640,8 @@ mod tests {
     #[test]
     fn orcid_refuses_the_wrong_shape() {
         for raw in [
+            "https://0000-0002-1825-0097",
+            "www.0000-0002-1825-0097",
             "0000000218250097",
             "0000-0002-1825-009",
             "０000-0002-1825-0097",
@@ -729,5 +730,15 @@ mod tests {
             "[ai]\nnone = true\n[[authors]]\norganization = \"O_7f3k2m9q\"\nemail = \"x@y.z\"";
         let err = answers_with_ai(mixed).unwrap_err();
         assert!(err.message().contains("takes no other keys"), "{err}");
+
+        for key in ["me = false", "affiliations = []"] {
+            let mixed =
+                format!("[ai]\nnone = true\n[[authors]]\norganization = \"O_7f3k2m9q\"\n{key}");
+            let err = answers_with_ai(&mixed).unwrap_err();
+            assert!(
+                err.message().contains("takes no other keys"),
+                "{key}: {err}"
+            );
+        }
     }
 }

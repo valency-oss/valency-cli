@@ -72,7 +72,10 @@ pub fn write_new(path: &Path, answers: &Answers) -> io::Result<()> {
     if let Some(hub) = doc.get_mut("hub").and_then(Item::as_table_mut) {
         hub.decor_mut().set_suffix(HUB_COMMENT);
     }
-    write_atomic(path, format!("{HEADER}{doc}").as_bytes())
+    let text = format!("{HEADER}{doc}");
+    toml::from_str::<Answers>(&text)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.message().to_owned()))?;
+    write_atomic(path, text.as_bytes())
 }
 
 fn inline_affiliations(doc: &mut DocumentMut) {
@@ -99,8 +102,8 @@ fn inline_affiliations(doc: &mut DocumentMut) {
 /// the table removed when both are absent. Everything else in the file, and
 /// the comments on keys it rewrites, stays byte-identical.
 pub fn set_hub(path: &Path, hub: &HubPointer) -> io::Result<()> {
-    let text = fs::read_to_string(path)?;
-    let mut doc: DocumentMut = text
+    let original = fs::read_to_string(path)?;
+    let mut doc: DocumentMut = original
         .parse()
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
     let entries = [
@@ -130,7 +133,17 @@ pub fn set_hub(path: &Path, hub: &HubPointer) -> io::Result<()> {
             }
         }
     }
-    write_atomic(path, doc.to_string().as_bytes())
+    let mut text = doc.to_string();
+    if uses_crlf(&original) {
+        text = text.replace("\r\n", "\n").replace('\n', "\r\n");
+    }
+    write_atomic(path, text.as_bytes())
+}
+
+/// toml_edit writes `\n` throughout, so a file written on Windows would
+/// otherwise come back with every line ending changed.
+fn uses_crlf(text: &str) -> bool {
+    text.contains("\r\n") && text.matches('\n').count() == text.matches("\r\n").count()
 }
 
 fn set_keeping_decor(table: &mut dyn toml_edit::TableLike, key: &str, value: &str) {
@@ -147,14 +160,7 @@ fn set_keeping_decor(table: &mut dyn toml_edit::TableLike, key: &str, value: &st
 }
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let resolved;
-    let path = match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => {
-            resolved = fs::canonicalize(path)?;
-            resolved.as_path()
-        }
-        _ => path,
-    };
+    let path = &resolve_symlink(path)?;
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
         _ => Path::new("."),
@@ -167,22 +173,41 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         name.to_string_lossy(),
         std::process::id()
     ));
+    let existing = fs::metadata(path).ok().map(|meta| meta.permissions());
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if let Some(permissions) = &existing {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        options.mode(permissions.mode() & 0o7777);
+    }
     let result = (|| {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
+        let mut file = options.open(&temp)?;
+        if let Some(permissions) = existing {
+            file.set_permissions(permissions)?;
+        }
         file.write_all(bytes)?;
         file.sync_all()?;
-        if let Ok(existing) = fs::metadata(path) {
-            file.set_permissions(existing.permissions())?;
-        }
         fs::rename(&temp, path)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
     result
+}
+
+/// The file a symlink points at, which may not exist yet.
+fn resolve_symlink(path: &Path) -> io::Result<PathBuf> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => match fs::canonicalize(path) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                let target = fs::read_link(path)?;
+                Ok(path.parent().unwrap_or(Path::new("")).join(target))
+            }
+            resolved => resolved,
+        },
+        _ => Ok(path.to_owned()),
+    }
 }
 
 #[cfg(test)]
@@ -323,6 +348,37 @@ mod tests {
     }
 
     #[test]
+    fn set_hub_keeps_crlf_line_endings() {
+        let crlf = EXAMPLE.replace('\n', "\r\n");
+        let (_dir, path) = dir_with(&crlf);
+        set_hub(
+            &path,
+            &HubPointer {
+                submission: None,
+                work: Some("0b6f3c2e-8d1a-4f5b-9c7e-2a4d6f8b0c1e".into()),
+            },
+        )
+        .unwrap();
+        let after = fs::read_to_string(&path).unwrap();
+        let expected: String = crlf
+            .lines()
+            .filter(|line| !line.starts_with("submission ="))
+            .map(|line| format!("{line}\r\n"))
+            .collect();
+        assert_eq!(after, expected);
+    }
+
+    #[test]
+    fn write_new_refuses_answers_it_could_not_read_back() {
+        let (_dir, path) = dir_with(EXAMPLE);
+        let mut answers = read(&path).unwrap();
+        answers.ai = AiUse::Contributors(Vec::new());
+        let err = write_new(&path, &answers).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(fs::read_to_string(&path).unwrap(), EXAMPLE);
+    }
+
+    #[test]
     fn read_reports_an_unknown_key_with_line_and_column() {
         let typo = EXAMPLE.replacen("email        = \"cb@", "emial        = \"cb@", 1);
         let (_dir, path) = dir_with(&typo);
@@ -378,6 +434,25 @@ mod tests {
                 .is_symlink()
         );
         assert_eq!(fs::read_to_string(&real).unwrap(), "new");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_atomic_creates_the_target_of_a_dangling_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("authors.json");
+        std::os::unix::fs::symlink("managed.json", &link).unwrap();
+        write_atomic(&link, b"new").unwrap();
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("managed.json")).unwrap(),
+            "new"
+        );
     }
 
     #[test]

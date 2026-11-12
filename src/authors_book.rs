@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -71,19 +71,7 @@ impl AuthorsBook {
     }
 
     pub fn open_at(path: PathBuf) -> io::Result<Self> {
-        let entries = match fs::read(&path) {
-            Ok(bytes) => {
-                let file: BookFile = serde_json::from_slice(&bytes).map_err(|err| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("{}: {err}", path.display()),
-                    )
-                })?;
-                file.authors
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(err) => return Err(err),
-        };
+        let entries = load(&path)?;
         Ok(AuthorsBook { path, entries })
     }
 
@@ -91,7 +79,17 @@ impl AuthorsBook {
         &self.entries
     }
 
+    /// Merges into the book as it is on disk now, under a lock, so two `init`
+    /// runs at once both keep their authors.
     pub fn add_confirmed(&mut self, authors: &[Author]) -> io::Result<()> {
+        if let Some(dir) = self.path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let mut lock_path = self.path.clone().into_os_string();
+        lock_path.push(".lock");
+        let lock = fs::File::create(lock_path)?;
+        lock.lock()?;
+        self.entries = load(&self.path)?;
         for author in authors {
             let Author::Person(person) = author else {
                 continue;
@@ -102,19 +100,27 @@ impl AuthorsBook {
                 None => self.entries.push(entry),
             }
         }
-        self.save()
-    }
-
-    fn save(&self) -> io::Result<()> {
-        if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir)?;
-        }
         let file = BookFile {
             authors: self.entries.clone(),
         };
         let mut json = serde_json::to_vec_pretty(&file).map_err(io::Error::other)?;
         json.push(b'\n');
         write_atomic(&self.path, &json)
+    }
+}
+
+fn load(path: &Path) -> io::Result<Vec<BookEntry>> {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice::<BookFile>(&bytes)
+            .map(|file| file.authors)
+            .map_err(|err| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{}: {err}", path.display()),
+                )
+            }),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(err) => Err(err),
     }
 }
 
@@ -158,8 +164,6 @@ impl ConfigBase {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
 
     fn person(given: &str, family: &str, email: Option<&str>, orcid: Option<&str>) -> Author {
@@ -237,6 +241,28 @@ mod tests {
         );
         let err = ConfigBase::Home.book_path(Some("".into())).unwrap_err();
         assert!(err.to_string().contains("HOME is not set"), "{err}");
+    }
+
+    #[test]
+    fn overlapping_sessions_keep_each_others_authors() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("authors.json");
+        let mut first = AuthorsBook::open_at(path.clone()).unwrap();
+        let mut second = AuthorsBook::open_at(path.clone()).unwrap();
+        first
+            .add_confirmed(&[person("Ada", "Lovelace", Some("ada@example.edu"), None)])
+            .unwrap();
+        second
+            .add_confirmed(&[person("Charles", "Babbage", Some("cb@example.org"), None)])
+            .unwrap();
+        let names: Vec<_> = AuthorsBook::open_at(path)
+            .unwrap()
+            .entries()
+            .iter()
+            .map(|e| e.given_names.clone())
+            .collect();
+        assert_eq!(names, ["Ada", "Charles"]);
+        assert_eq!(second.entries().len(), 2);
     }
 
     #[test]
