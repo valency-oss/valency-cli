@@ -1,0 +1,36 @@
+# valency.toml: written by `valency init`; edit freely
+schema_version = 1
+license  = "CC-BY-4.0"
+keywords = ["ocean heat", "argo floats"]
+attested = true                         # "I am an author of this work and have the right to submit it"
+
+[fields]
+primary = "oceanography"                # slugs from `valency reference`
+
+[[authors]]                             # 1st on the byline
+given_names  = "Ada"
+family_name  = "Lovelace"
+appears_as   = "A. Lovelace"            # optional; defaults to "given family"
+email        = "ada@example.edu"
+orcid        = "0000-0002-1825-0097"
+me           = true                     # the submitter; init sets it from whoami
+affiliations = [{ name = "University of London", country = "GB" }]
+
+[[authors]]                             # 2nd
+given_names  = "Charles"
+family_name  = "Babbage"
+email        = "cb@example.org"         # required for every co-author
+affiliations = [{ name = "Analytical Engines Ltd" }]
+
+[[authors]]                             # 3rd: an organization on the byline
+organization = "O_7f3k2m9q"             # one of the submitter's memberships, from whoami
+
+[ai]
+none = true
+
+[ancillary]
+answer = "no"                           # no code, data or proofs behind this paper
+
+[hub]                                   # added by `valency submit`
+submission = "7c1e2f0a-5b0d-4c61-9a59-2f4d8f0e6b10"   # set when Hub creates the submission
+work       = "0b6f3c2e-8d1a-4f5b-9c7e-2a4d6f8b0c1e"   # set once FINALIZED
