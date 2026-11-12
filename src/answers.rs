@@ -1,9 +1,3 @@
-//! The answers to Hub's submission questions: the schema of `valency.toml`.
-//!
-//! The types reject only what is structurally wrong. Hub's `check` owns every
-//! rule that needs reference data or policy, such as which licenses exist or
-//! that each co-author has an email.
-
 use std::fmt;
 use std::str::FromStr;
 
@@ -33,7 +27,6 @@ pub struct Answers {
     pub hub: Option<HubPointer>,
 }
 
-/// Deserializes only from `1`, the one version this CLI writes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SchemaVersion;
 
@@ -60,12 +53,10 @@ impl<'de> Deserialize<'de> for SchemaVersion {
     }
 }
 
-/// An SPDX id from `valency reference`, such as `CC-BY-4.0`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct LicenseId(pub String);
 
-/// Another record of this paper, such as a preprint's DOI.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RelatedIdentifier {
@@ -100,7 +91,6 @@ pub enum AttestedRelation {
     IsIdenticalTo,
 }
 
-/// Field and topic slugs from `valency reference`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fields {
@@ -111,7 +101,6 @@ pub struct Fields {
     pub topics: Vec<String>,
 }
 
-/// One byline entry. Order in the file is the byline order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "AuthorRepr", into = "AuthorRepr")]
 pub enum Author {
@@ -123,12 +112,10 @@ pub enum Author {
 pub struct Person {
     pub given_names: String,
     pub family_name: Option<String>,
-    /// How the byline prints the name; Hub uses "given family" without it.
     pub appears_as: Option<String>,
     pub email: Option<Email>,
     pub orcid: Option<Orcid>,
-    /// The submitter.
-    pub me: bool,
+    pub submitter: bool,
     pub affiliations: Vec<Affiliation>,
 }
 
@@ -140,7 +127,6 @@ pub struct Affiliation {
     pub country: Option<String>,
 }
 
-/// An organization's public identifier, `O_` and eight characters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct OrgId(pub String);
@@ -212,7 +198,7 @@ impl TryFrom<AuthorRepr> for Author {
             appears_as,
             email,
             orcid,
-            me,
+            submitter: me,
             affiliations,
         }))
     }
@@ -227,7 +213,7 @@ impl From<Author> for AuthorRepr {
                 appears_as: person.appears_as,
                 email: person.email,
                 orcid: person.orcid,
-                me: person.me,
+                me: person.submitter,
                 affiliations: person.affiliations,
                 organization: None,
             },
@@ -245,8 +231,6 @@ impl From<Author> for AuthorRepr {
     }
 }
 
-/// An address with one `@` between a non-empty local part and domain, and no
-/// whitespace. Hub decides whether it is deliverable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Email(String);
@@ -293,7 +277,6 @@ impl From<Email> for String {
     }
 }
 
-/// An ORCID iD in its canonical bare form, `0000-0002-1825-0097`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Orcid(String);
@@ -304,9 +287,6 @@ impl Orcid {
     }
 }
 
-/// Accepts what Hub accepts: the bare form or the `orcid.org/` URL (with or
-/// without `http(s)://` and `www.`), surrounding whitespace, one trailing `/`
-/// and a lowercase `x` check character.
 impl FromStr for Orcid {
     type Err = String;
 
@@ -387,7 +367,6 @@ impl From<Orcid> for String {
     }
 }
 
-/// How AI was used: exactly one of `none = true` or a list of contributors.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "AiUseRepr", into = "AiUseRepr")]
 pub enum AiUse {
@@ -432,22 +411,112 @@ impl From<AiUse> for AiUseRepr {
     }
 }
 
-/// One AI contributor, as Hub's finalize takes it: keep one the work already
-/// credits (`author_id`) or add one from a catalog template (`template_id`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MachineContributor {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub author_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub template_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+#[serde(try_from = "MachineContributorRepr", into = "MachineContributorRepr")]
+pub enum MachineContributor {
+    Kept {
+        author_id: String,
+        credit_roles: Vec<String>,
+    },
+    FromTemplate(TemplateContributor),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TemplateContributor {
+    pub template_id: String,
     pub component_ids: Vec<String>,
     pub credit_roles: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attribution_level: Option<AttributionLevel>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MachineContributorRepr {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    author_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    template_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    component_ids: Vec<String>,
+    credit_roles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attribution_level: Option<AttributionLevel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    display_name: Option<String>,
+}
+
+impl TryFrom<MachineContributorRepr> for MachineContributor {
+    type Error = &'static str;
+
+    fn try_from(repr: MachineContributorRepr) -> Result<Self, &'static str> {
+        let MachineContributorRepr {
+            author_id,
+            template_id,
+            component_ids,
+            credit_roles,
+            attribution_level,
+            display_name,
+        } = repr;
+        match (author_id, template_id) {
+            (Some(_), Some(_)) => {
+                Err("an AI contributor takes `author_id` or `template_id`, not both")
+            }
+            (None, None) => Err(
+                "an AI contributor needs `template_id` to add one from the catalog, \
+                                 or `author_id` to keep one the work already credits",
+            ),
+            (Some(author_id), None) => {
+                if component_ids.is_empty() && attribution_level.is_none() && display_name.is_none()
+                {
+                    Ok(MachineContributor::Kept {
+                        author_id,
+                        credit_roles,
+                    })
+                } else {
+                    Err(
+                        "an AI contributor kept by `author_id` takes only `credit_roles`; \
+                         remove it and add a new one to change the model",
+                    )
+                }
+            }
+            (None, Some(template_id)) => {
+                Ok(MachineContributor::FromTemplate(TemplateContributor {
+                    template_id,
+                    component_ids,
+                    credit_roles,
+                    attribution_level,
+                    display_name,
+                }))
+            }
+        }
+    }
+}
+
+impl From<MachineContributor> for MachineContributorRepr {
+    fn from(contributor: MachineContributor) -> Self {
+        match contributor {
+            MachineContributor::Kept {
+                author_id,
+                credit_roles,
+            } => MachineContributorRepr {
+                author_id: Some(author_id),
+                template_id: None,
+                component_ids: Vec::new(),
+                credit_roles,
+                attribution_level: None,
+                display_name: None,
+            },
+            MachineContributor::FromTemplate(template) => MachineContributorRepr {
+                author_id: None,
+                template_id: Some(template.template_id),
+                component_ids: template.component_ids,
+                credit_roles: template.credit_roles,
+                attribution_level: template.attribution_level,
+                display_name: template.display_name,
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -457,7 +526,6 @@ pub enum AttributionLevel {
     Collaborator,
 }
 
-/// The code, data, formal proofs and ASTRA workflows behind the paper.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ancillary {
@@ -503,8 +571,6 @@ pub enum ProofSystem {
     Bend2,
 }
 
-/// The attestation "I am an author of this work and have the right to submit
-/// it". Deserializes only from `true`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Attested;
 
@@ -527,7 +593,6 @@ impl<'de> Deserialize<'de> for Attested {
     }
 }
 
-/// Where this folder's paper is on Hub. `valency submit` writes it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HubPointer {
@@ -631,6 +696,31 @@ mod tests {
 
         let none = answers_with_ai("[ai]\nnone = true").unwrap();
         assert_eq!(none.ai, AiUse::None);
+    }
+
+    #[test]
+    fn answers_ai_contributor_is_kept_or_from_a_template() {
+        let both =
+            "[ai]\n[[ai.contributors]]\nauthor_id = \"a\"\ntemplate_id = \"t\"\ncredit_roles = []";
+        let err = answers_with_ai(both).unwrap_err();
+        assert!(err.message().contains("not both"), "{err}");
+
+        let neither = "[ai]\n[[ai.contributors]]\ncredit_roles = []";
+        let err = answers_with_ai(neither).unwrap_err();
+        assert!(err.message().contains("needs `template_id`"), "{err}");
+
+        let renamed =
+            "[ai]\n[[ai.contributors]]\nauthor_id = \"a\"\ndisplay_name = \"x\"\ncredit_roles = []";
+        let err = answers_with_ai(renamed).unwrap_err();
+        assert!(err.message().contains("takes only `credit_roles`"), "{err}");
+
+        let kept = "[ai]\n[[ai.contributors]]\nauthor_id = \"a\"\ncredit_roles = [\"Software\"]";
+        let ai = answers_with_ai(kept).unwrap().ai;
+        let expected = MachineContributor::Kept {
+            author_id: "a".into(),
+            credit_roles: vec!["Software".into()],
+        };
+        assert_eq!(ai, AiUse::Contributors(vec![expected]));
     }
 
     #[test]

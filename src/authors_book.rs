@@ -1,9 +1,3 @@
-//! The author book: people the researcher has confirmed as authors before, so
-//! `init` can fill in a co-author's email and ORCID on the next paper.
-//!
-//! It lives at `~/.config/valency/authors.json` (`%APPDATA%\valency\authors.json`
-//! on Windows), and only the CLI writes it.
-
 use std::ffi::OsString;
 use std::fs;
 use std::io;
@@ -41,8 +35,6 @@ impl BookEntry {
         }
     }
 
-    /// The same person: the same name, ignoring case and spacing, and the same
-    /// email, ignoring case.
     fn same_person(&self, other: &BookEntry) -> bool {
         let email = |entry: &BookEntry| entry.email.as_ref().map(|e| e.as_str().to_lowercase());
         name_key(self) == name_key(other) && email(self) == email(other)
@@ -73,10 +65,9 @@ pub struct AuthorsBook {
 }
 
 impl AuthorsBook {
-    /// Opens the book at its usual place. A missing book is an empty one.
     pub fn open() -> io::Result<Self> {
-        let var = if cfg!(windows) { "APPDATA" } else { "HOME" };
-        Self::open_at(default_path(var, std::env::var_os(var))?)
+        let base = ConfigBase::THIS_PLATFORM;
+        Self::open_at(base.book_path(std::env::var_os(base.var()))?)
     }
 
     pub fn open_at(path: PathBuf) -> io::Result<Self> {
@@ -100,9 +91,6 @@ impl AuthorsBook {
         &self.entries
     }
 
-    /// Adds every person in `authors` and saves the book. A person already in
-    /// it is updated with what was just confirmed. Organizations are not kept:
-    /// they come from the submitter's Hub memberships.
     pub fn add_confirmed(&mut self, authors: &[Author]) -> io::Result<()> {
         for author in authors {
             let Author::Person(person) = author else {
@@ -130,21 +118,42 @@ impl AuthorsBook {
     }
 }
 
-/// `base` is the value of `var`: `HOME`, or `APPDATA` on Windows.
-fn default_path(var: &str, base: Option<OsString>) -> io::Result<PathBuf> {
-    let base = base.filter(|value| !value.is_empty()).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("{var} is not set, so valency can't find its author book"),
-        )
-    })?;
-    let dir = PathBuf::from(base);
-    let dir = if var == "HOME" {
-        dir.join(".config")
+#[derive(Clone, Copy)]
+enum ConfigBase {
+    Home,
+    AppData,
+}
+
+impl ConfigBase {
+    const THIS_PLATFORM: ConfigBase = if cfg!(windows) {
+        ConfigBase::AppData
     } else {
-        dir
+        ConfigBase::Home
     };
-    Ok(dir.join("valency").join("authors.json"))
+
+    fn var(self) -> &'static str {
+        match self {
+            ConfigBase::Home => "HOME",
+            ConfigBase::AppData => "APPDATA",
+        }
+    }
+
+    fn book_path(self, value: Option<OsString>) -> io::Result<PathBuf> {
+        let value = value.filter(|value| !value.is_empty()).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!(
+                    "{} is not set, so valency can't find its author book",
+                    self.var()
+                ),
+            )
+        })?;
+        let config = match self {
+            ConfigBase::Home => PathBuf::from(value).join(".config"),
+            ConfigBase::AppData => PathBuf::from(value),
+        };
+        Ok(config.join("valency").join("authors.json"))
+    }
 }
 
 #[cfg(test)]
@@ -160,7 +169,7 @@ mod tests {
             appears_as: None,
             email: email.map(|e| e.parse().unwrap()),
             orcid: orcid.map(|o| o.parse().unwrap()),
-            me: false,
+            submitter: false,
             affiliations: Vec::new(),
         })
     }
@@ -183,14 +192,12 @@ mod tests {
 
         let mut book = AuthorsBook::open_at(path.clone()).unwrap();
         book.add_confirmed(&[
-            // The same person: case and spacing differ, and now with an ORCID.
             person(
                 "ada ",
                 "LOVELACE",
                 Some("Ada@Example.edu"),
                 Some("0000-0002-1825-0097"),
             ),
-            // The same name at another address is kept apart.
             person("Charles", "Babbage", Some("charles@example.com"), None),
         ])
         .unwrap();
@@ -217,14 +224,18 @@ mod tests {
 
     #[test]
     fn the_book_lives_under_dot_config_or_appdata() {
-        let home = default_path("HOME", Some("/home/ada".into())).unwrap();
+        let home = ConfigBase::Home
+            .book_path(Some("/home/ada".into()))
+            .unwrap();
         assert_eq!(home, Path::new("/home/ada/.config/valency/authors.json"));
-        let appdata = default_path("APPDATA", Some("C:/Users/ada/AppData/Roaming".into())).unwrap();
+        let appdata = ConfigBase::AppData
+            .book_path(Some("C:/Users/ada/AppData/Roaming".into()))
+            .unwrap();
         assert_eq!(
             appdata,
             Path::new("C:/Users/ada/AppData/Roaming/valency/authors.json")
         );
-        let err = default_path("HOME", Some("".into())).unwrap_err();
+        let err = ConfigBase::Home.book_path(Some("".into())).unwrap_err();
         assert!(err.to_string().contains("HOME is not set"), "{err}");
     }
 

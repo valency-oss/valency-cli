@@ -1,5 +1,3 @@
-//! `valency.toml`: `init` writes the whole file, `submit` edits only `[hub]`.
-
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
@@ -18,7 +16,6 @@ pub enum FileError {
         path: PathBuf,
         source: io::Error,
     },
-    /// `line` and `column` count from 1; `column` counts characters.
     Parse {
         path: PathBuf,
         line: usize,
@@ -78,8 +75,6 @@ pub fn write_new(path: &Path, answers: &Answers) -> io::Result<()> {
     write_atomic(path, format!("{HEADER}{doc}").as_bytes())
 }
 
-/// `affiliations = [{ name = "…" }]` on the author's own table, not a
-/// `[[authors.affiliations]]` block after it.
 fn inline_affiliations(doc: &mut DocumentMut) {
     let Some(authors) = doc
         .get_mut("authors")
@@ -138,8 +133,6 @@ pub fn set_hub(path: &Path, hub: &HubPointer) -> io::Result<()> {
     write_atomic(path, doc.to_string().as_bytes())
 }
 
-/// Replaces the value in place, so the key's spacing and the value's comment
-/// stay as the researcher left them.
 fn set_keeping_decor(table: &mut dyn toml_edit::TableLike, key: &str, value: &str) {
     match table.get_mut(key).and_then(Item::as_value_mut) {
         Some(old) => {
@@ -153,10 +146,15 @@ fn set_keeping_decor(table: &mut dyn toml_edit::TableLike, key: &str, value: &st
     }
 }
 
-/// Writes a temporary file beside `path`, then renames it over `path`, so a
-/// reader sees the old file or the new one, never part of either. The file
-/// keeps an existing file's permissions.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let resolved;
+    let path = match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            resolved = fs::canonicalize(path)?;
+            resolved.as_path()
+        }
+        _ => path,
+    };
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
         _ => Path::new("."),
@@ -362,6 +360,24 @@ mod tests {
         let (_dir, path) = dir_with(&EXAMPLE.replace("schema_version = 1", "schema_version = 2"));
         let err = read(&path).unwrap_err().to_string();
         assert!(err.contains("update valency"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_atomic_writes_through_a_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("managed.json");
+        let link = dir.path().join("authors.json");
+        fs::write(&real, "old").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write_atomic(&link, b"new").unwrap();
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_to_string(&real).unwrap(), "new");
     }
 
     #[test]
