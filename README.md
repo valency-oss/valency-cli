@@ -33,12 +33,15 @@ folder to your `PATH`. Open a new terminal, then run `valency --version`.
   `VALENCY_NO_MODIFY_PATH=1`.
 - To update, run the install command again.
 - To uninstall, delete `~/.local/bin/valency` and `~/.config/valency/`, and remove the
-  `. "$HOME/.config/valency/env.sh"` line from your shell profiles. On Windows, delete
+  `. "$HOME/.config/valency/env.sh"` line from your shell profiles. If you use fish, also delete
+  `~/.config/fish/conf.d/valency.env.fish`. On Windows, delete
   `%USERPROFILE%\.local\bin\valency.exe` and `%LOCALAPPDATA%\valency\`, and remove
   `%USERPROFILE%\.local\bin` from your user `Path` if nothing else uses it.
 
-The shell installer checks each download against the SHA-256 recorded in the release. Every release
-archive also has a GitHub artifact attestation. To check an archive you downloaded:
+The shell installer checks the download against the SHA-256 recorded in the release, but only when
+`sha256sum` is installed; without it, the installer says it skipped the check. The PowerShell
+installer does not check. Every platform archive has a GitHub artifact attestation. To check an
+archive you downloaded:
 
 ```sh
 gh attestation verify valency-x86_64-pc-windows-msvc.zip --repo valency-oss/valency-cli
@@ -51,6 +54,12 @@ gh attestation verify valency-x86_64-pc-windows-msvc.zip --repo valency-oss/vale
 
    ```sh
    export VALENCY_TOKEN=<token>
+   ```
+
+   On Windows, save it for your user in PowerShell:
+
+   ```powershell
+   [Environment]::SetEnvironmentVariable("VALENCY_TOKEN", "<token>", "User")
    ```
 
 3. Open a new terminal.
