@@ -112,6 +112,7 @@ fn skipped_entries_say_why() {
         expected.insert(4, ("figs/link.png", Reason::Symlink));
         expected.push(("sections-link", Reason::Symlink));
     }
+    expected.push(("valency.toml", Reason::Answers));
     assert_eq!(skipped(&packed), expected);
 }
 
@@ -159,7 +160,13 @@ fn only_the_top_level_valency_toml_is_left_out() {
     let included = paths(&packed);
     assert!(!included.contains(&"valency.toml"));
     assert!(included.contains(&"sections/valency.toml"));
-    assert!(!packed.skipped.iter().any(|s| s.path == "valency.toml"));
+    let skipped = skipped(&packed);
+    assert!(skipped.contains(&("valency.toml", Reason::Answers)));
+    assert!(
+        !skipped
+            .iter()
+            .any(|(path, _)| path.starts_with("sections/"))
+    );
 }
 
 #[cfg(unix)]
@@ -255,7 +262,9 @@ fn the_answers_file_is_matched_without_case() {
     let dir = TempDir::new().unwrap();
     write(dir.path(), "paper.tex", "x");
     write(dir.path(), "Valency.TOML", "version = 1\n");
-    assert_eq!(paths(&pack(dir.path()).unwrap()), ["paper.tex"]);
+    let packed = pack(dir.path()).unwrap();
+    assert_eq!(paths(&packed), ["paper.tex"]);
+    assert_eq!(skipped(&packed), [("Valency.TOML", Reason::Answers)]);
 }
 
 #[test]

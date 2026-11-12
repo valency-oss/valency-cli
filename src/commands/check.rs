@@ -24,12 +24,10 @@ fn files(packed: &Packed) -> String {
         out += &format!("  {}\n", entry.path);
     }
     if !packed.skipped.is_empty() {
-        let skipped: Vec<String> = packed
-            .skipped
-            .iter()
-            .map(|s| format!("{} ({})", s.path, s.reason.as_str()))
-            .collect();
-        out += &format!("Skipped {}\n", skipped.join(", "));
+        out += "Skipped:\n";
+    }
+    for skipped in &packed.skipped {
+        out += &format!("  {} ({})\n", skipped.path, skipped.reason.as_str());
     }
     out += &format!(
         "sha256:{} ({} archive)\n",

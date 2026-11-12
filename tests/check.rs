@@ -32,15 +32,27 @@ fn lists_included_and_skipped_files_on_stderr() {
     let stderr = String::from_utf8(out.stderr).unwrap();
     let lines: Vec<&str> = stderr.lines().collect();
     assert_eq!(
-        lines[..3],
+        lines[..6],
         [
             "Included 1 file (1.5 KB)",
             "  main.tex",
-            "Skipped .gitignore (hidden), build/ (ignored)",
+            "Skipped:",
+            "  .gitignore (hidden)",
+            "  build/ (ignored)",
+            "  valency.toml (answers, sent separately)",
         ]
     );
-    assert!(lines[3].starts_with("sha256:"), "{stderr}");
-    assert_eq!(lines.len(), 4);
+    assert!(lines[6].starts_with("sha256:"), "{stderr}");
+    assert_eq!(lines.len(), 7);
+}
+
+#[test]
+fn a_folder_without_valency_toml_does_not_mention_it() {
+    let dir = folder();
+    fs::remove_file(dir.path().join("valency.toml")).unwrap();
+    let stderr = String::from_utf8(check(&dir, false).stderr).unwrap();
+    assert!(stderr.contains("  build/ (ignored)\n"), "{stderr}");
+    assert!(!stderr.contains("valency.toml"), "{stderr}");
 }
 
 #[test]
@@ -64,6 +76,7 @@ fn json_is_one_object_on_stdout() {
         serde_json::json!([
             { "path": ".gitignore", "reason": "hidden" },
             { "path": "build/", "reason": "ignored" },
+            { "path": "valency.toml", "reason": "answers, sent separately" },
         ])
     );
     let sha = archive["sha256"].as_str().unwrap();

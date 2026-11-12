@@ -34,6 +34,7 @@ pub enum Reason {
     Ignored,
     Symlink,
     NotRegular,
+    Answers,
 }
 
 impl Reason {
@@ -43,6 +44,7 @@ impl Reason {
             Reason::Ignored => "ignored",
             Reason::Symlink => "symlink",
             Reason::NotRegular => "not a regular file",
+            Reason::Answers => "answers, sent separately",
         }
     }
 }
@@ -208,7 +210,9 @@ pub(crate) fn list(root: &Path, limits: Limits) -> Result<Listing, PackError> {
             skipped.push((display_path(rel), Reason::Symlink, false));
         } else if !file_type.is_file() {
             skipped.push((display_path(rel), Reason::NotRegular, false));
-        } else if !is_answers_file(rel) {
+        } else if is_answers_file(rel) {
+            skipped.push((display_path(rel), Reason::Answers, false));
+        } else {
             let size = fs::symlink_metadata(path).map_err(read_err(rel))?.len();
             if size > limits.file_bytes {
                 return Err(PackError::FileTooLarge {
