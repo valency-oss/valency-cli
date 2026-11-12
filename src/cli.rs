@@ -1,9 +1,11 @@
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 
+use crate::archive::PackError;
+use crate::commands;
 use crate::exit::Exit;
 
 const AGENT_FOOTER: &str = "Using an agent? `valency skill` prints its instructions; \
@@ -82,12 +84,20 @@ pub enum SkillCommand {
 #[derive(Debug)]
 pub enum CliError {
     NotImplemented(&'static str),
+    Pack(PackError),
+}
+
+impl From<PackError> for CliError {
+    fn from(err: PackError) -> Self {
+        CliError::Pack(err)
+    }
 }
 
 impl CliError {
     fn code(&self) -> &'static str {
         match self {
             CliError::NotImplemented(_) => "not_implemented",
+            CliError::Pack(err) => err.code(),
         }
     }
 }
@@ -98,6 +108,7 @@ impl fmt::Display for CliError {
             CliError::NotImplemented(command) => {
                 write!(f, "valency {command}: not implemented yet")
             }
+            CliError::Pack(err) => err.fmt(f),
         }
     }
 }
@@ -105,7 +116,7 @@ impl fmt::Display for CliError {
 pub fn run(cli: Cli) -> Exit {
     let result = match cli.command {
         Command::Init { .. } => Err(CliError::NotImplemented("init")),
-        Command::Check => Err(CliError::NotImplemented("check")),
+        Command::Check => commands::check::check(Path::new("."), cli.json),
         Command::Submit { .. } => Err(CliError::NotImplemented("submit")),
         Command::Reference => Err(CliError::NotImplemented("reference")),
         Command::Authors {

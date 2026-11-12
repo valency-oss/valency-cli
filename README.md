@@ -8,7 +8,13 @@ valency check     check the folder and valency.toml with Hub
 valency submit    submit the folder; run it again to finish a stopped submit
 ```
 
-The CLI is not usable yet: every command answers `not implemented yet` and exits 1.
+The CLI is not usable yet. `valency check` lists the files `submit` will send and the archive's
+SHA-256, without contacting Hub. Every other command answers `not implemented yet` and exits 1.
+
+`submit` sends the folder as a tar.gz. It leaves out hidden files (`.git/`, `.env`), anything
+matched by a `.gitignore` or `.valencyignore` in the folder (even when the folder is not a git
+repository), symlinks, and `valency.toml`. The archive depends only on file paths, contents and
+executable bits, so an unchanged folder always has the same SHA-256.
 
 ## Configuration
 

@@ -1,0 +1,225 @@
+// The crate is a binary, so the test compiles the module from its source.
+#[path = "../src/archive.rs"]
+#[allow(dead_code)]
+mod archive;
+
+use std::fs;
+use std::io::Read;
+use std::path::Path;
+use std::time::{Duration, SystemTime};
+
+use archive::{PackError, Reason, pack};
+use sha2::Digest;
+use tempfile::TempDir;
+
+/// The SHA-256 of `tests/fixtures/paper` packed. If a dependency upgrade changes it, every
+/// unchanged folder looks new to Hub; find out why before you update it.
+const GOLDEN: &str = "250c0ee56986a09f41fa374219493674fb8d4cdf8eea6442186b529c176f310d";
+
+const INCLUDED: [&str; 4] = [
+    "figs/plot.png",
+    "main.tex",
+    "refs.bib",
+    "sections/intro.tex",
+];
+
+/// The fixture plus what the repository can't hold: build output, a secret, valency.toml and
+/// symlinks.
+fn paper() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    copy_dir(Path::new("tests/fixtures/paper"), dir.path());
+    let root = dir.path();
+    write(root, "build/main.pdf", "%PDF-1.7");
+    write(root, "main.aux", "\\relax");
+    write(root, ".env", "SECRET=1");
+    write(root, "notes/todo.md", "- finish");
+    write(root, "valency.toml", "version = 1\n");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("plot.png", root.join("figs/link.png")).unwrap();
+        std::os::unix::fs::symlink("sections", root.join("sections-link")).unwrap();
+    }
+    dir
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn write(root: &Path, rel: &str, contents: &str) {
+    let path = root.join(rel);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, contents).unwrap();
+}
+
+fn paths(packed: &archive::Packed) -> Vec<&str> {
+    packed.manifest.iter().map(|e| e.path.as_str()).collect()
+}
+
+fn skipped(packed: &archive::Packed) -> Vec<(&str, Reason)> {
+    packed
+        .skipped
+        .iter()
+        .map(|s| (s.path.as_str(), s.reason))
+        .collect()
+}
+
+#[test]
+fn golden_sha256() {
+    let dir = paper();
+    let packed = pack(dir.path()).unwrap();
+    assert_eq!(paths(&packed), INCLUDED);
+    assert_eq!(packed.sha256.to_string(), GOLDEN);
+}
+
+#[test]
+fn touching_every_file_keeps_the_sha256() {
+    let dir = paper();
+    let before = pack(dir.path()).unwrap().sha256;
+    let later = SystemTime::now() + Duration::from_secs(3600);
+    for rel in INCLUDED {
+        let file = fs::File::options()
+            .write(true)
+            .open(dir.path().join(rel))
+            .unwrap();
+        file.set_modified(later).unwrap();
+    }
+    assert_eq!(pack(dir.path()).unwrap().sha256, before);
+}
+
+#[test]
+fn skipped_entries_say_why() {
+    let dir = paper();
+    let packed = pack(dir.path()).unwrap();
+    let mut expected = vec![
+        (".env", Reason::Hidden),
+        (".gitignore", Reason::Hidden),
+        (".valencyignore", Reason::Hidden),
+        ("build/", Reason::Ignored),
+        ("main.aux", Reason::Ignored),
+        ("notes/", Reason::Ignored),
+    ];
+    if cfg!(unix) {
+        expected.insert(4, ("figs/link.png", Reason::Symlink));
+        expected.push(("sections-link", Reason::Symlink));
+    }
+    assert_eq!(skipped(&packed), expected);
+}
+
+#[test]
+fn gitignore_applies_without_git_and_parents_do_not() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), ".gitignore", "*\n");
+    let root = dir.path().join("paper");
+    write(&root, ".gitignore", "*.log\n");
+    write(&root, "paper.tex", "x");
+    write(&root, "run.log", "x");
+    assert!(!root.join(".git").exists());
+
+    let packed = pack(&root).unwrap();
+    assert_eq!(paths(&packed), ["paper.tex"]);
+    assert!(skipped(&packed).contains(&("run.log", Reason::Ignored)));
+}
+
+#[test]
+fn only_the_top_level_valency_toml_is_left_out() {
+    let dir = paper();
+    write(dir.path(), "sections/valency.toml", "x");
+    let packed = pack(dir.path()).unwrap();
+    let included = paths(&packed);
+    assert!(!included.contains(&"valency.toml"));
+    assert!(included.contains(&"sections/valency.toml"));
+    assert!(!packed.skipped.iter().any(|s| s.path == "valency.toml"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_to_a_directory_is_not_followed() {
+    let dir = paper();
+    let packed = pack(dir.path()).unwrap();
+    assert!(
+        !paths(&packed)
+            .iter()
+            .any(|p| p.starts_with("sections-link"))
+    );
+    assert!(skipped(&packed).contains(&("sections-link", Reason::Symlink)));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_non_utf8_file_name_is_refused() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = paper();
+    let name = std::ffi::OsStr::from_bytes(b"fig\xff.png");
+    fs::write(dir.path().join("figs").join(name), "x").unwrap();
+    match pack(dir.path()) {
+        Err(err @ PackError::NonUtf8 { .. }) => {
+            assert_eq!(err.code(), "path_not_utf8");
+            assert!(err.to_string().starts_with("figs/fig\u{fffd}.png: "));
+        }
+        other => panic!("expected NonUtf8, got {:?}", other.err()),
+    }
+}
+
+#[test]
+fn the_archive_holds_exactly_the_manifest_with_fixed_metadata() {
+    let dir = paper();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        write(dir.path(), "build.sh", "#!/bin/sh\n");
+        let script = dir.path().join("build.sh");
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o750)).unwrap();
+    }
+    let packed = pack(dir.path()).unwrap();
+    assert_eq!(
+        packed.sha256.to_string(),
+        hex(&sha2::Sha256::digest(&packed.bytes))
+    );
+
+    // gzip header: no FNAME or other flags, MTIME 0, OS 255 (unknown).
+    assert_eq!(packed.bytes[3], 0);
+    assert_eq!(packed.bytes[4..8], [0, 0, 0, 0]);
+    assert_eq!(packed.bytes[9], 255);
+
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(packed.bytes.as_slice()));
+    let mut seen = Vec::new();
+    for entry in tar.entries().unwrap() {
+        let mut entry = entry.unwrap();
+        let header = entry.header();
+        let path = header.path().unwrap().to_str().unwrap().to_owned();
+        let want_mode = if path == "build.sh" { 0o755 } else { 0o644 };
+        assert_eq!(header.entry_type(), tar::EntryType::Regular, "{path}");
+        assert_eq!(header.mode().unwrap(), want_mode, "{path}");
+        assert_eq!(header.mtime().unwrap(), 0, "{path}");
+        assert_eq!(header.uid().unwrap(), 0, "{path}");
+        assert_eq!(header.gid().unwrap(), 0, "{path}");
+        assert_eq!(header.username().unwrap(), Some(""), "{path}");
+        assert_eq!(header.groupname().unwrap(), Some(""), "{path}");
+        let mut data = Vec::new();
+        entry.read_to_end(&mut data).unwrap();
+        seen.push((path, data.len() as u64, hex(&sha2::Sha256::digest(&data))));
+    }
+    let manifest: Vec<_> = packed
+        .manifest
+        .iter()
+        .map(|e| (e.path.clone(), e.size, e.sha256.to_string()))
+        .collect();
+    assert_eq!(seen, manifest);
+    let on_disk = fs::read(dir.path().join("main.tex")).unwrap();
+    let main = seen.iter().find(|(p, ..)| p == "main.tex").unwrap();
+    assert_eq!(main.2, hex(&sha2::Sha256::digest(&on_disk)));
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
