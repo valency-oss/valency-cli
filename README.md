@@ -17,6 +17,69 @@ repository), symlinks, and `valency.toml`. The archive depends only on file path
 so an unchanged folder always has the same SHA-256. A file over 100 MiB, or an archive over 50 MiB,
 stops the command with an error.
 
+## Install
+
+macOS and Linux:
+
+```sh
+curl -fsSL https://hub.valency.io/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://hub.valency.io/install.ps1 | iex"
+```
+
+The installer puts `valency` in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows) and adds that
+folder to your `PATH`. Open a new terminal, then run `valency --version`.
+
+- To install a specific version, use the installer from its release:
+  `curl -fsSL https://github.com/valency-oss/valency-cli/releases/download/vX.Y.Z/valency-installer.sh | sh`.
+- To install somewhere else, set `VALENCY_INSTALL_DIR`. To leave your shell profiles unchanged, set
+  `VALENCY_NO_MODIFY_PATH=1`.
+- To update, run the install command again.
+- To uninstall, delete `~/.local/bin/valency` and `~/.config/valency/`, and remove the
+  `. "$HOME/.config/valency/env.sh"` line from your shell profiles. If you use fish, also delete
+  `~/.config/fish/conf.d/valency.env.fish`. On Windows, delete
+  `%USERPROFILE%\.local\bin\valency.exe` and `%LOCALAPPDATA%\valency\`, and remove
+  `%USERPROFILE%\.local\bin` from your user `Path` if nothing else uses it.
+
+The shell installer checks the download against the SHA-256 recorded in the release, but only when
+`sha256sum` is installed; without it, the installer says it skipped the check. The PowerShell
+installer does not check. Every platform archive has a GitHub artifact attestation. To check an
+archive you downloaded:
+
+```sh
+gh attestation verify valency-x86_64-pc-windows-msvc.zip --repo valency-oss/valency-cli
+```
+
+## Token
+
+1. In Hub, open Settings > Access tokens and create a token. Leave "Submit papers" on.
+2. Add the token to your shell profile (`~/.zshrc` or `~/.bashrc`):
+
+   ```sh
+   export VALENCY_TOKEN=<token>
+   ```
+
+   On Windows, save it for your user in PowerShell:
+
+   ```powershell
+   [Environment]::SetEnvironmentVariable("VALENCY_TOKEN", "<token>", "User")
+   ```
+
+3. Open a new terminal.
+
+## Quick start
+
+```sh
+cd path/to/your-paper
+valency init      # answer the questions; writes valency.toml
+valency check     # see which files go in, and whether Hub accepts the answers
+valency submit    # upload; Hub emails you a link to review and approve the paper
+```
+
 ## Configuration
 
 | Variable          | Meaning                                                        |
@@ -43,6 +106,14 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo deny check
 ```
+
+Releases are built by [dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`.
+After changing that file, run `dist generate` to update `.github/workflows/release.yml`, and
+`dist plan` to list what a release would contain. To build all five targets without publishing,
+run the Release workflow from the Actions tab with the default tag `dry-run`. To publish, set
+`version` in `Cargo.toml` to the release version on `main`, then run it with that version as the
+tag, for example `v0.1.0`. To run the tests on macOS and Windows, run the CI workflow
+from the Actions tab.
 
 `cargo xtask gen-wire --spike <openapi.json>` prints the Rust types typify generates for Hub's
 submission metadata, author and finalize schemas. Pass `--root <schema>` to pick other schemas.
