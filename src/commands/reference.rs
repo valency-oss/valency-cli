@@ -4,8 +4,6 @@ use std::fmt::Write;
 use crate::cli::CliError;
 use crate::hub::{HubApi, Reference};
 
-/// The listing goes to stderr, like every human-readable line. `--json` prints only the object,
-/// because the topics alone run to thousands of lines.
 pub async fn reference(hub: &impl HubApi, json: bool) -> Result<(), CliError> {
     let reference = hub.reference().await?;
     if json {
@@ -40,7 +38,7 @@ fn listing(reference: &Reference) -> String {
     out += "Topics (fields.topics), by field:\n";
     let mut by_field: BTreeMap<&str, Vec<_>> = BTreeMap::new();
     for topic in &reference.topics {
-        by_field.entry(&topic.field).or_default().push(topic);
+        by_field.entry(&topic.field_slug).or_default().push(topic);
     }
     for (field, topics) in by_field {
         let _ = writeln!(
@@ -74,7 +72,7 @@ mod tests {
         reference.topics.push(Topic {
             slug: "tides".into(),
             label: "Tides".into(),
-            field: "oceanography".into(),
+            field_slug: "oceanography".into(),
         });
 
         assert_eq!(

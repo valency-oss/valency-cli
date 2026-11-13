@@ -18,13 +18,13 @@ pub enum HubError {
     /// No answer from Hub: DNS, TLS, a refused connection or a timeout.
     Network(String),
     /// An answer this CLI can't read, such as a proxy's HTML page.
-    Unexpected { status: u16, detail: String },
-    /// The answers have something Hub's CLI routes have no field for.
-    AnswersInvalid(Vec<FieldError>),
+    Unexpected {
+        status: u16,
+        detail: String,
+    },
+    Unsendable(Vec<FieldError>),
 }
 
-/// Hub's `{"error": {...}}` body, its common details parsed and the whole object kept for
-/// `--json`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ApiError {
     pub status: u16,
@@ -71,17 +71,16 @@ impl HubError {
             }
             HubError::Network(_) => "hub_unreachable",
             HubError::Unexpected { .. } => "hub_response_invalid",
-            HubError::AnswersInvalid(_) => "answers_invalid",
+            HubError::Unsendable(_) => "answers_invalid",
         }
     }
 
-    /// The `--json` error object: Hub's own when it sent one.
     pub fn json(&self) -> Value {
         match self {
             HubError::Api(err) | HubError::Unauthorized(err) | HubError::UpgradeRequired(err) => {
                 json!({ "error": err.body })
             }
-            HubError::AnswersInvalid(errors) => json!({ "error": {
+            HubError::Unsendable(errors) => json!({ "error": {
                 "code": self.code(),
                 "message": self.to_string(),
                 "errors": errors.iter().map(|e| json!({
@@ -94,7 +93,6 @@ impl HubError {
         }
     }
 
-    /// Reads a non-2xx answer: the envelope, or `Unexpected` when there is none.
     pub(super) fn from_response(status: u16, body: &[u8]) -> Self {
         let parsed = serde_json::from_slice::<Value>(body).ok().and_then(|raw| {
             let envelope = serde_json::from_value::<wire::ErrorV1>(raw.clone()).ok()?;
@@ -148,7 +146,7 @@ impl fmt::Display for HubError {
                 f,
                 "Hub answered HTTP {status}, and this CLI couldn't read the answer: {detail}"
             ),
-            HubError::AnswersInvalid(errors) => {
+            HubError::Unsendable(errors) => {
                 write!(f, "Some answers need fixing. Each error names the field.")?;
                 write_field_errors(f, errors)
             }

@@ -1,9 +1,3 @@
-//! The vendored contract: its pin, its examples, and the response enums Hub may grow.
-//!
-//! To take a newer contract, copy valency-hub's `api/contracts/cli_v1.openapi.json` into
-//! `contract/`, rewrite `contract/VENDORED_FROM` with the commit and the `sha256sum` line, and
-//! run `cargo xtask gen-wire`.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
@@ -18,7 +12,6 @@ pub(super) fn contract() -> Value {
     serde_json::from_str(CONTRACT).expect("the contract is JSON")
 }
 
-/// The example Hub's contract tests check against `name`'s schema and model.
 pub(super) fn example(name: &str) -> Value {
     contract()["components"]["schemas"][name]["examples"][0].clone()
 }
@@ -31,8 +24,7 @@ macro_rules! parsers {
     };
 }
 
-/// One parser per component with an example. Keyed by lowercase name, because typify writes
-/// `WhoAmIV1` as `WhoAmIv1`.
+/// Keyed by lowercase name, because typify writes `WhoAmIV1` as `WhoAmIv1`.
 fn parsers() -> BTreeMap<String, Parse> {
     parsers![
         AffiliationV1,
@@ -142,7 +134,7 @@ fn a_value_hub_adds_to_a_response_enum_still_parses() {
     let doc = contract();
     let schemas = &doc["components"]["schemas"];
     let parsers = parsers();
-    let reachable = from_responses(&doc);
+    let reachable = reachable_from_responses(&doc);
 
     let mut open = BTreeSet::new();
     for name in &reachable {
@@ -172,8 +164,7 @@ fn a_value_hub_adds_to_a_response_enum_still_parses() {
     );
 }
 
-/// Component names a route answers with, and every component they refer to.
-fn from_responses(doc: &Value) -> BTreeSet<String> {
+fn reachable_from_responses(doc: &Value) -> BTreeSet<String> {
     let mut pending = Vec::new();
     for operation in doc["paths"].as_object().expect("paths").values() {
         for op in operation.as_object().expect("operations").values() {
@@ -206,14 +197,21 @@ fn refs(value: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// Enums of more than one value. A one-value enum is a union's tag, and stays closed.
+/// A one-value enum is a union's tag, and stays closed.
+fn open_enum(schema: &Value) -> Option<Vec<String>> {
+    match schema.get("enum") {
+        Some(Value::Array(values)) if values.len() > 1 => {
+            Some(values.iter().map(Value::to_string).collect())
+        }
+        _ => None,
+    }
+}
+
 fn collect_enums(schema: &Value, out: &mut BTreeSet<Vec<String>>) {
     match schema {
         Value::Object(map) => {
-            if let Some(Value::Array(values)) = map.get("enum")
-                && values.len() > 1
-            {
-                out.insert(values.iter().map(|v| v.to_string()).collect());
+            if let Some(values) = open_enum(schema) {
+                out.insert(values);
             }
             for (key, value) in map {
                 if !matches!(key.as_str(), "enum" | "examples" | "default") {
@@ -226,7 +224,6 @@ fn collect_enums(schema: &Value, out: &mut BTreeSet<Vec<String>>) {
     }
 }
 
-/// Walks an example beside its schema, and records where the example holds an open enum value.
 fn enum_sites(
     doc: &Value,
     schema: &Value,
@@ -246,10 +243,8 @@ fn enum_sites(
             out,
         );
     }
-    if let Some(Value::Array(values)) = schema.get("enum")
-        && values.len() > 1
-    {
-        out.push((pointer, values.iter().map(|v| v.to_string()).collect()));
+    if let Some(values) = open_enum(schema) {
+        out.push((pointer, values));
         return;
     }
     if let Some(Value::Array(branches)) = schema.get("anyOf").or_else(|| schema.get("oneOf")) {

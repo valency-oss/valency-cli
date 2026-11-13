@@ -9,8 +9,6 @@ fn reference_body() -> Value {
     contract["components"]["schemas"]["ReferenceV1"]["examples"][0].clone()
 }
 
-/// Runs `valency reference` against `server` on a thread of its own, because the stub needs the
-/// test's runtime to keep answering.
 async fn reference(server: &MockServer, token: Option<&str>, json: bool) -> std::process::Output {
     let mut cmd = Command::cargo_bin("valency").unwrap();
     cmd.arg("reference")
@@ -22,9 +20,7 @@ async fn reference(server: &MockServer, token: Option<&str>, json: bool) -> std:
     if json {
         cmd.arg("--json");
     }
-    tokio::task::spawn_blocking(move || cmd.output().unwrap())
-        .await
-        .unwrap()
+    cmd.output().unwrap()
 }
 
 #[tokio::test]

@@ -1,6 +1,3 @@
-//! Hub's `/api/cli/v1` routes. The generated wire types stay in this module; commands see the
-//! domain types below.
-
 mod client;
 mod convert;
 pub mod error;
@@ -19,13 +16,12 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::answers::Answers;
-use crate::archive::Packed;
+use crate::archive::{Packed, Sha256};
 
 pub use client::Hub;
 pub use convert::Metadata;
 pub use error::{HubError, UploadError};
 
-/// One method per route. Commands take `&impl HubApi`, so their tests run against `FakeHub`.
 pub trait HubApi {
     async fn whoami(&self) -> Result<WhoAmI, HubError>;
     async fn reference(&self) -> Result<Reference, HubError>;
@@ -103,7 +99,6 @@ pub struct Organization {
     pub can_publish: bool,
 }
 
-/// What `valency.toml` may name: licenses, credit roles, fields, topics and AI templates.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Reference {
     pub licenses: Vec<License>,
@@ -146,8 +141,8 @@ pub struct Field {
 pub struct Topic {
     pub slug: String,
     pub label: String,
-    /// The slug of the field the topic belongs to.
-    pub field: String,
+    #[serde(rename = "field")]
+    pub field_slug: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -167,7 +162,6 @@ pub struct Component {
     pub provider: Option<String>,
 }
 
-/// The start of one `.tex` file, enough for Hub to find the main file and read its byline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TexHead {
     pub path: String,
@@ -206,8 +200,7 @@ pub struct PresignedPost {
 pub struct SubmissionStatus {
     pub id: SubmissionId,
     pub state: SubmissionState,
-    /// Where the researcher previews the submission and publishes it.
-    pub url: String,
+    pub review_url: String,
     pub work: Option<WorkId>,
     pub document: Option<DocumentState>,
     pub failure: Option<Failure>,
@@ -253,7 +246,6 @@ pub struct Work {
     pub id: WorkId,
     pub title: String,
     pub removed: bool,
-    /// The SHA-256 of the archive behind the latest version, as lowercase hex.
-    pub raw_sha256: Option<String>,
+    pub raw_sha256: Option<Sha256>,
     pub open_submission: Option<SubmissionId>,
 }

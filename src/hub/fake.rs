@@ -184,7 +184,6 @@ impl HubApi for FakeHub {
     }
 }
 
-/// Hub's error envelope for `code`, read the way `Hub` reads it.
 pub fn api_error(status: u16, code: &str) -> HubError {
     let body = json!({ "error": { "code": code, "message": format!("Hub says {code}.") } });
     HubError::from_response(status, body.to_string().as_bytes())
@@ -194,7 +193,7 @@ pub fn status(state: SubmissionState) -> SubmissionStatus {
     SubmissionStatus {
         id: SUBMISSION,
         state,
-        url: format!("https://hub.valency.io/submit/{SUBMISSION}"),
+        review_url: format!("https://hub.valency.io/submit/{SUBMISSION}"),
         work: (state == SubmissionState::Finalized).then_some(WORK),
         document: None,
         failure: None,
@@ -221,12 +220,12 @@ pub fn metadata(title: &str) -> (Metadata, Etag) {
     Metadata::from_read(read).expect("a valid metadata read")
 }
 
-pub fn work(raw_sha256: Option<&str>) -> Work {
+pub fn work(raw_sha256: Option<Sha256>) -> Work {
     Work {
         id: WORK,
         title: "Ocean heat uptake since 2005".into(),
         removed: false,
-        raw_sha256: raw_sha256.map(str::to_owned),
+        raw_sha256,
         open_submission: None,
     }
 }
@@ -256,7 +255,7 @@ pub fn reference() -> Reference {
         topics: vec![Topic {
             slug: "ocean-mixing".into(),
             label: "Ocean mixing".into(),
-            field: "oceanography".into(),
+            field_slug: "oceanography".into(),
         }],
         machine_templates: vec![MachineTemplate {
             id: Uuid::from_u128(0x2b7e),
@@ -341,7 +340,6 @@ mod tests {
         assert_eq!(calls.last(), Some(&Call::Finalize(SUBMISSION)));
     }
 
-    /// The other rows of the submit state table, as the replies that drive each one.
     #[tokio::test]
     async fn scripts_every_other_row_of_the_submit_state_table() {
         use SubmissionState::*;
@@ -372,11 +370,9 @@ mod tests {
         })]);
         assert!(removed.work(WORK).await.unwrap().removed);
 
-        let unchanged = FakeHub::default().work_replies([Ok(work(Some("ab12")))]);
-        assert_eq!(
-            unchanged.work(WORK).await.unwrap().raw_sha256.as_deref(),
-            Some("ab12")
-        );
+        let sha = packed().sha256;
+        let unchanged = FakeHub::default().work_replies([Ok(work(Some(sha)))]);
+        assert_eq!(unchanged.work(WORK).await.unwrap().raw_sha256, Some(sha));
 
         let duplicate = FakeHub::default().create_replies([Err(api_error(409, "duplicate_file"))]);
         let Err(HubError::Api(err)) = duplicate.create_submission(&packed(), Some(WORK)).await

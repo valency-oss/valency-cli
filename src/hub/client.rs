@@ -12,7 +12,6 @@ use super::{convert, wire, *};
 use crate::cli::CliError;
 
 const DEFAULT_HUB: &str = "https://hub.valency.io";
-/// As long as the presigned POST lasts.
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 pub struct Hub {
@@ -21,7 +20,6 @@ pub struct Hub {
     token: Token,
 }
 
-/// `VALENCY_TOKEN`. Its `Debug` hides the value.
 pub struct Token(String);
 
 impl fmt::Debug for Token {
@@ -53,14 +51,7 @@ impl Hub {
     pub fn new(base: &str, token: Token) -> Result<Self, CliError> {
         let invalid = |reason: String| CliError::HubUrlInvalid(format!("{base:?}: {reason}"));
         let mut base: Url = base.trim().parse().map_err(|e| invalid(format!("{e}")))?;
-        let loopback = match base.host() {
-            Some(url::Host::Domain(name)) => name == "localhost",
-            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-            None => false,
-        };
-        // Every request carries the token, so plain http is for a Hub on this machine only.
-        if !(base.scheme() == "https" || base.scheme() == "http" && loopback) {
+        if !may_carry_token(&base) {
             return Err(invalid("use an https:// URL".into()));
         }
         if !base.path().ends_with('/') {
@@ -111,6 +102,16 @@ impl Hub {
             detail: format!("{e}, in {}", snippet(&body)),
         })
     }
+}
+
+fn may_carry_token(url: &Url) -> bool {
+    let local = match url.host() {
+        Some(url::Host::Domain(name)) => name == "localhost",
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    };
+    url.scheme() == "https" || url.scheme() == "http" && local
 }
 
 impl HubApi for Hub {
@@ -202,7 +203,10 @@ impl HubApi for Hub {
         let w: wire::WorkV1 = self
             .read(self.request(Method::GET, &format!("works/{id}")))
             .await?;
-        Ok(w.into())
+        Work::try_from(w).map_err(|detail| HubError::Unexpected {
+            status: 200,
+            detail,
+        })
     }
 
     async fn upload(&self, to: &PresignedPost, archive: &Packed) -> Result<(), UploadError> {

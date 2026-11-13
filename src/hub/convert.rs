@@ -1,5 +1,3 @@
-//! Domain types to wire types and back. Nothing outside `src/hub/` sees a wire type.
-
 use std::num::NonZeroU64;
 
 use serde_json::{Map, Value};
@@ -23,7 +21,6 @@ pub struct Metadata {
 }
 
 impl Metadata {
-    /// Checks the read against the contract, and keeps Hub's JSON for the PATCH.
     pub(super) fn from_read(mut read: Value) -> serde_json::Result<(Metadata, Etag)> {
         let typed: wire::MetadataReadV1 = serde_json::from_value(read.clone())?;
         let Some(Value::Object(json)) = read.get_mut("metadata").map(Value::take) else {
@@ -221,7 +218,6 @@ fn author<T: From<wire::PersonV1> + From<wire::OrganizationAuthorV1>>(author: &A
     }
 }
 
-/// v1 adds AI contributors from templates only, so one kept by `author_id` can't be sent.
 fn ai<T: From<wire::NoAiV1> + From<wire::AiContributorsV1>>(ai: &AiUse) -> Result<T, HubError> {
     let contributors = match ai {
         AiUse::None => {
@@ -260,7 +256,7 @@ fn ai<T: From<wire::NoAiV1> + From<wire::AiContributorsV1>>(ai: &AiUse) -> Resul
         }
     }
     if !kept.is_empty() {
-        return Err(HubError::AnswersInvalid(kept));
+        return Err(HubError::Unsendable(kept));
     }
     Ok(wire::AiContributorsV1 {
         kind: wire::AiContributorsV1Kind::Contributors,
@@ -306,8 +302,6 @@ fn ancillary<T: From<wire::NoAncillaryV1> + From<wire::AncillaryItemsV1>>(
     }
 }
 
-/// `author` when the submitter is on the byline, otherwise a member of its first organization.
-/// With neither, Hub's finalize refuses the attestation and says why.
 fn attestation(authors: &[Author]) -> wire::FinalizeV1Attestation {
     let on_byline = authors
         .iter()
@@ -316,16 +310,20 @@ fn attestation(authors: &[Author]) -> wire::FinalizeV1Attestation {
         Author::Organization { organization } => Some(organization.0.clone()),
         Author::Person(_) => None,
     });
-    match organization.filter(|_| !on_byline) {
-        Some(organization) => wire::OrganizationAttestationV1 {
+    let author = || {
+        wire::AuthorAttestationV1 {
+            basis: wire::AuthorAttestationV1Basis::Author,
+        }
+        .into()
+    };
+    match (on_byline, organization) {
+        (true, _) => author(),
+        (false, Some(organization)) => wire::OrganizationAttestationV1 {
             basis: wire::OrganizationAttestationV1Basis::OrganizationMember,
             organization,
         }
         .into(),
-        None => wire::AuthorAttestationV1 {
-            basis: wire::AuthorAttestationV1Basis::Author,
-        }
-        .into(),
+        (false, None) => author(),
     }
 }
 
@@ -402,7 +400,7 @@ impl From<wire::ReferenceV1> for Reference {
                 .map(|t| Topic {
                     slug: t.slug,
                     label: t.label,
-                    field: t.field,
+                    field_slug: t.field,
                 })
                 .collect(),
             machine_templates: w
@@ -467,7 +465,7 @@ impl From<wire::SubmissionStatusV1> for SubmissionStatus {
         SubmissionStatus {
             id: SubmissionId(w.id),
             state: w.status.into(),
-            url: w.submission_url,
+            review_url: w.submission_url,
             work: w.work_id.map(WorkId),
             document: w.document.map(|d| match d {
                 Doc::Processing => DocumentState::Processing,
@@ -503,15 +501,24 @@ impl From<wire::SubmissionStateV1> for SubmissionState {
     }
 }
 
-impl From<wire::WorkV1> for Work {
-    fn from(w: wire::WorkV1) -> Self {
-        Work {
+impl TryFrom<wire::WorkV1> for Work {
+    type Error = String;
+
+    fn try_from(w: wire::WorkV1) -> Result<Self, String> {
+        let raw_sha256 = match w.raw_sha256 {
+            Some(hex) => Some(
+                Sha256::from_hex(&hex)
+                    .ok_or_else(|| format!("raw_sha256 {hex:?} isn't a SHA-256"))?,
+            ),
+            None => None,
+        };
+        Ok(Work {
             id: WorkId(w.id),
             title: w.title,
             removed: w.removed,
-            raw_sha256: w.raw_sha256,
+            raw_sha256,
             open_submission: w.open_submission_id.map(SubmissionId),
-        }
+        })
     }
 }
 
@@ -602,6 +609,31 @@ mod tests {
     }
 
     #[test]
+    fn a_works_raw_sha256_parses_as_a_sha256() {
+        let work = |raw: &str| {
+            Work::try_from(
+                serde_json::from_value::<wire::WorkV1>(json!({
+                    "id": Uuid::from_u128(1), "title": "t", "removed": false, "raw_sha256": raw,
+                }))
+                .unwrap(),
+            )
+        };
+        let hex = "250c0ee56986a09f41fa374219493674fb8d4cdf8eea6442186b529c176f310d";
+
+        assert_eq!(work(hex).unwrap().raw_sha256.unwrap().to_string(), hex);
+        assert_eq!(
+            work(&hex.to_uppercase())
+                .unwrap()
+                .raw_sha256
+                .unwrap()
+                .to_string(),
+            hex
+        );
+        assert!(work("ab12").is_err());
+        assert!(work(&format!("{}zz", &hex[..62])).is_err());
+    }
+
+    #[test]
     fn a_kept_ai_contributor_has_no_v1_field() {
         let mut answers = answers();
         answers.ai = AiUse::Contributors(vec![
@@ -618,7 +650,9 @@ mod tests {
             },
         ]);
 
-        let Err(HubError::AnswersInvalid(errors)) = finalize(&answers) else {
+        let err = finalize(&answers).unwrap_err();
+        assert_eq!(err.code(), "answers_invalid");
+        let HubError::Unsendable(errors) = err else {
             panic!("a kept contributor was sent");
         };
         assert_eq!(errors[0].path, "ai.contributors[1].author_id");
