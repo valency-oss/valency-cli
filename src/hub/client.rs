@@ -159,8 +159,11 @@ impl HubApi for Hub {
 
     async fn metadata(&self, id: SubmissionId) -> Result<(Metadata, Etag), HubError> {
         let request = self.request(Method::GET, &format!("submissions/{id}/metadata"));
-        let w: wire::MetadataReadV1 = self.read(request).await?;
-        Ok(w.into())
+        let read: serde_json::Value = self.read(request).await?;
+        Metadata::from_read(read).map_err(|e| HubError::Unexpected {
+            status: 200,
+            detail: e.to_string(),
+        })
     }
 
     async fn save_metadata(

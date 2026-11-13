@@ -2,6 +2,8 @@
 
 use std::num::NonZeroU64;
 
+use serde_json::{Map, Value};
+
 use super::error::FieldError;
 use super::wire;
 use super::*;
@@ -10,70 +12,96 @@ use crate::answers::{
     Author, IdentifierScheme, MachineContributor, ProofSystem,
 };
 
-/// The submission's metadata as Hub holds it. `with_answers` lays `valency.toml` over it for the
-/// PATCH, so fields the answers don't cover keep Hub's values.
+/// The submission's metadata as Hub sent it. `with_answers` sets only the keys the answers
+/// cover, so the PATCH returns everything else as Hub sent it, including fields and enum values
+/// newer than this CLI.
 #[derive(Debug, Clone)]
 pub struct Metadata {
-    wire: wire::MetadataV1,
+    json: Map<String, Value>,
+    title: String,
     authors_read_only: bool,
 }
 
 impl Metadata {
-    pub fn title(&self) -> &str {
-        &self.wire.title
+    /// Checks the read against the contract, and keeps Hub's JSON for the PATCH.
+    pub(super) fn from_read(mut read: Value) -> serde_json::Result<(Metadata, Etag)> {
+        let typed: wire::MetadataReadV1 = serde_json::from_value(read.clone())?;
+        let Some(Value::Object(json)) = read.get_mut("metadata").map(Value::take) else {
+            unreachable!("MetadataReadV1 parsed, so metadata is an object");
+        };
+        let metadata = Metadata {
+            json,
+            title: typed.metadata.title,
+            authors_read_only: typed.authors_read_only,
+        };
+        Ok((metadata, Etag(typed.etag)))
     }
 
-    /// A new version keeps the previous version's authors, so they stay as Hub has them.
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// A list or text the answers leave out keeps Hub's value. A new version keeps the previous
+    /// version's authors, so they stay as Hub has them.
     pub fn with_answers(&self, answers: &Answers) -> Metadata {
-        let mut wire = self.wire.clone();
+        let mut out = self.clone();
+        let mut set = |key: &str, value: Value| {
+            out.json.insert(key.to_owned(), value);
+        };
         if let Some(title) = &answers.title {
-            wire.title = title.clone();
+            set("title", title.as_str().into());
         }
         if let Some(text) = &answers.r#abstract {
-            wire.abstract_ = Some(text.clone());
+            set("abstract", text.as_str().into());
         }
         if !self.authors_read_only {
-            wire.authors = answers.authors.iter().map(author).collect();
+            let authors: Vec<wire::MetadataV1AuthorsItem> =
+                answers.authors.iter().map(author).collect();
+            set("authors", to_json(&authors));
         }
-        wire.fields = Some(fields(&answers.fields));
+        let mut fields = match self.json.get("fields") {
+            Some(Value::Object(fields)) => fields.clone(),
+            _ => Map::new(),
+        };
+        fields.insert("primary".into(), answers.fields.primary.as_str().into());
+        for (key, list) in [
+            ("secondary", &answers.fields.secondary),
+            ("topics", &answers.fields.topics),
+        ] {
+            if !list.is_empty() {
+                fields.insert(key.into(), to_json(list));
+            }
+        }
+        set("fields", Value::Object(fields));
         if !answers.keywords.is_empty() {
-            wire.keywords = answers.keywords.clone();
+            set("keywords", to_json(&answers.keywords));
         }
-        wire.license = Some(answers.license.0.clone());
+        set("license", answers.license.0.as_str().into());
         if !answers.related.is_empty() {
-            wire.related = answers.related.iter().map(related).collect();
+            let related: Vec<wire::RelatedV1> = answers.related.iter().map(related).collect();
+            set("related", to_json(&related));
         }
         if let Some(notes) = &answers.version_notes {
-            wire.version_notes = Some(notes.clone());
+            set("version_notes", notes.as_str().into());
         }
-        Metadata {
-            wire,
-            authors_read_only: self.authors_read_only,
+        if let Some(title) = &answers.title {
+            out.title = title.clone();
         }
+        out
     }
 
-    pub(super) fn patch(&self) -> wire::MetadataPatchV1 {
-        wire::MetadataPatchV1 {
-            metadata: self.wire.clone(),
-        }
+    pub(super) fn patch(&self) -> Value {
+        serde_json::json!({ "metadata": self.json })
     }
 
     #[cfg(test)]
-    pub(super) fn json(&self) -> serde_json::Value {
-        serde_json::to_value(&self.wire).expect("metadata serializes")
+    pub(super) fn json(&self) -> Value {
+        Value::Object(self.json.clone())
     }
 }
 
-impl From<wire::MetadataReadV1> for (Metadata, Etag) {
-    fn from(read: wire::MetadataReadV1) -> Self {
-        (
-            Metadata {
-                wire: read.metadata,
-                authors_read_only: read.authors_read_only,
-            },
-            Etag(read.etag),
-        )
-    }
+fn to_json(value: &impl serde::Serialize) -> Value {
+    serde_json::to_value(value).expect("wire types serialize")
 }
 
 pub(super) fn check(answers: &Answers, target: Option<WorkId>) -> Result<wire::CheckV1, HubError> {
@@ -503,16 +531,15 @@ mod tests {
             "metadata": {
                 "title": "Parsed title",
                 "keywords": ["parsed keyword"],
-                "related": [{ "scheme": "doi", "value": "10.1/parsed" }],
+                "related": [{ "scheme": "arxiv", "value": "2401.00001" }],
+                "fields": { "primary": "physics", "secondary": ["chemistry"], "topics": ["ocean-mixing"] },
+                "added_by_a_newer_hub": { "kept": true },
                 "authors": [{ "kind": "person", "given_names": "Parsed" }],
             },
             "etag": "\"e1\"",
             "authors_read_only": true,
         });
-        let (metadata, _) = serde_json::from_value::<wire::MetadataReadV1>(read)
-            .unwrap()
-            .into();
-        metadata
+        Metadata::from_read(read).unwrap().0
     }
 
     #[test]
@@ -525,7 +552,15 @@ mod tests {
 
         assert_eq!(patched["title"], "Parsed title");
         assert_eq!(patched["keywords"], json!(["parsed keyword"]));
-        assert_eq!(patched["related"][0]["value"], "10.1/parsed");
+        assert_eq!(
+            patched["related"],
+            json!([{ "scheme": "arxiv", "value": "2401.00001" }])
+        );
+        assert_eq!(
+            patched["fields"],
+            json!({ "primary": "oceanography", "secondary": ["chemistry"], "topics": ["ocean-mixing"] })
+        );
+        assert_eq!(patched["added_by_a_newer_hub"], json!({ "kept": true }));
         assert_eq!(patched["license"], "CC-BY-4.0");
     }
 
@@ -536,7 +571,7 @@ mod tests {
         assert_eq!(patched["keywords"], json!(["ocean heat", "argo floats"]));
         assert_eq!(
             patched["authors"],
-            json!([{ "kind": "person", "given_names": "Parsed", "me": false }])
+            json!([{ "kind": "person", "given_names": "Parsed" }])
         );
     }
 

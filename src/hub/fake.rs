@@ -218,9 +218,7 @@ pub fn metadata(title: &str) -> (Metadata, Etag) {
         "etag": "\"e1\"",
         "authors_read_only": false,
     });
-    serde_json::from_value::<wire::MetadataReadV1>(read)
-        .expect("a valid metadata read")
-        .into()
+    Metadata::from_read(read).expect("a valid metadata read")
 }
 
 pub fn work(raw_sha256: Option<&str>) -> Work {
