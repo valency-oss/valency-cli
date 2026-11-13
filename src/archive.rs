@@ -59,7 +59,7 @@ impl Sha256 {
 
     pub fn from_hex(hex: &str) -> Option<Self> {
         let mut out = [0; 32];
-        if hex.len() != 64 || !hex.is_ascii() {
+        if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
         for (byte, pair) in out.iter_mut().zip(hex.as_bytes().chunks(2)) {

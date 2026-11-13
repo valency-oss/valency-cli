@@ -631,6 +631,7 @@ mod tests {
         );
         assert!(work("ab12").is_err());
         assert!(work(&format!("{}zz", &hex[..62])).is_err());
+        assert!(work(&format!("{}+f", &hex[..62])).is_err());
     }
 
     #[test]
