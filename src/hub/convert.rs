@@ -36,9 +36,13 @@ impl Metadata {
             wire.authors = answers.authors.iter().map(author).collect();
         }
         wire.fields = Some(fields(&answers.fields));
-        wire.keywords = answers.keywords.clone();
+        if !answers.keywords.is_empty() {
+            wire.keywords = answers.keywords.clone();
+        }
         wire.license = Some(answers.license.0.clone());
-        wire.related = answers.related.iter().map(related).collect();
+        if !answers.related.is_empty() {
+            wire.related = answers.related.iter().map(related).collect();
+        }
         if let Some(notes) = &answers.version_notes {
             wire.version_notes = Some(notes.clone());
         }
@@ -480,5 +484,103 @@ impl From<wire::WorkV1> for Work {
             raw_sha256: w.raw_sha256,
             open_submission: w.open_submission_id.map(SubmissionId),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::answers::{OrgId, TemplateContributor};
+
+    fn answers() -> Answers {
+        toml::from_str(include_str!("../../tests/fixtures/answers/example.toml")).unwrap()
+    }
+
+    fn hub_metadata() -> Metadata {
+        let read = json!({
+            "metadata": {
+                "title": "Parsed title",
+                "keywords": ["parsed keyword"],
+                "related": [{ "scheme": "doi", "value": "10.1/parsed" }],
+                "authors": [{ "kind": "person", "given_names": "Parsed" }],
+            },
+            "etag": "\"e1\"",
+            "authors_read_only": true,
+        });
+        let (metadata, _) = serde_json::from_value::<wire::MetadataReadV1>(read)
+            .unwrap()
+            .into();
+        metadata
+    }
+
+    #[test]
+    fn answers_left_out_keep_hubs_values() {
+        let mut answers = answers();
+        answers.keywords.clear();
+        answers.related.clear();
+
+        let patched = hub_metadata().with_answers(&answers).json();
+
+        assert_eq!(patched["title"], "Parsed title");
+        assert_eq!(patched["keywords"], json!(["parsed keyword"]));
+        assert_eq!(patched["related"][0]["value"], "10.1/parsed");
+        assert_eq!(patched["license"], "CC-BY-4.0");
+    }
+
+    #[test]
+    fn answers_given_replace_hubs_values_except_read_only_authors() {
+        let patched = hub_metadata().with_answers(&answers()).json();
+
+        assert_eq!(patched["keywords"], json!(["ocean heat", "argo floats"]));
+        assert_eq!(
+            patched["authors"],
+            json!([{ "kind": "person", "given_names": "Parsed", "me": false }])
+        );
+    }
+
+    #[test]
+    fn a_kept_ai_contributor_has_no_v1_field() {
+        let mut answers = answers();
+        answers.ai = AiUse::Contributors(vec![
+            MachineContributor::FromTemplate(TemplateContributor {
+                template_id: Uuid::from_u128(1),
+                component_ids: vec![],
+                credit_roles: vec!["Software".into()],
+                attribution_level: None,
+                display_name: None,
+            }),
+            MachineContributor::Kept {
+                author_id: "a1".into(),
+                credit_roles: vec!["Software".into()],
+            },
+        ]);
+
+        let Err(HubError::AnswersInvalid(errors)) = finalize(&answers) else {
+            panic!("a kept contributor was sent");
+        };
+        assert_eq!(errors[0].path, "ai.contributors[1].author_id");
+        assert_eq!(errors[0].code, "ai_contributor_kept");
+    }
+
+    #[test]
+    fn the_attestation_basis_follows_the_byline() {
+        let basis = |answers: &Answers| {
+            serde_json::to_value(finalize(answers).unwrap()).unwrap()["attestation"].clone()
+        };
+        let mut answers = answers();
+        assert_eq!(basis(&answers), json!({ "basis": "author" }));
+
+        answers
+            .authors
+            .retain(|a| !matches!(a, Author::Person(p) if p.submitter));
+        assert_eq!(
+            basis(&answers),
+            json!({ "basis": "organization_member", "organization": "O_7f3k2m9q" })
+        );
+
+        answers.authors.retain(|a| !matches!(a, Author::Organization { organization } if *organization == OrgId("O_7f3k2m9q".into())));
+        assert_eq!(basis(&answers), json!({ "basis": "author" }));
     }
 }
