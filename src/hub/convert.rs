@@ -576,6 +576,32 @@ mod tests {
     }
 
     #[test]
+    fn a_first_submission_takes_the_byline_and_title_from_the_answers() {
+        let read = json!({
+            "metadata": { "title": "Parsed title", "authors": [{ "kind": "person", "given_names": "Parsed" }] },
+            "etag": "\"e1\"",
+            "authors_read_only": false,
+        });
+        let mut answers = answers();
+        answers.title = Some("Ocean heat uptake".into());
+
+        let patched = Metadata::from_read(read).unwrap().0.with_answers(&answers);
+
+        assert_eq!(patched.title(), "Ocean heat uptake");
+        let json = patched.json();
+        assert_eq!(json["title"], "Ocean heat uptake");
+        let authors = json["authors"].as_array().unwrap();
+        assert_eq!(authors.len(), 3);
+        assert_eq!(authors[0]["given_names"], "Ada");
+        assert_eq!(authors[0]["me"], true);
+        assert_eq!(authors[1]["email"], "cb@example.org");
+        assert_eq!(
+            authors[2],
+            json!({ "kind": "organization", "organization": "O_7f3k2m9q" })
+        );
+    }
+
+    #[test]
     fn a_kept_ai_contributor_has_no_v1_field() {
         let mut answers = answers();
         answers.ai = AiUse::Contributors(vec![
