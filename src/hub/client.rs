@@ -61,6 +61,13 @@ impl Hub {
             .user_agent(concat!("valency-cli/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(60))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() < 10 && may_carry_token(attempt.url()) {
+                    attempt.follow()
+                } else {
+                    attempt.stop()
+                }
+            }))
             .build()
             .map_err(|e| CliError::Hub(HubError::Network(chain(&e))))?;
         Ok(Hub { http, base, token })
@@ -604,6 +611,25 @@ mod tests {
             "{err:?}"
         );
         assert!(err.to_string().contains("Policy expired"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_redirect_to_plain_http_is_not_followed() {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/cli/v1/check"))
+            .respond_with(
+                ResponseTemplate::new(307)
+                    .insert_header("location", "http://hub.valency.invalid/check"),
+            )
+            .mount(&server)
+            .await;
+
+        let err = hub(&server).check(&answers(), None).await.unwrap_err();
+
+        assert!(
+            matches!(err, HubError::Unexpected { status: 307, .. }),
+            "{err:?}"
+        );
     }
 
     #[test]
