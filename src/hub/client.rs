@@ -62,10 +62,14 @@ impl Hub {
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(60))
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                if attempt.previous().len() < 10 && may_carry_token(attempt.url()) {
-                    attempt.follow()
+                if !may_carry_token(attempt.url()) {
+                    let refused =
+                        format!("refused a redirect to {}: Hub needs https", attempt.url());
+                    attempt.error(refused)
+                } else if attempt.previous().len() >= 10 {
+                    attempt.error("too many redirects")
                 } else {
-                    attempt.stop()
+                    attempt.follow()
                 }
             }))
             .build()
@@ -626,10 +630,35 @@ mod tests {
 
         let err = hub(&server).check(&answers(), None).await.unwrap_err();
 
+        assert_eq!(err.code(), "hub_unreachable");
         assert!(
-            matches!(err, HubError::Unexpected { status: 307, .. }),
-            "{err:?}"
+            err.to_string().contains(
+                "refused a redirect to http://hub.valency.invalid/check: Hub needs https"
+            ),
+            "{err}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_redirect_hub_may_take_is_followed_with_the_body() {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/cli/v1/check"))
+            .respond_with(ResponseTemplate::new(307).insert_header(
+                "location",
+                format!("{}/api/cli/v1/check-moved", server.uri()),
+            ))
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/cli/v1/check-moved"))
+            .and(body_partial_json(
+                json!({ "answers": { "license": "CC-BY-4.0" } }),
+            ))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        hub(&server).check(&answers(), None).await.unwrap();
     }
 
     #[test]
