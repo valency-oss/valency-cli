@@ -1,0 +1,634 @@
+use std::fmt;
+use std::time::Duration;
+
+use reqwest::header::IF_MATCH;
+use reqwest::multipart::{Form, Part};
+use reqwest::{Method, RequestBuilder, Response};
+use serde::de::DeserializeOwned;
+use url::Url;
+
+use super::error::{chain, snippet};
+use super::{convert, wire, *};
+use crate::cli::CliError;
+
+const DEFAULT_HUB: &str = "https://hub.valency.io";
+/// As long as the presigned POST lasts.
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+pub struct Hub {
+    http: reqwest::Client,
+    base: Url,
+    token: Token,
+}
+
+/// `VALENCY_TOKEN`. Its `Debug` hides the value.
+pub struct Token(String);
+
+impl fmt::Debug for Token {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Token(…)")
+    }
+}
+
+impl Token {
+    pub fn parse(raw: Option<String>) -> Result<Token, CliError> {
+        let token = raw.map(|t| t.trim().to_owned()).unwrap_or_default();
+        if token.is_empty() {
+            return Err(CliError::TokenMissing);
+        }
+        if !token.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(CliError::TokenMalformed);
+        }
+        Ok(Token(token))
+    }
+}
+
+impl Hub {
+    pub fn from_env() -> Result<Self, CliError> {
+        let token = Token::parse(std::env::var("VALENCY_TOKEN").ok())?;
+        let base = std::env::var("VALENCY_HUB_URL").unwrap_or_else(|_| DEFAULT_HUB.into());
+        Hub::new(&base, token)
+    }
+
+    pub fn new(base: &str, token: Token) -> Result<Self, CliError> {
+        let invalid = |reason: String| CliError::HubUrlInvalid(format!("{base:?}: {reason}"));
+        let mut base: Url = base.trim().parse().map_err(|e| invalid(format!("{e}")))?;
+        if !matches!(base.scheme(), "https" | "http") {
+            return Err(invalid("use an https:// URL".into()));
+        }
+        if !base.path().ends_with('/') {
+            base.set_path(&format!("{}/", base.path()));
+        }
+        let http = reqwest::Client::builder()
+            .user_agent(concat!("valency-cli/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(60))
+            .build()
+            .map_err(|e| CliError::Hub(HubError::Network(chain(&e))))?;
+        Ok(Hub { http, base, token })
+    }
+
+    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+        let url = self
+            .base
+            .join(&format!("api/cli/v1/{path}"))
+            .expect("a relative path joins onto an http URL");
+        self.http.request(method, url).bearer_auth(&self.token.0)
+    }
+
+    async fn send(&self, request: RequestBuilder) -> Result<Response, HubError> {
+        let response = request
+            .send()
+            .await
+            .map_err(|e| HubError::Network(chain(&e)))?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response);
+        }
+        let body = response
+            .bytes()
+            .await
+            .map_err(|e| HubError::Network(chain(&e)))?;
+        Err(HubError::from_response(status.as_u16(), &body))
+    }
+
+    async fn read<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T, HubError> {
+        let response = self.send(request).await?;
+        let status = response.status().as_u16();
+        let body = response
+            .bytes()
+            .await
+            .map_err(|e| HubError::Network(chain(&e)))?;
+        serde_json::from_slice(&body).map_err(|e| HubError::Unexpected {
+            status,
+            detail: format!("{e}, in {}", snippet(&body)),
+        })
+    }
+}
+
+impl HubApi for Hub {
+    async fn whoami(&self) -> Result<WhoAmI, HubError> {
+        let w: wire::WhoAmIv1 = self.read(self.request(Method::GET, "whoami")).await?;
+        Ok(w.into())
+    }
+
+    async fn reference(&self) -> Result<Reference, HubError> {
+        let w: wire::ReferenceV1 = self.read(self.request(Method::GET, "reference")).await?;
+        Ok(w.into())
+    }
+
+    async fn draft_authors(&self, tex: &[TexHead]) -> Result<AuthorDraft, HubError> {
+        let request = self
+            .request(Method::POST, "authors/draft")
+            .json(&convert::draft_request(tex));
+        let w: wire::DraftV1 = self.read(request).await?;
+        Ok(w.into())
+    }
+
+    async fn check(&self, answers: &Answers, target: Option<WorkId>) -> Result<(), HubError> {
+        let body = convert::check(answers, target)?;
+        self.send(self.request(Method::POST, "check").json(&body))
+            .await?;
+        Ok(())
+    }
+
+    async fn create_submission(
+        &self,
+        archive: &Packed,
+        target: Option<WorkId>,
+    ) -> Result<Created, HubError> {
+        let request = self
+            .request(Method::POST, "submissions")
+            .json(&convert::create(archive, target));
+        let w: wire::CreatedV1 = self.read(request).await?;
+        Ok(w.into())
+    }
+
+    async fn submission(&self, id: SubmissionId) -> Result<SubmissionStatus, HubError> {
+        let request = self.request(Method::GET, &format!("submissions/{id}"));
+        let w: wire::SubmissionStatusV1 = self.read(request).await?;
+        Ok(w.into())
+    }
+
+    async fn metadata(&self, id: SubmissionId) -> Result<(Metadata, Etag), HubError> {
+        let request = self.request(Method::GET, &format!("submissions/{id}/metadata"));
+        let w: wire::MetadataReadV1 = self.read(request).await?;
+        Ok(w.into())
+    }
+
+    async fn save_metadata(
+        &self,
+        id: SubmissionId,
+        metadata: &Metadata,
+        etag: &Etag,
+    ) -> Result<(), HubError> {
+        let request = self
+            .request(Method::PATCH, &format!("submissions/{id}"))
+            .header(IF_MATCH, &etag.0)
+            .json(&metadata.patch());
+        self.send(request).await?;
+        Ok(())
+    }
+
+    async fn finalize(
+        &self,
+        id: SubmissionId,
+        answers: &Answers,
+    ) -> Result<SubmissionStatus, HubError> {
+        let request = self
+            .request(Method::POST, &format!("submissions/{id}/finalize"))
+            .json(&convert::finalize(answers)?);
+        let w: wire::SubmissionStatusV1 = self.read(request).await?;
+        Ok(w.into())
+    }
+
+    async fn discard(&self, id: SubmissionId) -> Result<(), HubError> {
+        self.send(self.request(Method::DELETE, &format!("submissions/{id}")))
+            .await?;
+        Ok(())
+    }
+
+    async fn work(&self, id: WorkId) -> Result<Work, HubError> {
+        let w: wire::WorkV1 = self
+            .read(self.request(Method::GET, &format!("works/{id}")))
+            .await?;
+        Ok(w.into())
+    }
+
+    async fn upload(&self, to: &PresignedPost, archive: &Packed) -> Result<(), UploadError> {
+        let form = to
+            .fields
+            .iter()
+            .fold(Form::new(), |form, (name, value)| {
+                form.text(name.clone(), value.clone())
+            })
+            .part(
+                "file",
+                Part::bytes(archive.bytes.clone())
+                    .file_name("archive.tar.gz")
+                    .mime_str("application/gzip")
+                    .expect("a valid media type"),
+            );
+        let response = self
+            .http
+            .post(&to.url)
+            .timeout(UPLOAD_TIMEOUT)
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|e| UploadError::Network(chain(&e)))?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        let body = response.bytes().await.unwrap_or_default();
+        Err(UploadError::Rejected {
+            status: status.as_u16(),
+            detail: snippet(&body),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+    use wiremock::matchers::{body_partial_json, header, method, path};
+    use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+    use super::*;
+    use crate::archive;
+    use crate::hub::fake::{self, SUBMISSION, WORK};
+    use crate::hub::tests::example;
+
+    const TOKEN: &str = "tok_test";
+
+    fn hub(server: &MockServer) -> Hub {
+        Hub::new(&server.uri(), Token::parse(Some(TOKEN.into())).unwrap()).unwrap()
+    }
+
+    fn answers() -> Answers {
+        toml::from_str(include_str!("../../tests/fixtures/answers/example.toml")).unwrap()
+    }
+
+    fn packed() -> Packed {
+        archive::pack(std::path::Path::new("tests/fixtures/paper")).unwrap()
+    }
+
+    async fn route(server: &MockServer, verb: &str, route: &str, status: u16, body: Option<Value>) {
+        let reply = match body {
+            Some(body) => ResponseTemplate::new(status).set_body_json(body),
+            None => ResponseTemplate::new(status),
+        };
+        Mock::given(method(verb))
+            .and(path(format!("/api/cli/v1/{route}")))
+            .and(header("authorization", format!("Bearer {TOKEN}")))
+            .and(header(
+                "user-agent",
+                concat!("valency-cli/", env!("CARGO_PKG_VERSION")),
+            ))
+            .respond_with(reply)
+            .expect(1)
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn every_route_sends_its_method_path_token_and_user_agent() {
+        let server = MockServer::start().await;
+        let hub = hub(&server);
+        let s = SUBMISSION;
+        route(&server, "GET", "whoami", 200, Some(example("WhoAmIV1"))).await;
+        route(
+            &server,
+            "GET",
+            "reference",
+            200,
+            Some(example("ReferenceV1")),
+        )
+        .await;
+        route(
+            &server,
+            "POST",
+            "authors/draft",
+            200,
+            Some(example("DraftV1")),
+        )
+        .await;
+        route(&server, "POST", "check", 204, None).await;
+        route(
+            &server,
+            "POST",
+            "submissions",
+            201,
+            Some(example("CreatedV1")),
+        )
+        .await;
+        route(
+            &server,
+            "GET",
+            &format!("submissions/{s}"),
+            200,
+            Some(example("SubmissionStatusV1")),
+        )
+        .await;
+        route(
+            &server,
+            "GET",
+            &format!("submissions/{s}/metadata"),
+            200,
+            Some(example("MetadataReadV1")),
+        )
+        .await;
+        route(&server, "PATCH", &format!("submissions/{s}"), 204, None).await;
+        route(
+            &server,
+            "POST",
+            &format!("submissions/{s}/finalize"),
+            200,
+            Some(example("SubmissionStatusV1")),
+        )
+        .await;
+        route(&server, "DELETE", &format!("submissions/{s}"), 204, None).await;
+        route(
+            &server,
+            "GET",
+            &format!("works/{WORK}"),
+            200,
+            Some(example("WorkV1")),
+        )
+        .await;
+
+        let whoami = hub.whoami().await.unwrap();
+        let reference = hub.reference().await.unwrap();
+        let draft = hub.draft_authors(&[]).await.unwrap();
+        hub.check(&answers(), None).await.unwrap();
+        let created = hub.create_submission(&packed(), None).await.unwrap();
+        let status = hub.submission(s).await.unwrap();
+        let (metadata, etag) = hub.metadata(s).await.unwrap();
+        hub.save_metadata(s, &metadata, &etag).await.unwrap();
+        hub.finalize(s, &answers()).await.unwrap();
+        hub.discard(s).await.unwrap();
+        let work = hub.work(WORK).await.unwrap();
+
+        assert!(whoami.can_submit);
+        assert!(!reference.licenses.is_empty());
+        assert!(!draft.authors.is_empty());
+        assert!(created.upload.fields.contains_key("key"), "{created:?}");
+        assert_eq!(status.state, SubmissionState::Finalized);
+        assert_eq!(metadata.title(), "Ocean heat uptake since 2005");
+        assert!(!work.removed);
+    }
+
+    #[tokio::test]
+    async fn request_bodies_take_the_contracts_shape() {
+        let server = MockServer::start().await;
+        let hub = hub(&server);
+        let packed = packed();
+        let entry = &packed.manifest[0];
+        Mock::given(path("/api/cli/v1/check"))
+            .and(body_partial_json(json!({
+                "target": WORK.0,
+                "answers": {
+                    "schema_version": 1,
+                    "license": "CC-BY-4.0",
+                    "attested": true,
+                    "ai": { "kind": "none" },
+                    "ancillary": { "answer": "no" },
+                    "authors": [
+                        { "kind": "person", "given_names": "Ada", "me": true,
+                          "orcid": "0000-0002-1825-0097",
+                          "affiliations": [{ "name": "University of London", "country": "GB" }] },
+                        { "kind": "person", "given_names": "Charles", "email": "cb@example.org" },
+                        { "kind": "organization", "organization": "O_7f3k2m9q" },
+                    ],
+                },
+            })))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/cli/v1/submissions"))
+            .and(body_partial_json(json!({ "file": {
+                "size": packed.bytes.len(),
+                "sha256": packed.sha256.to_string(),
+                "manifest": [{ "path": entry.path, "size": entry.size, "sha256": entry.sha256.to_string() }],
+            }})))
+            .respond_with(ResponseTemplate::new(201).set_body_json(example("CreatedV1")))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(header("if-match", "\"e1\""))
+            .and(body_partial_json(json!({ "metadata": {
+                "title": "Parsed title", "license": "CC-BY-4.0", "keywords": ["ocean heat", "argo floats"],
+                "fields": { "primary": "oceanography" },
+            }})))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(path(format!(
+            "/api/cli/v1/submissions/{SUBMISSION}/finalize"
+        )))
+        .and(body_partial_json(json!({
+            "ai": { "kind": "none" },
+            "ancillary": { "answer": "no" },
+            "attestation": { "basis": "author" },
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(example("SubmissionStatusV1")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+        hub.check(&answers(), Some(WORK)).await.unwrap();
+        hub.create_submission(&packed, None).await.unwrap();
+        let (metadata, etag) = fake::metadata("Parsed title");
+        hub.save_metadata(SUBMISSION, &metadata.with_answers(&answers()), &etag)
+            .await
+            .unwrap();
+        hub.finalize(SUBMISSION, &answers()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_error_keeps_hubs_code_details_and_body() {
+        let server = MockServer::start().await;
+        let body = example("ErrorV1");
+        route(&server, "POST", "check", 422, Some(body.clone())).await;
+
+        let err = hub(&server).check(&answers(), None).await.unwrap_err();
+
+        let HubError::Api(api) = &err else {
+            panic!("{err:?}");
+        };
+        assert_eq!((api.status, api.code.as_str()), (422, "answers_invalid"));
+        assert_eq!(api.errors[0].path, "authors[1].email");
+        assert_eq!(err.json(), body);
+        assert_eq!(
+            err.to_string(),
+            "Some answers need fixing. Each error names the field. (answers_invalid)\n  \
+             authors[1].email: Co-authors need an email. (missing)"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_token_names_the_variable_to_fix() {
+        let server = MockServer::start().await;
+        let body = json!({ "error": { "code": "cli_token_invalid", "message": "This token is not valid." } });
+        route(&server, "GET", "reference", 401, Some(body.clone())).await;
+
+        let err = hub(&server).reference().await.unwrap_err();
+
+        assert!(matches!(err, HubError::Unauthorized(_)), "{err:?}");
+        assert_eq!(
+            err.to_string(),
+            "Hub didn't accept VALENCY_TOKEN (cli_token_invalid). \
+             Create a token in Hub settings and export it."
+        );
+        assert_eq!(err.json(), json!({ "error": body["error"] }));
+    }
+
+    #[tokio::test]
+    async fn an_old_cli_is_told_how_to_update() {
+        let server = MockServer::start().await;
+        let body = json!({ "error": {
+            "code": "cli_upgrade_required", "message": "Too old.", "min_version": "0.2.0" } });
+        route(&server, "GET", "whoami", 426, Some(body)).await;
+
+        let err = hub(&server).whoami().await.unwrap_err();
+
+        assert!(matches!(err, HubError::UpgradeRequired(_)), "{err:?}");
+        assert_eq!(err.code(), "cli_upgrade_required");
+        assert_eq!(
+            err.to_string(),
+            "This CLI is too old for Hub, which needs 0.2.0 or later. \
+             Update it: curl -fsSL https://hub.valency.io/install.sh | sh"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_without_the_envelope_is_unexpected() {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/cli/v1/whoami"))
+            .respond_with(ResponseTemplate::new(502).set_body_string("<html>Bad gateway</html>"))
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/cli/v1/reference"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "licenses": [] })))
+            .mount(&server)
+            .await;
+        let hub = hub(&server);
+
+        let gateway = hub.whoami().await.unwrap_err();
+        let garbled = hub.reference().await.unwrap_err();
+
+        assert_eq!(gateway.code(), "hub_response_invalid");
+        assert!(gateway.to_string().contains("HTTP 502"), "{gateway}");
+        assert!(
+            gateway.to_string().contains("<html>Bad gateway</html>"),
+            "{gateway}"
+        );
+        assert!(garbled.to_string().contains("missing field"), "{garbled}");
+    }
+
+    #[tokio::test]
+    async fn no_answer_is_a_network_error() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let closed = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        let hub = Hub::new(&closed, Token::parse(Some(TOKEN.into())).unwrap()).unwrap();
+
+        let err = hub.whoami().await.unwrap_err();
+
+        assert_eq!(err.code(), "hub_unreachable");
+        assert!(err.to_string().starts_with("Couldn't reach Hub: "), "{err}");
+    }
+
+    struct Capture(std::sync::mpsc::Sender<Request>);
+
+    impl Respond for Capture {
+        fn respond(&self, request: &Request) -> ResponseTemplate {
+            self.0.send(request.clone()).unwrap();
+            ResponseTemplate::new(204)
+        }
+    }
+
+    #[tokio::test]
+    async fn the_upload_is_a_sized_form_with_the_file_last_and_no_token() {
+        let server = MockServer::start().await;
+        let (sender, received) = std::sync::mpsc::channel();
+        Mock::given(method("POST"))
+            .and(path("/bucket"))
+            .respond_with(Capture(sender))
+            .mount(&server)
+            .await;
+        let mut post = fake::created().upload;
+        post.url = format!("{}/bucket", server.uri());
+        post.fields.insert("policy".into(), "cG9saWN5".into());
+        let packed = packed();
+
+        hub(&server).upload(&post, &packed).await.unwrap();
+
+        let request = received.recv().unwrap();
+        let length: usize = request.headers["content-length"]
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(length, request.body.len());
+        assert!(!request.headers.contains_key("authorization"));
+        let body = &request.body;
+        let at = |needle: &str| {
+            body.windows(needle.len())
+                .position(|w| w == needle.as_bytes())
+                .unwrap_or_else(|| panic!("no {needle} in the form"))
+        };
+        let file = at("name=\"file\"");
+        assert!(at("name=\"key\"") < file && at("name=\"policy\"") < file);
+        let archive_at = body
+            .windows(packed.bytes.len())
+            .position(|w| w == packed.bytes.as_slice())
+            .expect("the archive bytes, unchanged");
+        assert!(archive_at > file);
+    }
+
+    #[tokio::test]
+    async fn storage_refusing_the_upload_says_why() {
+        let server = MockServer::start().await;
+        Mock::given(path("/bucket"))
+            .respond_with(ResponseTemplate::new(403).set_body_string(
+                "<Error><Code>AccessDenied</Code><Message>Policy expired</Message></Error>",
+            ))
+            .mount(&server)
+            .await;
+        let mut post = fake::created().upload;
+        post.url = format!("{}/bucket", server.uri());
+
+        let err = hub(&server).upload(&post, &packed()).await.unwrap_err();
+
+        assert!(
+            matches!(err, UploadError::Rejected { status: 403, .. }),
+            "{err:?}"
+        );
+        assert!(err.to_string().contains("Policy expired"), "{err}");
+    }
+
+    #[test]
+    fn the_token_comes_from_the_environment_trimmed() {
+        assert!(matches!(Token::parse(None), Err(CliError::TokenMissing)));
+        assert!(matches!(
+            Token::parse(Some("  ".into())),
+            Err(CliError::TokenMissing)
+        ));
+        assert!(matches!(
+            Token::parse(Some("tok_a b".into())),
+            Err(CliError::TokenMalformed)
+        ));
+        assert_eq!(Token::parse(Some("tok_ab\n".into())).unwrap().0, "tok_ab");
+        assert_eq!(
+            format!("{:?}", Token::parse(Some("tok_ab".into())).unwrap()),
+            "Token(…)"
+        );
+    }
+
+    #[test]
+    fn the_hub_url_keeps_its_path_and_takes_only_http() {
+        let token = || Token::parse(Some(TOKEN.into())).unwrap();
+        let hub = Hub::new("https://example.test/hub", token()).unwrap();
+        assert_eq!(
+            hub.request(Method::GET, "whoami")
+                .build()
+                .unwrap()
+                .url()
+                .as_str(),
+            "https://example.test/hub/api/cli/v1/whoami"
+        );
+        assert!(matches!(
+            Hub::new("hub.valency.io", token()),
+            Err(CliError::HubUrlInvalid(_))
+        ));
+        assert!(matches!(
+            Hub::new("ftp://hub.valency.io", token()),
+            Err(CliError::HubUrlInvalid(_))
+        ));
+    }
+}

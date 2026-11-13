@@ -2,6 +2,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -422,8 +423,8 @@ pub enum MachineContributor {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TemplateContributor {
-    pub template_id: String,
-    pub component_ids: Vec<String>,
+    pub template_id: Uuid,
+    pub component_ids: Vec<Uuid>,
     pub credit_roles: Vec<String>,
     pub attribution_level: Option<AttributionLevel>,
     pub display_name: Option<String>,
@@ -435,9 +436,9 @@ struct MachineContributorRepr {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     author_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    template_id: Option<String>,
+    template_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    component_ids: Vec<String>,
+    component_ids: Vec<Uuid>,
     credit_roles: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attribution_level: Option<AttributionLevel>,
@@ -687,7 +688,7 @@ mod tests {
 
     #[test]
     fn answers_ai_none_and_contributors_are_exclusive() {
-        let both = "[ai]\nnone = true\n[[ai.contributors]]\ntemplate_id = \"t\"\ncredit_roles = []";
+        let both = "[ai]\nnone = true\n[[ai.contributors]]\ntemplate_id = \"2b7e0c9a-1d3f-4e5a-8b6c-7d8e9f0a1b2c\"\ncredit_roles = []";
         let err = answers_with_ai(both).unwrap_err();
         assert!(err.message().contains("not both"), "{err}");
 
@@ -701,8 +702,7 @@ mod tests {
 
     #[test]
     fn answers_ai_contributor_is_kept_or_from_a_template() {
-        let both =
-            "[ai]\n[[ai.contributors]]\nauthor_id = \"a\"\ntemplate_id = \"t\"\ncredit_roles = []";
+        let both = "[ai]\n[[ai.contributors]]\nauthor_id = \"a\"\ntemplate_id = \"2b7e0c9a-1d3f-4e5a-8b6c-7d8e9f0a1b2c\"\ncredit_roles = []";
         let err = answers_with_ai(both).unwrap_err();
         assert!(err.message().contains("not both"), "{err}");
 

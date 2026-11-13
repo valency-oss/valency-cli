@@ -1,0 +1,484 @@
+//! Domain types to wire types and back. Nothing outside `src/hub/` sees a wire type.
+
+use std::num::NonZeroU64;
+
+use super::error::FieldError;
+use super::wire;
+use super::*;
+use crate::answers::{
+    self, AiUse, Ancillary, AncillaryAnswer, AncillaryRole, AttestedRelation, AttributionLevel,
+    Author, IdentifierScheme, MachineContributor, ProofSystem,
+};
+
+/// The submission's metadata as Hub holds it. `with_answers` lays `valency.toml` over it for the
+/// PATCH, so fields the answers don't cover keep Hub's values.
+#[derive(Debug, Clone)]
+pub struct Metadata {
+    wire: wire::MetadataV1,
+    authors_read_only: bool,
+}
+
+impl Metadata {
+    pub fn title(&self) -> &str {
+        &self.wire.title
+    }
+
+    /// A new version keeps the previous version's authors, so they stay as Hub has them.
+    pub fn with_answers(&self, answers: &Answers) -> Metadata {
+        let mut wire = self.wire.clone();
+        if let Some(title) = &answers.title {
+            wire.title = title.clone();
+        }
+        if let Some(text) = &answers.r#abstract {
+            wire.abstract_ = Some(text.clone());
+        }
+        if !self.authors_read_only {
+            wire.authors = answers.authors.iter().map(author).collect();
+        }
+        wire.fields = Some(fields(&answers.fields));
+        wire.keywords = answers.keywords.clone();
+        wire.license = Some(answers.license.0.clone());
+        wire.related = answers.related.iter().map(related).collect();
+        if let Some(notes) = &answers.version_notes {
+            wire.version_notes = Some(notes.clone());
+        }
+        Metadata {
+            wire,
+            authors_read_only: self.authors_read_only,
+        }
+    }
+
+    pub(super) fn patch(&self) -> wire::MetadataPatchV1 {
+        wire::MetadataPatchV1 {
+            metadata: self.wire.clone(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn json(&self) -> serde_json::Value {
+        serde_json::to_value(&self.wire).expect("metadata serializes")
+    }
+}
+
+impl From<wire::MetadataReadV1> for (Metadata, Etag) {
+    fn from(read: wire::MetadataReadV1) -> Self {
+        (
+            Metadata {
+                wire: read.metadata,
+                authors_read_only: read.authors_read_only,
+            },
+            Etag(read.etag),
+        )
+    }
+}
+
+pub(super) fn check(answers: &Answers, target: Option<WorkId>) -> Result<wire::CheckV1, HubError> {
+    Ok(wire::CheckV1 {
+        answers: answers_v1(answers)?,
+        target: target.map(|w| w.0),
+    })
+}
+
+pub(super) fn finalize(answers: &Answers) -> Result<wire::FinalizeV1, HubError> {
+    Ok(wire::FinalizeV1 {
+        ai: ai(&answers.ai)?,
+        ancillary: ancillary(&answers.ancillary),
+        attestation: attestation(&answers.authors),
+    })
+}
+
+pub(super) fn create(archive: &Packed, target: Option<WorkId>) -> wire::CreateSubmissionV1 {
+    wire::CreateSubmissionV1 {
+        file: wire::FileV1 {
+            size: NonZeroU64::new(archive.bytes.len() as u64)
+                .expect("a gzip stream is never empty"),
+            sha256: archive.sha256.to_string(),
+            manifest: archive
+                .manifest
+                .iter()
+                .map(|entry| wire::ManifestEntryV1 {
+                    path: entry.path.clone(),
+                    size: entry.size,
+                    sha256: entry.sha256.to_string(),
+                })
+                .collect(),
+        },
+        target: target.map(|w| w.0),
+    }
+}
+
+pub(super) fn draft_request(tex: &[TexHead]) -> wire::DraftRequestV1 {
+    wire::DraftRequestV1 {
+        tex: tex
+            .iter()
+            .map(|t| wire::TexHeadV1 {
+                path: t.path.clone(),
+                head: t.head.clone(),
+            })
+            .collect(),
+    }
+}
+
+fn answers_v1(answers: &Answers) -> Result<wire::AnswersV1, HubError> {
+    Ok(wire::AnswersV1 {
+        schema_version: wire::AnswersV1SchemaVersion::try_from(1)
+            .expect("the contract's only schema version"),
+        license: answers.license.0.clone(),
+        related: answers.related.iter().map(related).collect(),
+        fields: fields(&answers.fields),
+        keywords: answers.keywords.clone(),
+        authors: answers.authors.iter().map(author).collect(),
+        ai: ai(&answers.ai)?,
+        ancillary: ancillary(&answers.ancillary),
+        version_notes: answers.version_notes.clone(),
+        title: answers.title.clone(),
+        abstract_: answers.r#abstract.clone(),
+        attested: true,
+    })
+}
+
+/// `relation` has no v1 field; Hub keeps only an attested relation.
+fn related(related: &answers::RelatedIdentifier) -> wire::RelatedV1 {
+    wire::RelatedV1 {
+        scheme: match related.scheme {
+            IdentifierScheme::Doi => wire::RelatedV1Scheme::Doi,
+            IdentifierScheme::Url => wire::RelatedV1Scheme::Url,
+        },
+        value: related.value.clone(),
+        attested_relation: related.attested_relation.map(|r| match r {
+            AttestedRelation::IsVersionOf => wire::RelatedV1AttestedRelation::IsVersionOf,
+            AttestedRelation::IsPreprintOf => wire::RelatedV1AttestedRelation::IsPreprintOf,
+            AttestedRelation::IsIdenticalTo => wire::RelatedV1AttestedRelation::IsIdenticalTo,
+        }),
+    }
+}
+
+fn fields(fields: &answers::Fields) -> wire::FieldsV1 {
+    wire::FieldsV1 {
+        primary: fields.primary.clone(),
+        secondary: fields.secondary.clone(),
+        topics: fields.topics.clone(),
+    }
+}
+
+fn author<T: From<wire::PersonV1> + From<wire::OrganizationAuthorV1>>(author: &Author) -> T {
+    match author {
+        Author::Person(person) => wire::PersonV1 {
+            kind: wire::PersonV1Kind::Person,
+            given_names: person.given_names.clone(),
+            family_name: person.family_name.clone(),
+            appears_as: person.appears_as.clone(),
+            email: person.email.as_ref().map(|e| e.as_str().to_owned()),
+            orcid: person.orcid.as_ref().map(|o| o.as_str().to_owned()),
+            me: person.submitter,
+            affiliations: person
+                .affiliations
+                .iter()
+                .map(|a| wire::AffiliationV1 {
+                    name: a.name.clone(),
+                    country: a.country.clone(),
+                })
+                .collect(),
+        }
+        .into(),
+        Author::Organization { organization } => wire::OrganizationAuthorV1 {
+            kind: wire::OrganizationAuthorV1Kind::Organization,
+            organization: organization.0.clone(),
+        }
+        .into(),
+    }
+}
+
+/// v1 adds AI contributors from templates only, so one kept by `author_id` can't be sent.
+fn ai<T: From<wire::NoAiV1> + From<wire::AiContributorsV1>>(ai: &AiUse) -> Result<T, HubError> {
+    let contributors = match ai {
+        AiUse::None => {
+            return Ok(wire::NoAiV1 {
+                kind: wire::NoAiV1Kind::None,
+            }
+            .into());
+        }
+        AiUse::Contributors(contributors) => contributors,
+    };
+    let mut kept = Vec::new();
+    let mut sent = Vec::new();
+    for (i, contributor) in contributors.iter().enumerate() {
+        match contributor {
+            MachineContributor::Kept { .. } => kept.push(FieldError {
+                path: format!("ai.contributors[{i}].author_id"),
+                code: "ai_contributor_kept".to_owned(),
+                message: "Hub can't keep an AI contributor by author_id from the CLI yet; \
+                          add it again with template_id"
+                    .to_owned(),
+            }),
+            MachineContributor::FromTemplate(t) => sent.push(wire::MachineContributorV1 {
+                template_id: t.template_id,
+                component_ids: t.component_ids.clone(),
+                credit_roles: t.credit_roles.clone(),
+                attribution_level: match t.attribution_level {
+                    Some(AttributionLevel::Author) => {
+                        wire::MachineContributorV1AttributionLevel::Author
+                    }
+                    Some(AttributionLevel::Collaborator) | None => {
+                        wire::MachineContributorV1AttributionLevel::Collaborator
+                    }
+                },
+                display_name: t.display_name.clone(),
+            }),
+        }
+    }
+    if !kept.is_empty() {
+        return Err(HubError::AnswersInvalid(kept));
+    }
+    Ok(wire::AiContributorsV1 {
+        kind: wire::AiContributorsV1Kind::Contributors,
+        contributors: sent,
+    }
+    .into())
+}
+
+fn ancillary<T: From<wire::NoAncillaryV1> + From<wire::AncillaryItemsV1>>(
+    ancillary: &Ancillary,
+) -> T {
+    match ancillary.answer {
+        AncillaryAnswer::No => wire::NoAncillaryV1 {
+            answer: wire::NoAncillaryV1Answer::No,
+        }
+        .into(),
+        AncillaryAnswer::Yes => wire::AncillaryItemsV1 {
+            answer: wire::AncillaryItemsV1Answer::Yes,
+            items: ancillary
+                .items
+                .iter()
+                .map(|item| wire::AncillaryItemV1 {
+                    role: match item.role {
+                        AncillaryRole::FormalProof => wire::AncillaryItemV1Role::FormalProof,
+                        AncillaryRole::FormalProofRegistry => {
+                            wire::AncillaryItemV1Role::FormalProofRegistry
+                        }
+                        AncillaryRole::Astra => wire::AncillaryItemV1Role::Astra,
+                        AncillaryRole::ProofLink => wire::AncillaryItemV1Role::ProofLink,
+                        AncillaryRole::Code => wire::AncillaryItemV1Role::Code,
+                        AncillaryRole::Data => wire::AncillaryItemV1Role::Data,
+                    },
+                    proof_system: item.proof_system.map(|p| match p {
+                        ProofSystem::Lean4 => wire::AncillaryItemV1ProofSystem::Lean4,
+                        ProofSystem::Bend2 => wire::AncillaryItemV1ProofSystem::Bend2,
+                    }),
+                    url: item.url.clone(),
+                    sha256: item.sha256.clone(),
+                })
+                .collect(),
+        }
+        .into(),
+    }
+}
+
+/// `author` when the submitter is on the byline, otherwise a member of its first organization.
+/// With neither, Hub's finalize refuses the attestation and says why.
+fn attestation(authors: &[Author]) -> wire::FinalizeV1Attestation {
+    let on_byline = authors
+        .iter()
+        .any(|a| matches!(a, Author::Person(p) if p.submitter));
+    let organization = authors.iter().find_map(|a| match a {
+        Author::Organization { organization } => Some(organization.0.clone()),
+        Author::Person(_) => None,
+    });
+    match organization.filter(|_| !on_byline) {
+        Some(organization) => wire::OrganizationAttestationV1 {
+            basis: wire::OrganizationAttestationV1Basis::OrganizationMember,
+            organization,
+        }
+        .into(),
+        None => wire::AuthorAttestationV1 {
+            basis: wire::AuthorAttestationV1Basis::Author,
+        }
+        .into(),
+    }
+}
+
+impl From<wire::WhoAmIv1> for WhoAmI {
+    fn from(w: wire::WhoAmIv1) -> Self {
+        WhoAmI {
+            user: User {
+                id: w.user.id,
+                email: w.user.email,
+                name: w.user.name,
+                given_name: w.user.given_name,
+                family_name: w.user.family_name,
+                orcid: w.user.orcid,
+                organizations: w
+                    .user
+                    .organizations
+                    .into_iter()
+                    .map(|o| Organization {
+                        id: o.id,
+                        name: o.name,
+                        can_publish: o.can_publish,
+                    })
+                    .collect(),
+            },
+            can_submit: w.permissions.submit_papers,
+            min_cli_version: w.min_cli_version,
+            hub_origin: w.hub_origin,
+        }
+    }
+}
+
+impl From<wire::ReferenceV1> for Reference {
+    fn from(w: wire::ReferenceV1) -> Self {
+        Reference {
+            licenses: w
+                .licenses
+                .into_iter()
+                .map(|l| License {
+                    id: l.id,
+                    label: l.label,
+                    full_name: l.full_name,
+                    url: l.url,
+                    summary: l.summary,
+                })
+                .collect(),
+            credit_roles: w
+                .credit_roles
+                .into_iter()
+                .map(|r| CreditRole {
+                    key: r.key,
+                    label: r.label,
+                    description: r.description,
+                })
+                .collect(),
+            domains: w
+                .domains
+                .into_iter()
+                .map(|d| Domain {
+                    slug: d.slug,
+                    label: d.label,
+                    fields: d
+                        .fields
+                        .into_iter()
+                        .map(|f| Field {
+                            slug: f.slug,
+                            label: f.label,
+                        })
+                        .collect(),
+                })
+                .collect(),
+            topics: w
+                .topics
+                .into_iter()
+                .map(|t| Topic {
+                    slug: t.slug,
+                    label: t.label,
+                    field: t.field,
+                })
+                .collect(),
+            machine_templates: w
+                .machine_templates
+                .into_iter()
+                .map(|t| MachineTemplate {
+                    id: t.id,
+                    display_name: t.display_name,
+                    requires_display_name: t.requires_display_name,
+                    components: t
+                        .components
+                        .into_iter()
+                        .map(|c| Component {
+                            id: c.id,
+                            display_name: c.display_name,
+                            component_type: c.component_type,
+                            model_name: c.model_name,
+                            provider: c.provider,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<wire::DraftV1> for AuthorDraft {
+    fn from(w: wire::DraftV1) -> Self {
+        AuthorDraft {
+            main_file: w.main_file,
+            authors: w
+                .authors
+                .into_iter()
+                .map(|a| DraftAuthor {
+                    name: a.name,
+                    email: a.email,
+                    orcid: a.orcid,
+                    affiliations: a.affiliations,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<wire::CreatedV1> for Created {
+    fn from(w: wire::CreatedV1) -> Self {
+        Created {
+            id: SubmissionId(w.id),
+            upload: PresignedPost {
+                url: w.upload.url,
+                fields: w.upload.fields.into_iter().collect(),
+                expires_at: w.upload.expires_at,
+            },
+        }
+    }
+}
+
+impl From<wire::SubmissionStatusV1> for SubmissionStatus {
+    fn from(w: wire::SubmissionStatusV1) -> Self {
+        use wire::Disposition as D;
+        use wire::SubmissionStatusV1Document as Doc;
+        SubmissionStatus {
+            id: SubmissionId(w.id),
+            state: w.status.into(),
+            url: w.submission_url,
+            work: w.work_id.map(WorkId),
+            document: w.document.map(|d| match d {
+                Doc::Processing => DocumentState::Processing,
+                Doc::Ready => DocumentState::Ready,
+                Doc::Failed => DocumentState::Failed,
+                Doc::Unknown => DocumentState::Unknown,
+            }),
+            failure: w.failure.map(|f| Failure {
+                code: f.code,
+                disposition: match f.disposition {
+                    D::Retry => Disposition::Retry,
+                    D::FixAndResubmit => Disposition::FixAndResubmit,
+                    D::Rejected => Disposition::Rejected,
+                    D::Unknown => Disposition::Unknown,
+                },
+            }),
+        }
+    }
+}
+
+impl From<wire::SubmissionStateV1> for SubmissionState {
+    fn from(w: wire::SubmissionStateV1) -> Self {
+        use wire::SubmissionStateV1 as S;
+        match w {
+            S::AwaitingUpload => SubmissionState::AwaitingUpload,
+            S::Uploaded => SubmissionState::Uploaded,
+            S::Processing => SubmissionState::Processing,
+            S::ReadyToFinalize => SubmissionState::ReadyToFinalize,
+            S::Finalized => SubmissionState::Finalized,
+            S::Failed => SubmissionState::Failed,
+            S::Unknown => SubmissionState::Unknown,
+        }
+    }
+}
+
+impl From<wire::WorkV1> for Work {
+    fn from(w: wire::WorkV1) -> Self {
+        Work {
+            id: WorkId(w.id),
+            title: w.title,
+            removed: w.removed,
+            raw_sha256: w.raw_sha256,
+            open_submission: w.open_submission_id.map(SubmissionId),
+        }
+    }
+}
