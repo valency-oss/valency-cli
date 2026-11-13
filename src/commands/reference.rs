@@ -52,6 +52,13 @@ fn listing(reference: &Reference) -> String {
             let _ = writeln!(out, "    {} ({})", topic.slug, topic.label);
         }
     }
+    out += "AI templates (ai.contributors.template_id, then component_ids):\n";
+    for template in &reference.machine_templates {
+        let _ = writeln!(out, "  {} ({})", template.id, template.display_name);
+        for component in &template.components {
+            let _ = writeln!(out, "    {} ({})", component.id, component.display_name);
+        }
+    }
     out
 }
 
@@ -82,7 +89,10 @@ mod tests {
              Topics (fields.topics), by field:\n\
              \x20 Oceanography\n\
              \x20   ocean-mixing (Ocean mixing)\n\
-             \x20   tides (Tides)\n"
+             \x20   tides (Tides)\n\
+             AI templates (ai.contributors.template_id, then component_ids):\n\
+             \x20 00000000-0000-0000-0000-000000002b7e (Claude)\n\
+             \x20   00000000-0000-0000-0000-000000003c8f (Claude Opus)\n"
         );
     }
 

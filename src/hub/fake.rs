@@ -260,7 +260,18 @@ pub fn reference() -> Reference {
             label: "Ocean mixing".into(),
             field: "oceanography".into(),
         }],
-        machine_templates: vec![],
+        machine_templates: vec![MachineTemplate {
+            id: Uuid::from_u128(0x2b7e),
+            display_name: "Claude".into(),
+            requires_display_name: false,
+            components: vec![Component {
+                id: Uuid::from_u128(0x3c8f),
+                display_name: "Claude Opus".into(),
+                component_type: "model".into(),
+                model_name: Some("claude-opus".into()),
+                provider: Some("Anthropic".into()),
+            }],
+        }],
     }
 }
 

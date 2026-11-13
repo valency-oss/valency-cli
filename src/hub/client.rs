@@ -53,7 +53,14 @@ impl Hub {
     pub fn new(base: &str, token: Token) -> Result<Self, CliError> {
         let invalid = |reason: String| CliError::HubUrlInvalid(format!("{base:?}: {reason}"));
         let mut base: Url = base.trim().parse().map_err(|e| invalid(format!("{e}")))?;
-        if !matches!(base.scheme(), "https" | "http") {
+        let loopback = match base.host() {
+            Some(url::Host::Domain(name)) => name == "localhost",
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        };
+        // Every request carries the token, so plain http is for a Hub on this machine only.
+        if !(base.scheme() == "https" || base.scheme() == "http" && loopback) {
             return Err(invalid("use an https:// URL".into()));
         }
         if !base.path().ends_with('/') {
@@ -611,7 +618,7 @@ mod tests {
     }
 
     #[test]
-    fn the_hub_url_keeps_its_path_and_takes_only_http() {
+    fn the_hub_url_keeps_its_path_and_takes_https_or_a_local_http() {
         let token = || Token::parse(Some(TOKEN.into())).unwrap();
         let hub = Hub::new("https://example.test/hub", token()).unwrap();
         assert_eq!(
@@ -626,9 +633,22 @@ mod tests {
             Hub::new("hub.valency.io", token()),
             Err(CliError::HubUrlInvalid(_))
         ));
-        assert!(matches!(
-            Hub::new("ftp://hub.valency.io", token()),
-            Err(CliError::HubUrlInvalid(_))
-        ));
+        for refused in [
+            "ftp://hub.valency.io",
+            "http://hub.valency.io",
+            "http://10.0.0.5:8000",
+        ] {
+            assert!(
+                matches!(Hub::new(refused, token()), Err(CliError::HubUrlInvalid(_))),
+                "{refused}"
+            );
+        }
+        for local in [
+            "http://localhost:8000",
+            "http://127.0.0.1:18835",
+            "http://[::1]:8000",
+        ] {
+            assert!(Hub::new(local, token()).is_ok(), "{local}");
+        }
     }
 }

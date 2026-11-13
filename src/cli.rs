@@ -46,7 +46,7 @@ pub enum Command {
         wait: Option<Duration>,
     },
 
-    /// List the licenses, credit roles, fields and topics Hub accepts
+    /// List the licenses, credit roles, fields, topics and AI templates Hub accepts
     Reference,
 
     /// Work with the author list
