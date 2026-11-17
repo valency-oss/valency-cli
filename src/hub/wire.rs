@@ -1643,7 +1643,7 @@ pub struct TopicV1 {
 ///A presigned POST. Send `fields` as form fields, then the archive as `file`.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct UploadV1 {
-    pub expires_at: ::chrono::DateTime<::chrono::offset::Utc>,
+    pub expires_at: ::jiff::Timestamp,
     pub fields: ::std::collections::HashMap<::std::string::String, ::std::string::String>,
     pub url: ::std::string::String,
 }
