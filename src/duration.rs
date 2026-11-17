@@ -5,6 +5,9 @@ const NANOS_PER_SEC: u128 = 1_000_000_000;
 /// Parses `--wait`: spans such as `90s`, `10m`, `1h30m` or `1h 30m`, with the units and
 /// spellings of the humantime crate.
 pub fn parse(text: &str) -> Result<Duration, String> {
+    if text == "0" {
+        return Ok(Duration::ZERO);
+    }
     let mut rest = text.trim_start();
     if rest.is_empty() {
         return Err("expected a duration, such as 90s or 10m".into());
@@ -17,10 +20,12 @@ pub fn parse(text: &str) -> Result<Duration, String> {
         }
         let (fraction, after) = match after.strip_prefix('.') {
             Some(after) => match split_digits(after) {
-                ("", _) => return Err(format!("expected digits after {whole}.")),
+                (fraction, _) if fraction.is_empty() => {
+                    return Err(format!("expected digits after {whole}."));
+                }
                 split => split,
             },
-            None => ("", after),
+            None => (String::new(), after),
         };
         let after = after.trim_start();
         let end = after
@@ -60,11 +65,13 @@ pub fn parse(text: &str) -> Result<Duration, String> {
     Ok(Duration::new(secs, (total % NANOS_PER_SEC) as u32))
 }
 
-fn split_digits(text: &str) -> (&str, &str) {
-    text.split_at(
-        text.find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(text.len()),
-    )
+/// The digits at the start of `text`, skipping whitespace among them as humantime does.
+fn split_digits(text: &str) -> (String, &str) {
+    let end = text
+        .find(|c: char| !(c.is_ascii_digit() || c.is_whitespace()))
+        .unwrap_or(text.len());
+    let (number, rest) = text.split_at(end);
+    (number.chars().filter(char::is_ascii_digit).collect(), rest)
 }
 
 fn too_large() -> String {
@@ -110,6 +117,10 @@ mod tests {
             ("3µs", Duration::from_micros(3)),
             ("7ns", Duration::from_nanos(7)),
             ("0s", Duration::ZERO),
+            ("0", Duration::ZERO),
+            ("1 0s", secs(10)),
+            ("1 .5h", secs(5_400)),
+            ("1. 5h", secs(5_400)),
         ] {
             assert_eq!(parse(text), Ok(expected), "{text:?}");
         }
@@ -121,6 +132,7 @@ mod tests {
             ("", "expected a duration"),
             ("   ", "expected a duration"),
             ("90", "90 needs a unit"),
+            (" 0", "0 needs a unit"),
             ("10x", "unknown unit \"x\""),
             ("h", "expected a number at \"h\""),
             ("-1s", "expected a number at \"-1s\""),
