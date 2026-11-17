@@ -1,0 +1,3889 @@
+{
+  "components": {
+    "schemas": {
+      "AffiliationV1": {
+        "examples": [
+          {
+            "country": "GB",
+            "name": "University of London"
+          }
+        ],
+        "properties": {
+          "country": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country"
+          },
+          "name": {
+            "maxLength": 500,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "AffiliationV1",
+        "type": "object"
+      },
+      "AiContributorsV1": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "contributors": [
+              {
+                "attribution_level": "COLLABORATOR",
+                "component_ids": [
+                  "9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d"
+                ],
+                "credit_roles": [
+                  "Software"
+                ],
+                "template_id": "4f6a8c0e-2b4d-4f6a-8c0e-2b4d6f8a0c2e"
+              }
+            ],
+            "kind": "contributors"
+          }
+        ],
+        "properties": {
+          "contributors": {
+            "items": {
+              "$ref": "#/components/schemas/MachineContributorV1"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Contributors",
+            "type": "array"
+          },
+          "kind": {
+            "const": "contributors",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "contributors"
+        ],
+        "title": "AiContributorsV1",
+        "type": "object"
+      },
+      "AncillaryItemV1": {
+        "additionalProperties": false,
+        "description": "Code, data, a formal proof or an ASTRA workflow behind the paper.",
+        "examples": [
+          {
+            "role": "code",
+            "url": "https://github.com/ada/ocean-heat"
+          }
+        ],
+        "properties": {
+          "proof_system": {
+            "anyOf": [
+              {
+                "enum": [
+                  "lean4",
+                  "bend2"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For `formal_proof` only. None means Lean 4.",
+            "title": "Proof System"
+          },
+          "role": {
+            "enum": [
+              "formal_proof",
+              "formal_proof_registry",
+              "astra",
+              "proof_link",
+              "code",
+              "data"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The artifact's SHA-256, for an artifact that isn't public yet.",
+            "title": "Sha256"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "title": "AncillaryItemV1",
+        "type": "object"
+      },
+      "AncillaryItemsV1": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "answer": "yes",
+            "items": [
+              {
+                "role": "code",
+                "url": "https://github.com/ada/ocean-heat"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "answer": {
+            "const": "yes",
+            "title": "Answer",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AncillaryItemV1"
+            },
+            "maxItems": 33,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "answer",
+          "items"
+        ],
+        "title": "AncillaryItemsV1",
+        "type": "object"
+      },
+      "AnswersV1": {
+        "additionalProperties": false,
+        "description": "The answers in `valency.toml`, without its `[hub]` table.",
+        "examples": [
+          {
+            "ai": {
+              "kind": "none"
+            },
+            "ancillary": {
+              "answer": "no"
+            },
+            "attested": true,
+            "authors": [
+              {
+                "affiliations": [
+                  {
+                    "country": "GB",
+                    "name": "University of London"
+                  }
+                ],
+                "appears_as": "A. Lovelace",
+                "email": "ada@example.edu",
+                "family_name": "Lovelace",
+                "given_names": "Ada",
+                "kind": "person",
+                "me": true,
+                "orcid": "0000-0002-1825-0097"
+              },
+              {
+                "email": "cb@example.org",
+                "family_name": "Babbage",
+                "given_names": "Charles",
+                "kind": "person"
+              }
+            ],
+            "fields": {
+              "primary": "oceanography"
+            },
+            "keywords": [
+              "ocean heat",
+              "argo floats"
+            ],
+            "license": "CC-BY-4.0",
+            "schema_version": 1
+          }
+        ],
+        "properties": {
+          "abstract": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Overrides the abstract Hub parses from the paper.",
+            "title": "Abstract"
+          },
+          "ai": {
+            "discriminator": {
+              "mapping": {
+                "contributors": "#/components/schemas/AiContributorsV1",
+                "none": "#/components/schemas/NoAiV1"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NoAiV1"
+              },
+              {
+                "$ref": "#/components/schemas/AiContributorsV1"
+              }
+            ],
+            "title": "Ai"
+          },
+          "ancillary": {
+            "discriminator": {
+              "mapping": {
+                "no": "#/components/schemas/NoAncillaryV1",
+                "yes": "#/components/schemas/AncillaryItemsV1"
+              },
+              "propertyName": "answer"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NoAncillaryV1"
+              },
+              {
+                "$ref": "#/components/schemas/AncillaryItemsV1"
+              }
+            ],
+            "title": "Ancillary"
+          },
+          "attested": {
+            "const": true,
+            "description": "The researcher agreed: \"I am an author of this work or am authorized to\nsubmit it on behalf of an organization on its byline.",
+            "title": "Attested",
+            "type": "boolean"
+          },
+          "authors": {
+            "description": "In byline order.",
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "organization": "#/components/schemas/OrganizationAuthorV1",
+                  "person": "#/components/schemas/PersonV1"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/PersonV1"
+                },
+                {
+                  "$ref": "#/components/schemas/OrganizationAuthorV1"
+                }
+              ]
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Authors",
+            "type": "array"
+          },
+          "fields": {
+            "$ref": "#/components/schemas/FieldsV1"
+          },
+          "keywords": {
+            "items": {
+              "maxLength": 100,
+              "type": "string"
+            },
+            "maxItems": 30,
+            "title": "Keywords",
+            "type": "array"
+          },
+          "license": {
+            "description": "An SPDX id from `reference`.",
+            "maxLength": 100,
+            "title": "License",
+            "type": "string"
+          },
+          "related": {
+            "items": {
+              "$ref": "#/components/schemas/RelatedV1"
+            },
+            "maxItems": 20,
+            "title": "Related",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": 1,
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Overrides the title Hub parses from the paper.",
+            "title": "Title"
+          },
+          "version_notes": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What changed in this version, shown with it on Hub.",
+            "title": "Version Notes"
+          }
+        },
+        "required": [
+          "schema_version",
+          "license",
+          "fields",
+          "authors",
+          "ai",
+          "ancillary",
+          "attested"
+        ],
+        "title": "AnswersV1",
+        "type": "object"
+      },
+      "AuthorAttestationV1": {
+        "additionalProperties": false,
+        "description": "The submitter is an author on the byline.",
+        "examples": [
+          {
+            "basis": "author"
+          }
+        ],
+        "properties": {
+          "basis": {
+            "const": "author",
+            "title": "Basis",
+            "type": "string"
+          }
+        },
+        "required": [
+          "basis"
+        ],
+        "title": "AuthorAttestationV1",
+        "type": "object"
+      },
+      "CheckV1": {
+        "additionalProperties": false,
+        "description": "`check`: run Hub's rules on the answers. Nothing is written.",
+        "examples": [
+          {
+            "answers": {
+              "ai": {
+                "kind": "none"
+              },
+              "ancillary": {
+                "answer": "no"
+              },
+              "attested": true,
+              "authors": [
+                {
+                  "affiliations": [
+                    {
+                      "country": "GB",
+                      "name": "University of London"
+                    }
+                  ],
+                  "appears_as": "A. Lovelace",
+                  "email": "ada@example.edu",
+                  "family_name": "Lovelace",
+                  "given_names": "Ada",
+                  "kind": "person",
+                  "me": true,
+                  "orcid": "0000-0002-1825-0097"
+                },
+                {
+                  "email": "cb@example.org",
+                  "family_name": "Babbage",
+                  "given_names": "Charles",
+                  "kind": "person"
+                }
+              ],
+              "fields": {
+                "primary": "oceanography"
+              },
+              "keywords": [
+                "ocean heat",
+                "argo floats"
+              ],
+              "license": "CC-BY-4.0",
+              "schema_version": 1
+            }
+          }
+        ],
+        "properties": {
+          "answers": {
+            "$ref": "#/components/schemas/AnswersV1"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A work the caller created: check the answers as its new version.",
+            "title": "Target"
+          }
+        },
+        "required": [
+          "answers"
+        ],
+        "title": "CheckV1",
+        "type": "object"
+      },
+      "ComponentV1": {
+        "examples": [
+          {
+            "component_type": "model",
+            "display_name": "Claude Opus 5.5",
+            "id": "9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
+            "model_name": "claude-opus-5-5",
+            "provider": "Anthropic"
+          }
+        ],
+        "properties": {
+          "component_type": {
+            "title": "Component Type",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          }
+        },
+        "required": [
+          "id",
+          "display_name",
+          "component_type"
+        ],
+        "title": "ComponentV1",
+        "type": "object"
+      },
+      "CreateSubmissionV1": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "file": {
+              "manifest": [
+                {
+                  "path": "figures/heat.pdf",
+                  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "size": 48213
+                }
+              ],
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "size": 1048576
+            }
+          }
+        ],
+        "properties": {
+          "file": {
+            "$ref": "#/components/schemas/FileV1"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A work the caller created: submit the archive as its new version.",
+            "title": "Target"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "CreateSubmissionV1",
+        "type": "object"
+      },
+      "CreatedV1": {
+        "examples": [
+          {
+            "id": "7c1e2f4a-3b5d-4e6f-8a9b-0c1d2e3f4a5b",
+            "upload": {
+              "expires_at": "2026-12-11T15:15:00Z",
+              "fields": {
+                "key": "uploads/7c1e/paper.tar.gz",
+                "policy": "eyJ…"
+              },
+              "url": "https://uploads.valency.io/"
+            }
+          }
+        ],
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "upload": {
+            "$ref": "#/components/schemas/UploadV1"
+          }
+        },
+        "required": [
+          "id",
+          "upload"
+        ],
+        "title": "CreatedV1",
+        "type": "object"
+      },
+      "CreditRoleV1": {
+        "examples": [
+          {
+            "description": "Programming, software development or implementing algorithms.",
+            "key": "Software",
+            "label": "Software"
+          }
+        ],
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "key": {
+            "description": "The CRediT role string, as `credit_roles` takes it.",
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "description"
+        ],
+        "title": "CreditRoleV1",
+        "type": "object"
+      },
+      "Disposition": {
+        "description": "Client action implied by a FailureCode.\n\nA total function of FailureCode, defined here beside the enum rather\nthan in any API layer: the arXiv ingester classifies run-summary\nfailures with it, the hub `Submission` wire shape carries it as the\nderived `disposition` field, and external contracts surface it rather\nthan defining their own grouping. One taxonomy, one mapping — adding\na FailureCode means adding one entry here, not updating every client.\n\nThis is the *only* sanctioned grouping of FailureCode. A client that\nneeds a coarser outcome than the code enum reads this; it\ndoes not switch on codes, and it does not define a parallel class.\n\nFull disposition-mapping rationale lives in the valency-hub repo at\ndocs/specs/2026-07-20-single-shot-submission-and-arxiv-staging-ingestion-design.md\n§ 2.3 (this package is cloned into other repos, so the spec is named\nby repo + path rather than assumed local).\n\nThe axis is *what makes the submission succeed next time*, not whose\nfault the failure was — the two don't always coincide, and conflating\nthem produces copy that misattributes blame.\n\n- RETRY: the same request can succeed unchanged. The run failed on our\n  side or never reported back; back off and retry.\n- FIX_AND_RESUBMIT: the same bytes will fail again, but a corrected or\n  different submission can succeed. Usually the input is defective\n  (malformed archive, unresolvable LaTeX root, wrong declared format,\n  unsupported format), but NOT always: `parser_failed` is our parser's\n  limitation and the document may be perfectly good — it sits here\n  because a different export is the way forward, not because the\n  submitter erred. Consumers must not render this class as \"your file\n  is bad.\"\n- REJECTED: we made a content-policy decision and refused what was\n  sent. Resubmitting the same content is refused identically, so this\n  is never a retry — but it does not mean there is no way forward: the\n  two unsafe-content codes are correctable at source (a flat PDF\n  re-export, a tarball re-packaged without unsafe entries),\n  `duplicate_blocked` points at the work that already holds the paper,\n  and the two malware-scan codes ask for a clean or unprotected copy.\n  What separates it from FIX_AND_RESUBMIT is *why* we stopped — a\n  judgment about content rather than a mechanical defect — which is\n  what warrants a distinct user-facing outcome and a support-escalation\n  path.",
+        "enum": [
+          "retry",
+          "fix_and_resubmit",
+          "rejected"
+        ],
+        "title": "Disposition",
+        "type": "string"
+      },
+      "DomainV1": {
+        "examples": [
+          {
+            "fields": [
+              {
+                "label": "Oceanography",
+                "slug": "oceanography"
+              }
+            ],
+            "label": "Earth sciences",
+            "slug": "earth-sciences"
+          }
+        ],
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldRefV1"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "label",
+          "fields"
+        ],
+        "title": "DomainV1",
+        "type": "object"
+      },
+      "DraftAuthorV1": {
+        "examples": [
+          {
+            "affiliations": [
+              "University of London"
+            ],
+            "email": "ada@example.edu",
+            "name": "Ada Lovelace",
+            "orcid": "0000-0002-1825-0097"
+          }
+        ],
+        "properties": {
+          "affiliations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Affiliations",
+            "type": "array"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "orcid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orcid"
+          }
+        },
+        "required": [
+          "name",
+          "affiliations"
+        ],
+        "title": "DraftAuthorV1",
+        "type": "object"
+      },
+      "DraftRequestV1": {
+        "additionalProperties": false,
+        "description": "Each `.tex` file's head, for Hub to pick the main file and read its byline.",
+        "examples": [
+          {
+            "tex": [
+              {
+                "head": "\\documentclass{revtex4-2}\n\\author{Ada Lovelace}",
+                "path": "main.tex"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "tex": {
+            "items": {
+              "$ref": "#/components/schemas/TexHeadV1"
+            },
+            "maxItems": 16,
+            "title": "Tex",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tex"
+        ],
+        "title": "DraftRequestV1",
+        "type": "object"
+      },
+      "DraftV1": {
+        "description": "The byline Hub read from the main file. `main_file` is None when no\n`.tex` file is a LaTeX root; `authors` is then empty.",
+        "examples": [
+          {
+            "authors": [
+              {
+                "affiliations": [
+                  "University of London"
+                ],
+                "email": "ada@example.edu",
+                "name": "Ada Lovelace",
+                "orcid": "0000-0002-1825-0097"
+              }
+            ],
+            "main_file": "main.tex"
+          }
+        ],
+        "properties": {
+          "authors": {
+            "items": {
+              "$ref": "#/components/schemas/DraftAuthorV1"
+            },
+            "title": "Authors",
+            "type": "array"
+          },
+          "main_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main File"
+          }
+        },
+        "required": [
+          "authors"
+        ],
+        "title": "DraftV1",
+        "type": "object"
+      },
+      "ErrorBodyV1": {
+        "additionalProperties": true,
+        "description": "`code` is stable and is what a client branches on. Codes are added over\ntime, so a client treats one it doesn't know as a plain failure and shows\n`message`. Some codes carry one of the other fields.",
+        "examples": [
+          {
+            "code": "answers_invalid",
+            "errors": [
+              {
+                "code": "missing",
+                "message": "Co-authors need an email.",
+                "path": "authors[1].email"
+              }
+            ],
+            "message": "Some answers need fixing. Each error names the field."
+          }
+        ],
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "errors": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FieldErrorV1"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`request_invalid`, `answers_invalid` and `metadata_invalid`: every problem found.",
+            "title": "Errors"
+          },
+          "match": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IntegrityMatchV1"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`duplicate_file`: what the archive matched on Hub."
+          },
+          "max_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`request_too_large` and `archive_too_large`: the most Hub accepts.",
+            "title": "Max Bytes"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "min_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`cli_upgrade_required`: the oldest CLI Hub serves.",
+            "title": "Min Version"
+          },
+          "paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`archive_unsafe`: the paths in the manifest Hub refuses.",
+            "title": "Paths"
+          },
+          "permission": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`token_permission`: the permission the token lacks.",
+            "title": "Permission"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`archive_unsafe` and `finalize_refused`: why, as a stable code.",
+            "title": "Reason"
+          },
+          "submission_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SubmissionStateV1"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`wrong_status`: the submission's status now."
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ErrorBodyV1",
+        "type": "object"
+      },
+      "ErrorV1": {
+        "description": "Every error answer from `/api/cli/v1`.",
+        "examples": [
+          {
+            "error": {
+              "code": "answers_invalid",
+              "errors": [
+                {
+                  "code": "missing",
+                  "message": "Co-authors need an email.",
+                  "path": "authors[1].email"
+                }
+              ],
+              "message": "Some answers need fixing. Each error names the field."
+            }
+          }
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorBodyV1"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "ErrorV1",
+        "type": "object"
+      },
+      "FailureV1": {
+        "examples": [
+          {
+            "code": "latex_no_root",
+            "disposition": "fix_and_resubmit"
+          }
+        ],
+        "properties": {
+          "code": {
+            "description": "Why the submission failed. New codes appear over time.",
+            "title": "Code",
+            "type": "string"
+          },
+          "disposition": {
+            "$ref": "#/components/schemas/Disposition",
+            "description": "What makes it succeed next time: `retry` the same upload, or `fix_and_resubmit`;\n`rejected` means Hub refused the content."
+          }
+        },
+        "required": [
+          "code",
+          "disposition"
+        ],
+        "title": "FailureV1",
+        "type": "object"
+      },
+      "FieldErrorV1": {
+        "description": "One problem in a request. `path` names the field, such as `authors[1].email`.",
+        "examples": [
+          {
+            "code": "missing",
+            "message": "Co-authors need an email.",
+            "path": "authors[1].email"
+          }
+        ],
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "code",
+          "message"
+        ],
+        "title": "FieldErrorV1",
+        "type": "object"
+      },
+      "FieldRefV1": {
+        "examples": [
+          {
+            "label": "Oceanography",
+            "slug": "oceanography"
+          }
+        ],
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "label"
+        ],
+        "title": "FieldRefV1",
+        "type": "object"
+      },
+      "FieldsV1": {
+        "examples": [
+          {
+            "primary": "oceanography",
+            "secondary": [
+              "climatology"
+            ],
+            "topics": [
+              "ocean-heat-content"
+            ]
+          }
+        ],
+        "properties": {
+          "primary": {
+            "description": "Slugs from `reference`.",
+            "maxLength": 128,
+            "title": "Primary",
+            "type": "string"
+          },
+          "secondary": {
+            "items": {
+              "maxLength": 128,
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Secondary",
+            "type": "array"
+          },
+          "topics": {
+            "items": {
+              "maxLength": 128,
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Topics",
+            "type": "array"
+          }
+        },
+        "required": [
+          "primary"
+        ],
+        "title": "FieldsV1",
+        "type": "object"
+      },
+      "FileV1": {
+        "additionalProperties": false,
+        "description": "The archive about to be uploaded, and the files inside it.",
+        "examples": [
+          {
+            "manifest": [
+              {
+                "path": "figures/heat.pdf",
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "size": 48213
+              }
+            ],
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "size": 1048576
+          }
+        ],
+        "properties": {
+          "manifest": {
+            "items": {
+              "$ref": "#/components/schemas/ManifestEntryV1"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Manifest",
+            "type": "array"
+          },
+          "sha256": {
+            "description": "The archive's SHA-256. Storage refuses bytes that don't match.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "description": "The archive's size in bytes.",
+            "exclusiveMinimum": 0.0,
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "size",
+          "sha256",
+          "manifest"
+        ],
+        "title": "FileV1",
+        "type": "object"
+      },
+      "FinalizeV1": {
+        "additionalProperties": false,
+        "description": "The answers the wizard collects at its last step.",
+        "examples": [
+          {
+            "ai": {
+              "kind": "none"
+            },
+            "ancillary": {
+              "answer": "no"
+            },
+            "attestation": {
+              "basis": "author"
+            }
+          }
+        ],
+        "properties": {
+          "ai": {
+            "discriminator": {
+              "mapping": {
+                "contributors": "#/components/schemas/AiContributorsV1",
+                "none": "#/components/schemas/NoAiV1"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NoAiV1"
+              },
+              {
+                "$ref": "#/components/schemas/AiContributorsV1"
+              }
+            ],
+            "title": "Ai"
+          },
+          "ancillary": {
+            "discriminator": {
+              "mapping": {
+                "no": "#/components/schemas/NoAncillaryV1",
+                "yes": "#/components/schemas/AncillaryItemsV1"
+              },
+              "propertyName": "answer"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NoAncillaryV1"
+              },
+              {
+                "$ref": "#/components/schemas/AncillaryItemsV1"
+              }
+            ],
+            "title": "Ancillary"
+          },
+          "attestation": {
+            "discriminator": {
+              "mapping": {
+                "author": "#/components/schemas/AuthorAttestationV1",
+                "organization_member": "#/components/schemas/OrganizationAttestationV1"
+              },
+              "propertyName": "basis"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuthorAttestationV1"
+              },
+              {
+                "$ref": "#/components/schemas/OrganizationAttestationV1"
+              }
+            ],
+            "title": "Attestation"
+          }
+        },
+        "required": [
+          "ai",
+          "ancillary",
+          "attestation"
+        ],
+        "title": "FinalizeV1",
+        "type": "object"
+      },
+      "IntegrityMatchV1": {
+        "description": "What `duplicate_file` matched. `submission` is set for\n`own_submission`; `work` for the other three.",
+        "examples": [
+          {
+            "relationship": "own_work",
+            "work": {
+              "id": "0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d",
+              "state": "PUBLISHED",
+              "title": "Ocean heat uptake since 2005",
+              "valency_identifier": "W_4k9d2m7p",
+              "version_number": 1
+            }
+          }
+        ],
+        "properties": {
+          "relationship": {
+            "enum": [
+              "own_submission",
+              "same_as_current_version",
+              "own_work",
+              "other_work"
+            ],
+            "title": "Relationship",
+            "type": "string"
+          },
+          "submission": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MatchedSubmissionV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "work": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MatchedWorkV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "relationship"
+        ],
+        "title": "IntegrityMatchV1",
+        "type": "object"
+      },
+      "LicenseV1": {
+        "examples": [
+          {
+            "full_name": "Creative Commons Attribution 4.0 International",
+            "id": "CC-BY-4.0",
+            "label": "CC BY 4.0",
+            "summary": "Others may share and adapt the work if they credit you.",
+            "url": "https://creativecommons.org/licenses/by/4.0/"
+          }
+        ],
+        "properties": {
+          "full_name": {
+            "title": "Full Name",
+            "type": "string"
+          },
+          "id": {
+            "description": "The SPDX id, as `answers.license` takes it.",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "full_name",
+          "url",
+          "summary"
+        ],
+        "title": "LicenseV1",
+        "type": "object"
+      },
+      "MachineContributorV1": {
+        "additionalProperties": false,
+        "description": "An AI contributor, from a template in `reference`.",
+        "examples": [
+          {
+            "attribution_level": "COLLABORATOR",
+            "component_ids": [
+              "9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d"
+            ],
+            "credit_roles": [
+              "Software"
+            ],
+            "template_id": "4f6a8c0e-2b4d-4f6a-8c0e-2b4d6f8a0c2e"
+          }
+        ],
+        "properties": {
+          "attribution_level": {
+            "default": "COLLABORATOR",
+            "enum": [
+              "AUTHOR",
+              "COLLABORATOR"
+            ],
+            "title": "Attribution Level",
+            "type": "string"
+          },
+          "component_ids": {
+            "description": "The template's components as the researcher left them. Empty for a\ntemplate with none, such as a system-only one.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Component Ids",
+            "type": "array"
+          },
+          "credit_roles": {
+            "description": "At least one CRediT role key from `reference`.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Credit Roles",
+            "type": "array"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Required for the \"Other\" template; otherwise the template's name.",
+            "title": "Display Name"
+          },
+          "template_id": {
+            "format": "uuid",
+            "title": "Template Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "template_id",
+          "credit_roles"
+        ],
+        "title": "MachineContributorV1",
+        "type": "object"
+      },
+      "MachineTemplateV1": {
+        "examples": [
+          {
+            "components": [
+              {
+                "component_type": "model",
+                "display_name": "Claude Opus 5.5",
+                "id": "9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
+                "model_name": "claude-opus-5-5",
+                "provider": "Anthropic"
+              }
+            ],
+            "display_name": "Claude Code",
+            "id": "4f6a8c0e-2b4d-4f6a-8c0e-2b4d6f8a0c2e",
+            "requires_display_name": false
+          }
+        ],
+        "properties": {
+          "components": {
+            "description": "The template's default components, in order.",
+            "items": {
+              "$ref": "#/components/schemas/ComponentV1"
+            },
+            "title": "Components",
+            "type": "array"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "requires_display_name": {
+            "description": "True for the \"Other\" template: a contributor from it must carry a `display_name`.",
+            "title": "Requires Display Name",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "display_name",
+          "components",
+          "requires_display_name"
+        ],
+        "title": "MachineTemplateV1",
+        "type": "object"
+      },
+      "ManifestEntryV1": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "path": "figures/heat.pdf",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 48213
+          }
+        ],
+        "properties": {
+          "path": {
+            "maxLength": 1024,
+            "title": "Path",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "minimum": 0.0,
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "sha256"
+        ],
+        "title": "ManifestEntryV1",
+        "type": "object"
+      },
+      "MatchedSubmissionV1": {
+        "examples": [
+          {
+            "id": "7c1e2f4a-3b5d-4e6f-8a9b-0c1d2e3f4a5b",
+            "status": "processing",
+            "title": "Ocean heat uptake since 2005"
+          }
+        ],
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SubmissionStateV1"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "MatchedSubmissionV1",
+        "type": "object"
+      },
+      "MatchedWorkV1": {
+        "examples": [
+          {
+            "id": "0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d",
+            "state": "PUBLISHED",
+            "title": "Ocean heat uptake since 2005",
+            "valency_identifier": "W_4k9d2m7p",
+            "version_number": 1
+          }
+        ],
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "UNPUBLISHED",
+              "PUBLISHED",
+              "RETRACTED"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "valency_identifier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None until the work is first published.",
+            "title": "Valency Identifier"
+          },
+          "version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None for an unpublished draft.",
+            "title": "Version Number"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "state"
+        ],
+        "title": "MatchedWorkV1",
+        "type": "object"
+      },
+      "MetadataPatchV1": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "metadata": {
+              "abstract": "We estimate the heat the upper ocean took up.",
+              "authors": [
+                {
+                  "affiliations": [
+                    {
+                      "country": "GB",
+                      "name": "University of London"
+                    }
+                  ],
+                  "appears_as": "A. Lovelace",
+                  "email": "ada@example.edu",
+                  "family_name": "Lovelace",
+                  "given_names": "Ada",
+                  "kind": "person",
+                  "me": true,
+                  "orcid": "0000-0002-1825-0097"
+                },
+                {
+                  "email": "cb@example.org",
+                  "family_name": "Babbage",
+                  "given_names": "Charles",
+                  "kind": "person"
+                }
+              ],
+              "fields": {
+                "primary": "oceanography"
+              },
+              "keywords": [
+                "ocean heat"
+              ],
+              "license": "CC-BY-4.0",
+              "related": [],
+              "title": "Ocean heat uptake since 2005"
+            }
+          }
+        ],
+        "properties": {
+          "metadata": {
+            "$ref": "#/components/schemas/MetadataV1"
+          }
+        },
+        "required": [
+          "metadata"
+        ],
+        "title": "MetadataPatchV1",
+        "type": "object"
+      },
+      "MetadataReadV1": {
+        "examples": [
+          {
+            "authors_read_only": false,
+            "etag": "\"5d41402abc4b2a76b9719d911017c592\"",
+            "metadata": {
+              "abstract": "We estimate the heat the upper ocean took up.",
+              "authors": [
+                {
+                  "affiliations": [
+                    {
+                      "country": "GB",
+                      "name": "University of London"
+                    }
+                  ],
+                  "appears_as": "A. Lovelace",
+                  "email": "ada@example.edu",
+                  "family_name": "Lovelace",
+                  "given_names": "Ada",
+                  "kind": "person",
+                  "me": true,
+                  "orcid": "0000-0002-1825-0097"
+                },
+                {
+                  "email": "cb@example.org",
+                  "family_name": "Babbage",
+                  "given_names": "Charles",
+                  "kind": "person"
+                }
+              ],
+              "fields": {
+                "primary": "oceanography"
+              },
+              "keywords": [
+                "ocean heat"
+              ],
+              "license": "CC-BY-4.0",
+              "related": [],
+              "title": "Ocean heat uptake since 2005"
+            }
+          }
+        ],
+        "properties": {
+          "authors_read_only": {
+            "description": "True for a new version: it keeps the previous version's authors, and a PATCH leaves\nthem unchanged.",
+            "title": "Authors Read Only",
+            "type": "boolean"
+          },
+          "etag": {
+            "description": "Send it back as `If-Match` on the PATCH.",
+            "title": "Etag",
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/MetadataV1"
+          }
+        },
+        "required": [
+          "metadata",
+          "etag",
+          "authors_read_only"
+        ],
+        "title": "MetadataReadV1",
+        "type": "object"
+      },
+      "MetadataV1": {
+        "description": "The paper's metadata as the Hub wizard edits it: parsed, then curated.\n`submissions/{id}` PATCH replaces all of it.",
+        "examples": [
+          {
+            "abstract": "We estimate the heat the upper ocean took up.",
+            "authors": [
+              {
+                "affiliations": [
+                  {
+                    "country": "GB",
+                    "name": "University of London"
+                  }
+                ],
+                "appears_as": "A. Lovelace",
+                "email": "ada@example.edu",
+                "family_name": "Lovelace",
+                "given_names": "Ada",
+                "kind": "person",
+                "me": true,
+                "orcid": "0000-0002-1825-0097"
+              },
+              {
+                "email": "cb@example.org",
+                "family_name": "Babbage",
+                "given_names": "Charles",
+                "kind": "person"
+              }
+            ],
+            "fields": {
+              "primary": "oceanography"
+            },
+            "keywords": [
+              "ocean heat"
+            ],
+            "license": "CC-BY-4.0",
+            "related": [],
+            "title": "Ocean heat uptake since 2005"
+          }
+        ],
+        "properties": {
+          "abstract": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Abstract"
+          },
+          "authors": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "organization": "#/components/schemas/OrganizationAuthorV1",
+                  "person": "#/components/schemas/PersonV1"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/PersonV1"
+                },
+                {
+                  "$ref": "#/components/schemas/OrganizationAuthorV1"
+                }
+              ]
+            },
+            "maxItems": 500,
+            "title": "Authors",
+            "type": "array"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FieldsV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "keywords": {
+            "items": {
+              "maxLength": 100,
+              "type": "string"
+            },
+            "maxItems": 30,
+            "title": "Keywords",
+            "type": "array"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License"
+          },
+          "related": {
+            "items": {
+              "$ref": "#/components/schemas/RelatedV1"
+            },
+            "maxItems": 20,
+            "title": "Related",
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "version_notes": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Notes"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "MetadataV1",
+        "type": "object"
+      },
+      "NoAiV1": {
+        "additionalProperties": false,
+        "description": "No AI contributed to the work.",
+        "examples": [
+          {
+            "kind": "none"
+          }
+        ],
+        "properties": {
+          "kind": {
+            "const": "none",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "NoAiV1",
+        "type": "object"
+      },
+      "NoAncillaryV1": {
+        "additionalProperties": false,
+        "description": "Nothing behind the paper to declare.",
+        "examples": [
+          {
+            "answer": "no"
+          }
+        ],
+        "properties": {
+          "answer": {
+            "const": "no",
+            "title": "Answer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer"
+        ],
+        "title": "NoAncillaryV1",
+        "type": "object"
+      },
+      "OrganizationAttestationV1": {
+        "additionalProperties": false,
+        "description": "The submitter may submit for an organization on the byline.",
+        "examples": [
+          {
+            "basis": "organization_member",
+            "organization": "O_7f3k2m9q"
+          }
+        ],
+        "properties": {
+          "basis": {
+            "const": "organization_member",
+            "title": "Basis",
+            "type": "string"
+          },
+          "organization": {
+            "title": "Organization",
+            "type": "string"
+          }
+        },
+        "required": [
+          "basis",
+          "organization"
+        ],
+        "title": "OrganizationAttestationV1",
+        "type": "object"
+      },
+      "OrganizationAuthorV1": {
+        "description": "An organization on the byline: one the submitter belongs to.",
+        "examples": [
+          {
+            "kind": "organization",
+            "organization": "O_7f3k2m9q"
+          }
+        ],
+        "properties": {
+          "kind": {
+            "const": "organization",
+            "title": "Kind",
+            "type": "string"
+          },
+          "organization": {
+            "description": "The organization's `O_` identifier, from `whoami`.",
+            "title": "Organization",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "organization"
+        ],
+        "title": "OrganizationAuthorV1",
+        "type": "object"
+      },
+      "OrganizationV1": {
+        "examples": [
+          {
+            "can_publish": true,
+            "id": "O_7f3k2m9q",
+            "name": "Analytical Engines Ltd"
+          }
+        ],
+        "properties": {
+          "can_publish": {
+            "description": "Whether this member may publish for the organization.",
+            "title": "Can Publish",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The organization's public `O_` identifier.",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "can_publish"
+        ],
+        "title": "OrganizationV1",
+        "type": "object"
+      },
+      "PermissionsV1": {
+        "examples": [
+          {
+            "submit_papers": true
+          }
+        ],
+        "properties": {
+          "submit_papers": {
+            "title": "Submit Papers",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "submit_papers"
+        ],
+        "title": "PermissionsV1",
+        "type": "object"
+      },
+      "PersonV1": {
+        "description": "A person on the byline.",
+        "examples": [
+          {
+            "affiliations": [
+              {
+                "country": "GB",
+                "name": "University of London"
+              }
+            ],
+            "appears_as": "A. Lovelace",
+            "email": "ada@example.edu",
+            "family_name": "Lovelace",
+            "given_names": "Ada",
+            "kind": "person",
+            "me": true,
+            "orcid": "0000-0002-1825-0097"
+          }
+        ],
+        "properties": {
+          "affiliations": {
+            "items": {
+              "$ref": "#/components/schemas/AffiliationV1"
+            },
+            "maxItems": 10,
+            "title": "Affiliations",
+            "type": "array"
+          },
+          "appears_as": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The name as printed on the paper. Defaults to \"given family\".",
+            "title": "Appears As"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Required for every co-author.",
+            "title": "Email"
+          },
+          "family_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None for a single-name author.",
+            "title": "Family Name"
+          },
+          "given_names": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Given Names",
+            "type": "string"
+          },
+          "kind": {
+            "const": "person",
+            "title": "Kind",
+            "type": "string"
+          },
+          "me": {
+            "default": false,
+            "description": "The submitter. Exactly one person is `me`, unless the submitter signs for an\norganization on the byline.",
+            "title": "Me",
+            "type": "boolean"
+          },
+          "orcid": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orcid"
+          }
+        },
+        "required": [
+          "kind",
+          "given_names"
+        ],
+        "title": "PersonV1",
+        "type": "object"
+      },
+      "ReferenceV1": {
+        "description": "Everything `valency init` asks about. Only choices a researcher may\npick are listed.",
+        "examples": [
+          {
+            "credit_roles": [
+              {
+                "description": "Programming, software development or implementing algorithms.",
+                "key": "Software",
+                "label": "Software"
+              }
+            ],
+            "domains": [
+              {
+                "fields": [
+                  {
+                    "label": "Oceanography",
+                    "slug": "oceanography"
+                  }
+                ],
+                "label": "Earth sciences",
+                "slug": "earth-sciences"
+              }
+            ],
+            "licenses": [
+              {
+                "full_name": "Creative Commons Attribution 4.0 International",
+                "id": "CC-BY-4.0",
+                "label": "CC BY 4.0",
+                "summary": "Others may share and adapt the work if they credit you.",
+                "url": "https://creativecommons.org/licenses/by/4.0/"
+              }
+            ],
+            "machine_templates": [
+              {
+                "components": [
+                  {
+                    "component_type": "model",
+                    "display_name": "Claude Opus 5.5",
+                    "id": "9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
+                    "model_name": "claude-opus-5-5",
+                    "provider": "Anthropic"
+                  }
+                ],
+                "display_name": "Claude Code",
+                "id": "4f6a8c0e-2b4d-4f6a-8c0e-2b4d6f8a0c2e",
+                "requires_display_name": false
+              }
+            ],
+            "topics": [
+              {
+                "field": "oceanography",
+                "label": "Ocean heat content",
+                "slug": "ocean-heat-content"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "credit_roles": {
+            "items": {
+              "$ref": "#/components/schemas/CreditRoleV1"
+            },
+            "title": "Credit Roles",
+            "type": "array"
+          },
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/DomainV1"
+            },
+            "title": "Domains",
+            "type": "array"
+          },
+          "licenses": {
+            "items": {
+              "$ref": "#/components/schemas/LicenseV1"
+            },
+            "title": "Licenses",
+            "type": "array"
+          },
+          "machine_templates": {
+            "items": {
+              "$ref": "#/components/schemas/MachineTemplateV1"
+            },
+            "title": "Machine Templates",
+            "type": "array"
+          },
+          "topics": {
+            "items": {
+              "$ref": "#/components/schemas/TopicV1"
+            },
+            "title": "Topics",
+            "type": "array"
+          }
+        },
+        "required": [
+          "licenses",
+          "credit_roles",
+          "domains",
+          "topics",
+          "machine_templates"
+        ],
+        "title": "ReferenceV1",
+        "type": "object"
+      },
+      "RelatedV1": {
+        "description": "An external record of this paper, such as its preprint DOI.",
+        "examples": [
+          {
+            "attested_relation": "isPreprintOf",
+            "scheme": "doi",
+            "value": "10.1234/example"
+          }
+        ],
+        "properties": {
+          "attested_relation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "isVersionOf",
+                  "isPreprintOf",
+                  "isIdenticalTo"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How this paper relates to the record. None makes no claim.",
+            "title": "Attested Relation"
+          },
+          "scheme": {
+            "enum": [
+              "doi",
+              "url"
+            ],
+            "title": "Scheme",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scheme",
+          "value"
+        ],
+        "title": "RelatedV1",
+        "type": "object"
+      },
+      "SubmissionStateV1": {
+        "description": "Where a submission stands. `ready_to_finalize` is the only state in\nwhich its metadata can be read, saved and finalized.",
+        "enum": [
+          "awaiting_upload",
+          "uploaded",
+          "processing",
+          "ready_to_finalize",
+          "finalized",
+          "failed"
+        ],
+        "title": "SubmissionStateV1",
+        "type": "string"
+      },
+      "SubmissionStatusV1": {
+        "examples": [
+          {
+            "document": "processing",
+            "id": "7c1e2f4a-3b5d-4e6f-8a9b-0c1d2e3f4a5b",
+            "status": "finalized",
+            "submission_url": "https://hub.valency.io/submit/7c1e2f4a-3b5d-4e6f-8a9b-0c1d2e3f4a5b",
+            "work_id": "0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d"
+          }
+        ],
+        "properties": {
+          "document": {
+            "anyOf": [
+              {
+                "enum": [
+                  "processing",
+                  "ready",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The rendered paper, once Hub has parsed it. A PDF can finalize on its first parse\nwhile the full render is still `processing`.",
+            "title": "Document"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailureV1"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when `status` is `failed`."
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SubmissionStateV1"
+          },
+          "submission_url": {
+            "description": "The submission on Hub, where the researcher previews and publishes it.",
+            "title": "Submission Url",
+            "type": "string"
+          },
+          "work_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set once `status` is `finalized`.",
+            "title": "Work Id"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "submission_url"
+        ],
+        "title": "SubmissionStatusV1",
+        "type": "object"
+      },
+      "TexHeadV1": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "head": "\\documentclass{revtex4-2}\n\\author{Ada Lovelace}",
+            "path": "main.tex"
+          }
+        ],
+        "properties": {
+          "head": {
+            "description": "The file's first 64 KiB, as UTF-8 text.",
+            "maxLength": 65536,
+            "title": "Head",
+            "type": "string"
+          },
+          "path": {
+            "description": "The file's path inside the paper's folder.",
+            "maxLength": 1024,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "head"
+        ],
+        "title": "TexHeadV1",
+        "type": "object"
+      },
+      "TopicV1": {
+        "examples": [
+          {
+            "field": "oceanography",
+            "label": "Ocean heat content",
+            "slug": "ocean-heat-content"
+          }
+        ],
+        "properties": {
+          "field": {
+            "description": "The slug of the field the topic belongs to.",
+            "title": "Field",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "label",
+          "field"
+        ],
+        "title": "TopicV1",
+        "type": "object"
+      },
+      "UploadV1": {
+        "description": "A presigned POST. Send `fields` as form fields, then the archive as `file`.",
+        "examples": [
+          {
+            "expires_at": "2026-12-11T15:15:00Z",
+            "fields": {
+              "key": "uploads/7c1e/paper.tar.gz",
+              "policy": "eyJ…"
+            },
+            "url": "https://uploads.valency.io/"
+          }
+        ],
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "object"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "fields",
+          "expires_at"
+        ],
+        "title": "UploadV1",
+        "type": "object"
+      },
+      "UserV1": {
+        "examples": [
+          {
+            "email": "ada@example.edu",
+            "family_name": "Lovelace",
+            "given_name": "Ada",
+            "id": "5a1d0c3e-8f2b-4c6d-9e0a-1b2c3d4e5f60",
+            "name": "Ada Lovelace",
+            "orcid": "0000-0002-1825-0097",
+            "organizations": [
+              {
+                "can_publish": true,
+                "id": "O_7f3k2m9q",
+                "name": "Analytical Engines Ltd"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "family_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family Name"
+          },
+          "given_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Given Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "From the Hub profile; None when the profile has no name.",
+            "title": "Name"
+          },
+          "orcid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orcid"
+          },
+          "organizations": {
+            "items": {
+              "$ref": "#/components/schemas/OrganizationV1"
+            },
+            "title": "Organizations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "organizations"
+        ],
+        "title": "UserV1",
+        "type": "object"
+      },
+      "WhoAmIV1": {
+        "examples": [
+          {
+            "hub_origin": "https://hub.valency.io",
+            "min_cli_version": "0.1.0",
+            "permissions": {
+              "submit_papers": true
+            },
+            "user": {
+              "email": "ada@example.edu",
+              "family_name": "Lovelace",
+              "given_name": "Ada",
+              "id": "5a1d0c3e-8f2b-4c6d-9e0a-1b2c3d4e5f60",
+              "name": "Ada Lovelace",
+              "orcid": "0000-0002-1825-0097",
+              "organizations": [
+                {
+                  "can_publish": true,
+                  "id": "O_7f3k2m9q",
+                  "name": "Analytical Engines Ltd"
+                }
+              ]
+            }
+          }
+        ],
+        "properties": {
+          "hub_origin": {
+            "description": "Where the researcher's browser opens Hub.",
+            "title": "Hub Origin",
+            "type": "string"
+          },
+          "min_cli_version": {
+            "description": "The oldest CLI this Hub serves. An older one gets 426 `cli_upgrade_required`.",
+            "title": "Min Cli Version",
+            "type": "string"
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/PermissionsV1"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserV1"
+          }
+        },
+        "required": [
+          "user",
+          "permissions",
+          "min_cli_version",
+          "hub_origin"
+        ],
+        "title": "WhoAmIV1",
+        "type": "object"
+      },
+      "WorkV1": {
+        "description": "A work the caller created, as `submit` needs it for a new version.",
+        "examples": [
+          {
+            "id": "0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d",
+            "raw_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "removed": false,
+            "title": "Ocean heat uptake since 2005"
+          }
+        ],
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "open_submission_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A submission for this work that isn't finalized yet.",
+            "title": "Open Submission Id"
+          },
+          "raw_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The SHA-256 of the archive behind the latest version.",
+            "title": "Raw Sha256"
+          },
+          "removed": {
+            "description": "Removed from Hub. A new submission starts a new work.",
+            "title": "Removed",
+            "type": "boolean"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "removed"
+        ],
+        "title": "WorkV1",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "Valency Hub CLI API",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/cli/v1/authors/draft": {
+      "post": {
+        "description": "Picks the main file with ingest's own rule and returns its authors,\nwith the email, ORCID and affiliations the source gives.",
+        "operationId": "draft_authors_api_cli_v1_authors_draft_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftRequestV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_implemented`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Draft Authors",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/check": {
+      "post": {
+        "description": "204 when Hub would accept the answers, or 422 `answers_invalid` with\nevery problem at once. With `target`, the answers are checked as a new\nversion of that work. The title and abstract may be absent: Hub parses\nthem from the paper.",
+        "operationId": "check_api_cli_v1_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`, `target_forbidden`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`, `target_not_found`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`answers_invalid`, `request_invalid`, `target_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_implemented`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Check",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/reference": {
+      "get": {
+        "description": "The licenses, credit roles, fields, topics and AI templates a researcher\nmay choose: the same vocabularies as `/api/v1/licenses`, `/credit-roles`,\n`/taxonomy` and `/api/machine-templates`.",
+        "operationId": "reference_api_cli_v1_reference_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferenceV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Reference",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/submissions": {
+      "post": {
+        "description": "Hub checks the manifest with ingest's archive limits, then authorizes\none upload of exactly these bytes. 422 `archive_unsafe` carries `paths`\nand `reason`; 409 `duplicate_file` carries `match`, an `IntegrityMatchV1`;\n413 `archive_too_large` carries `max_bytes`.",
+        "operationId": "create_submission_api_cli_v1_submissions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSubmissionV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`, `target_forbidden`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`, `target_not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`duplicate_file`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`archive_too_large`, `request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`archive_unsafe`, `request_invalid`, `target_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_implemented`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`, `upload_unavailable`"
+          }
+        },
+        "summary": "Create Submission",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/submissions/{submission_id}": {
+      "delete": {
+        "description": "Discards an unfinished submission. 409 `wrong_status` once finalized.",
+        "operationId": "discard_submission_api_cli_v1_submissions__submission_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`wrong_status`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_implemented`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Discard Submission",
+        "tags": [
+          "cli"
+        ]
+      },
+      "get": {
+        "description": "Where the caller's submission stands. 404 for a discarded submission\nor anyone else's.",
+        "operationId": "get_submission_api_cli_v1_submissions__submission_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionStatusV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_implemented`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Get Submission",
+        "tags": [
+          "cli"
+        ]
+      },
+      "patch": {
+        "description": "Replaces the metadata, as the wizard's save does. `If-Match` must carry\nthe etag from the read. 422 `metadata_invalid` carries `errors`.",
+        "operationId": "save_metadata_api_cli_v1_submissions__submission_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MetadataPatchV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`etag_stale`, `identifier_on_valency`, `wrong_status`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`metadata_invalid`, `request_invalid`, `title_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`etag_required`"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_implemented`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Save Metadata",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/submissions/{submission_id}/finalize": {
+      "post": {
+        "description": "Finalizes the submission into an unpublished draft, as the wizard does.\nThe researcher previews and publishes it on Hub.",
+        "operationId": "finalize_api_cli_v1_submissions__submission_id__finalize_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinalizeV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionStatusV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`wrong_status`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`answers_invalid`, `finalize_refused`, `request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_implemented`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Finalize",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/submissions/{submission_id}/metadata": {
+      "get": {
+        "description": "The metadata as Hub parsed it, or as last saved, with its etag. 409\n`wrong_status`, carrying `submission_status`, unless the submission is\n`ready_to_finalize`.",
+        "operationId": "get_metadata_api_cli_v1_submissions__submission_id__metadata_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetadataReadV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`wrong_status`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_implemented`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Get Metadata",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/whoami": {
+      "get": {
+        "description": "The token's owner and what the token may do. `init` calls it first, as\nits connection check.",
+        "operationId": "whoami_api_cli_v1_whoami_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhoAmIV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Whoami",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/works/{work_id}": {
+      "get": {
+        "description": "A work the caller created. 404 for anyone else's.",
+        "operationId": "get_work_api_cli_v1_works__work_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "work_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Work Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_implemented`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Get Work",
+        "tags": [
+          "cli"
+        ]
+      }
+    }
+  }
+}

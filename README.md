@@ -115,8 +115,11 @@ run the Release workflow from the Actions tab with the default tag `dry-run`. To
 tag, for example `v0.1.0`. To run the tests on macOS and Windows, run the CI workflow
 from the Actions tab.
 
-`cargo xtask gen-wire --spike <openapi.json>` prints the Rust types typify generates for Hub's
-submission metadata, author and finalize schemas. Pass `--root <schema>` to pick other schemas.
+`contract/cli_v1.openapi.json` is Hub's CLI API, copied from Hub's
+`api/contracts/`. `contract/VENDORED_FROM` records the commit and the file's SHA-256, and a test
+checks it. To take a newer contract, copy the file, update both lines, and run
+`cargo xtask gen-wire`, which regenerates `src/hub/wire.rs`. CI fails when `wire.rs` doesn't match
+the contract.
 
 ## License
 

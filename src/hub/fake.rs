@@ -1,0 +1,467 @@
+//! A Hub in memory for command tests. Each route answers from its own queue of replies, and the
+//! last reply repeats, so a test scripts only the replies that change. Requests go through the
+//! same mapping as `Hub`'s, so answers Hub's routes can't take fail here too.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, VecDeque};
+
+use chrono::{TimeZone, Utc};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::convert;
+use super::*;
+
+pub const SUBMISSION: SubmissionId = SubmissionId(Uuid::from_u128(0x7c1e));
+pub const WORK: WorkId = WorkId(Uuid::from_u128(0x0b6f));
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Call {
+    WhoAmI,
+    Reference,
+    DraftAuthors(Vec<TexHead>),
+    Check(Option<WorkId>),
+    Create {
+        sha256: String,
+        target: Option<WorkId>,
+    },
+    Submission(SubmissionId),
+    Metadata(SubmissionId),
+    SaveMetadata {
+        id: SubmissionId,
+        etag: Etag,
+        metadata: Value,
+    },
+    Finalize(SubmissionId),
+    Discard(SubmissionId),
+    Work(WorkId),
+    Upload {
+        url: String,
+        bytes: usize,
+    },
+}
+
+type Queue<T, E = HubError> = VecDeque<Result<T, E>>;
+
+macro_rules! routes {
+    ($($route:ident / $script:ident: $ty:ty $(, $err:ty)?;)*) => {
+        #[derive(Default)]
+        struct Replies {
+            $($route: Queue<$ty $(, $err)?>,)*
+        }
+
+        impl FakeHub {
+            $(
+                pub fn $script(self, replies: impl IntoIterator<Item = Result<$ty, routes!(@err $($err)?)>>) -> Self {
+                    self.replies.borrow_mut().$route.extend(replies);
+                    self
+                }
+            )*
+        }
+    };
+    (@err) => { HubError };
+    (@err $err:ty) => { $err };
+}
+
+routes! {
+    whoami / whoami_replies: WhoAmI;
+    reference / reference_replies: Reference;
+    draft_authors / draft_authors_replies: AuthorDraft;
+    check / check_replies: ();
+    create / create_replies: Created;
+    submission / submission_replies: SubmissionStatus;
+    metadata / metadata_replies: (Metadata, Etag);
+    save_metadata / save_metadata_replies: ();
+    finalize / finalize_replies: SubmissionStatus;
+    discard / discard_replies: ();
+    work / work_replies: Work;
+    upload / upload_replies: (), UploadError;
+}
+
+#[derive(Default)]
+pub struct FakeHub {
+    replies: RefCell<Replies>,
+    calls: RefCell<Vec<Call>>,
+}
+
+impl FakeHub {
+    pub fn calls(&self) -> Vec<Call> {
+        self.calls.borrow().clone()
+    }
+
+    fn answer<T: Clone, E: Clone>(
+        &self,
+        call: Call,
+        queue: impl FnOnce(&mut Replies) -> &mut Queue<T, E>,
+    ) -> Result<T, E> {
+        let route = format!("{call:?}");
+        self.calls.borrow_mut().push(call);
+        let mut replies = self.replies.borrow_mut();
+        let queue = queue(&mut replies);
+        match queue.len() {
+            0 => panic!("FakeHub: no reply scripted for {route}"),
+            1 => queue[0].clone(),
+            _ => queue.pop_front().expect("checked the length"),
+        }
+    }
+}
+
+impl HubApi for FakeHub {
+    async fn whoami(&self) -> Result<WhoAmI, HubError> {
+        self.answer(Call::WhoAmI, |r| &mut r.whoami)
+    }
+
+    async fn reference(&self) -> Result<Reference, HubError> {
+        self.answer(Call::Reference, |r| &mut r.reference)
+    }
+
+    async fn draft_authors(&self, tex: &[TexHead]) -> Result<AuthorDraft, HubError> {
+        self.answer(Call::DraftAuthors(tex.to_vec()), |r| &mut r.draft_authors)
+    }
+
+    async fn check(&self, answers: &Answers, target: Option<WorkId>) -> Result<(), HubError> {
+        convert::check(answers, target)?;
+        self.answer(Call::Check(target), |r| &mut r.check)
+    }
+
+    async fn create_submission(
+        &self,
+        archive: &Packed,
+        target: Option<WorkId>,
+    ) -> Result<Created, HubError> {
+        let call = Call::Create {
+            sha256: convert::create(archive, target).file.sha256,
+            target,
+        };
+        self.answer(call, |r| &mut r.create)
+    }
+
+    async fn submission(&self, id: SubmissionId) -> Result<SubmissionStatus, HubError> {
+        self.answer(Call::Submission(id), |r| &mut r.submission)
+    }
+
+    async fn metadata(&self, id: SubmissionId) -> Result<(Metadata, Etag), HubError> {
+        self.answer(Call::Metadata(id), |r| &mut r.metadata)
+    }
+
+    async fn save_metadata(
+        &self,
+        id: SubmissionId,
+        metadata: &Metadata,
+        etag: &Etag,
+    ) -> Result<(), HubError> {
+        let call = Call::SaveMetadata {
+            id,
+            etag: etag.clone(),
+            metadata: metadata.json(),
+        };
+        self.answer(call, |r| &mut r.save_metadata)
+    }
+
+    async fn finalize(
+        &self,
+        id: SubmissionId,
+        answers: &Answers,
+    ) -> Result<SubmissionStatus, HubError> {
+        convert::finalize(answers)?;
+        self.answer(Call::Finalize(id), |r| &mut r.finalize)
+    }
+
+    async fn discard(&self, id: SubmissionId) -> Result<(), HubError> {
+        self.answer(Call::Discard(id), |r| &mut r.discard)
+    }
+
+    async fn work(&self, id: WorkId) -> Result<Work, HubError> {
+        self.answer(Call::Work(id), |r| &mut r.work)
+    }
+
+    async fn upload(&self, to: &PresignedPost, archive: &Packed) -> Result<(), UploadError> {
+        let call = Call::Upload {
+            url: to.url.clone(),
+            bytes: archive.bytes.len(),
+        };
+        self.answer(call, |r| &mut r.upload)
+    }
+}
+
+pub fn api_error(status: u16, code: &str) -> HubError {
+    let body = json!({ "error": { "code": code, "message": format!("Hub says {code}.") } });
+    HubError::from_response(status, body.to_string().as_bytes())
+}
+
+pub fn status(state: SubmissionState) -> SubmissionStatus {
+    SubmissionStatus {
+        id: SUBMISSION,
+        state,
+        review_url: format!("https://hub.valency.io/submit/{SUBMISSION}"),
+        work: (state == SubmissionState::Finalized).then_some(WORK),
+        document: None,
+        failure: None,
+    }
+}
+
+pub fn created() -> Created {
+    Created {
+        id: SUBMISSION,
+        upload: PresignedPost {
+            url: "https://uploads.example/bucket".into(),
+            fields: BTreeMap::from([("key".into(), format!("raw/{SUBMISSION}"))]),
+            expires_at: Utc.with_ymd_and_hms(2026, 11, 13, 12, 15, 0).unwrap(),
+        },
+    }
+}
+
+pub fn metadata(title: &str) -> (Metadata, Etag) {
+    let read = json!({
+        "metadata": { "title": title, "authors": [] },
+        "etag": "\"e1\"",
+        "authors_read_only": false,
+    });
+    Metadata::from_read(read).expect("a valid metadata read")
+}
+
+pub fn work(raw_sha256: Option<Sha256>) -> Work {
+    Work {
+        id: WORK,
+        title: "Ocean heat uptake since 2005".into(),
+        removed: false,
+        raw_sha256,
+        open_submission: None,
+    }
+}
+
+pub fn reference() -> Reference {
+    Reference {
+        licenses: vec![License {
+            id: "CC-BY-4.0".into(),
+            label: "CC BY 4.0".into(),
+            full_name: "Creative Commons Attribution 4.0 International".into(),
+            url: "https://creativecommons.org/licenses/by/4.0/".into(),
+            summary: "Anyone may share and adapt this work, as long as they credit you.".into(),
+        }],
+        credit_roles: vec![CreditRole {
+            key: "Software".into(),
+            label: "Software".into(),
+            description: "Programming, software development.".into(),
+        }],
+        domains: vec![Domain {
+            slug: "physical-sciences".into(),
+            label: "Physical Sciences".into(),
+            fields: vec![Field {
+                slug: "oceanography".into(),
+                label: "Oceanography".into(),
+            }],
+        }],
+        topics: vec![Topic {
+            slug: "ocean-mixing".into(),
+            label: "Ocean mixing".into(),
+            field_slug: "oceanography".into(),
+        }],
+        machine_templates: vec![MachineTemplate {
+            id: Uuid::from_u128(0x2b7e),
+            display_name: "Claude".into(),
+            requires_display_name: false,
+            components: vec![Component {
+                id: Uuid::from_u128(0x3c8f),
+                display_name: "Claude Opus".into(),
+                component_type: "model".into(),
+                model_name: Some("claude-opus".into()),
+                provider: Some("Anthropic".into()),
+            }],
+        }],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::answers::Answers;
+    use crate::archive;
+
+    fn answers() -> Answers {
+        toml::from_str(include_str!("../../tests/fixtures/answers/example.toml"))
+            .expect("the example answers parse")
+    }
+
+    fn packed() -> Packed {
+        archive::pack(std::path::Path::new("tests/fixtures/paper")).expect("the fixture packs")
+    }
+
+    #[tokio::test]
+    async fn a_fresh_submission_runs_from_create_to_finalized() {
+        use SubmissionState::*;
+        let hub = FakeHub::default()
+            .check_replies([Ok(())])
+            .create_replies([Ok(created())])
+            .upload_replies([Ok(())])
+            .submission_replies(
+                [AwaitingUpload, Uploaded, Processing, ReadyToFinalize].map(|s| Ok(status(s))),
+            )
+            .metadata_replies([Ok(metadata("Ocean heat"))])
+            .save_metadata_replies([Ok(())])
+            .finalize_replies([Ok(status(Finalized))]);
+        let (answers, packed) = (answers(), packed());
+
+        hub.check(&answers, None).await.unwrap();
+        let created = hub.create_submission(&packed, None).await.unwrap();
+        hub.upload(&created.upload, &packed).await.unwrap();
+        let mut seen = Vec::new();
+        loop {
+            let s = hub.submission(created.id).await.unwrap().state;
+            seen.push(s);
+            if s == ReadyToFinalize {
+                break;
+            }
+        }
+        let (metadata, etag) = hub.metadata(created.id).await.unwrap();
+        hub.save_metadata(created.id, &metadata.with_answers(&answers), &etag)
+            .await
+            .unwrap();
+        let done = hub.finalize(created.id, &answers).await.unwrap();
+
+        assert_eq!(
+            seen,
+            [AwaitingUpload, Uploaded, Processing, ReadyToFinalize]
+        );
+        assert_eq!(done.work, Some(WORK));
+        let calls = hub.calls();
+        assert_eq!(
+            calls[1],
+            Call::Create {
+                sha256: packed.sha256.to_string(),
+                target: None
+            }
+        );
+        let Call::SaveMetadata { metadata, etag, .. } = &calls[8] else {
+            panic!("{calls:?}");
+        };
+        assert_eq!(etag, &Etag("\"e1\"".into()));
+        assert_eq!(metadata["license"], "CC-BY-4.0");
+        assert_eq!(calls.last(), Some(&Call::Finalize(SUBMISSION)));
+    }
+
+    #[tokio::test]
+    async fn scripts_every_other_row_of_the_submit_state_table() {
+        use SubmissionState::*;
+
+        let stale = FakeHub::default()
+            .submission_replies([Ok(status(AwaitingUpload))])
+            .discard_replies([Ok(())]);
+        assert_eq!(
+            stale.submission(SUBMISSION).await.unwrap().state,
+            AwaitingUpload
+        );
+        stale.discard(SUBMISSION).await.unwrap();
+
+        for end in [Finalized, Failed, Unknown] {
+            let hub = FakeHub::default().submission_replies([Ok(status(end))]);
+            assert_eq!(hub.submission(SUBMISSION).await.unwrap().state, end);
+        }
+
+        let gone = FakeHub::default().submission_replies([Err(api_error(404, "not_found"))]);
+        let Err(HubError::Api(err)) = gone.submission(SUBMISSION).await else {
+            panic!("expected not_found");
+        };
+        assert_eq!(err.code, "not_found");
+
+        let removed = FakeHub::default().work_replies([Ok(Work {
+            removed: true,
+            ..work(None)
+        })]);
+        assert!(removed.work(WORK).await.unwrap().removed);
+
+        let sha = packed().sha256;
+        let unchanged = FakeHub::default().work_replies([Ok(work(Some(sha)))]);
+        assert_eq!(unchanged.work(WORK).await.unwrap().raw_sha256, Some(sha));
+
+        let duplicate = FakeHub::default().create_replies([Err(api_error(409, "duplicate_file"))]);
+        let Err(HubError::Api(err)) = duplicate.create_submission(&packed(), Some(WORK)).await
+        else {
+            panic!("expected duplicate_file");
+        };
+        assert_eq!(err.code, "duplicate_file");
+        assert!(matches!(
+            duplicate.calls()[0],
+            Call::Create {
+                target: Some(WORK),
+                ..
+            }
+        ));
+
+        let raced = FakeHub::default()
+            .save_metadata_replies([Err(api_error(409, "wrong_status"))])
+            .finalize_replies([Err(api_error(409, "wrong_status"))])
+            .submission_replies([Ok(status(Failed))]);
+        let (metadata, etag) = metadata("t");
+        assert!(
+            raced
+                .save_metadata(SUBMISSION, &metadata, &etag)
+                .await
+                .is_err()
+        );
+        assert!(raced.finalize(SUBMISSION, &answers()).await.is_err());
+        assert_eq!(raced.submission(SUBMISSION).await.unwrap().state, Failed);
+
+        let expired = FakeHub::default().upload_replies([Err(UploadError::Rejected {
+            status: 403,
+            detail: "Policy expired".into(),
+        })]);
+        assert!(expired.upload(&created().upload, &packed()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn init_routes_answer_and_record_what_was_sent() {
+        let user = User {
+            id: "u1".into(),
+            email: "ada@example.edu".into(),
+            name: Some("Ada Lovelace".into()),
+            given_name: Some("Ada".into()),
+            family_name: Some("Lovelace".into()),
+            orcid: None,
+            organizations: vec![],
+        };
+        let whoami = WhoAmI {
+            user,
+            can_submit: false,
+            min_cli_version: "0.0.0".into(),
+            hub_origin: "https://hub.valency.io".into(),
+        };
+        let draft = AuthorDraft {
+            main_file: Some("main.tex".into()),
+            authors: vec![],
+        };
+        let hub = FakeHub::default()
+            .whoami_replies([Ok(whoami.clone())])
+            .draft_authors_replies([Ok(draft.clone())]);
+        let tex = vec![TexHead {
+            path: "main.tex".into(),
+            head: "\\author{Ada}".into(),
+        }];
+
+        assert_eq!(hub.whoami().await.unwrap(), whoami);
+        assert_eq!(hub.draft_authors(&tex).await.unwrap(), draft);
+        assert_eq!(hub.calls(), [Call::WhoAmI, Call::DraftAuthors(tex)]);
+    }
+
+    #[tokio::test]
+    async fn the_last_reply_repeats() {
+        let hub = FakeHub::default().submission_replies(
+            [SubmissionState::Uploaded, SubmissionState::Processing].map(|s| Ok(status(s))),
+        );
+
+        for expected in [
+            SubmissionState::Uploaded,
+            SubmissionState::Processing,
+            SubmissionState::Processing,
+        ] {
+            assert_eq!(hub.submission(SUBMISSION).await.unwrap().state, expected);
+        }
+        assert_eq!(hub.calls().len(), 3);
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "no reply scripted for WhoAmI")]
+    async fn an_unscripted_route_fails_the_test() {
+        let _ = FakeHub::default().whoami().await;
+    }
+}

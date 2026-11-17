@@ -1,7 +1,3 @@
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "init and submit are its callers")
-)]
 mod answers;
 mod archive;
 #[expect(
@@ -12,6 +8,11 @@ mod authors_book;
 mod cli;
 mod commands;
 mod exit;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "init, check and submit call the rest")
+)]
+mod hub;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "init and submit are its callers")
@@ -25,7 +26,8 @@ use clap::Parser;
 use crate::cli::Cli;
 use crate::exit::Exit;
 
-fn main() -> ExitCode {
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(err) => {
@@ -39,5 +41,5 @@ fn main() -> ExitCode {
             return exit.into();
         }
     };
-    cli::run(cli).into()
+    cli::run(cli).await.into()
 }
