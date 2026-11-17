@@ -42,7 +42,7 @@ pub enum Command {
     /// Submit this folder to Hub, or finish a submission an earlier run started
     Submit {
         /// Stop after this long, for example 90s or 10m, and exit 75; run it again to continue
-        #[arg(long, value_name = "DURATION", value_parser = humantime::parse_duration)]
+        #[arg(long, value_name = "DURATION", value_parser = crate::duration::parse)]
         wait: Option<Duration>,
     },
 

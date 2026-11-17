@@ -5,7 +5,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 
-use chrono::{TimeZone, Utc};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -206,7 +205,7 @@ pub fn created() -> Created {
         upload: PresignedPost {
             url: "https://uploads.example/bucket".into(),
             fields: BTreeMap::from([("key".into(), format!("raw/{SUBMISSION}"))]),
-            expires_at: Utc.with_ymd_and_hms(2026, 11, 13, 12, 15, 0).unwrap(),
+            expires_at: "2026-11-13T12:15:00Z".parse().unwrap(),
         },
     }
 }

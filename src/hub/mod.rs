@@ -11,7 +11,6 @@ mod wire;
 use std::collections::BTreeMap;
 use std::fmt;
 
-use chrono::{DateTime, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -193,7 +192,7 @@ pub struct Created {
 pub struct PresignedPost {
     pub url: String,
     pub fields: BTreeMap<String, String>,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: jiff::Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq)]

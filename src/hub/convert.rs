@@ -609,6 +609,35 @@ mod tests {
     }
 
     #[test]
+    fn an_upload_expiry_reads_hubs_utc_forms() {
+        let created = |expires_at: &str| {
+            Created::from(
+                serde_json::from_value::<wire::CreatedV1>(json!({
+                    "id": Uuid::from_u128(1),
+                    "upload": { "url": "https://uploads.example/", "fields": {}, "expires_at": expires_at },
+                }))
+                .unwrap(),
+            )
+        };
+        let expected: jiff::Timestamp = "2026-12-11T15:15:00Z".parse().unwrap();
+
+        for form in [
+            "2026-12-11T15:15:00Z",
+            "2026-12-11T15:15:00+00:00",
+            "2026-12-11T16:15:00+01:00",
+        ] {
+            assert_eq!(created(form).upload.expires_at, expected, "{form}");
+        }
+        assert_eq!(
+            created("2026-12-11T15:15:00.123456Z")
+                .upload
+                .expires_at
+                .subsec_microsecond(),
+            123_456
+        );
+    }
+
+    #[test]
     fn a_works_raw_sha256_parses_as_a_sha256() {
         let work = |raw: &str| {
             Work::try_from(
