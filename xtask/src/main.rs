@@ -6,11 +6,11 @@ use std::process::Command;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
 use heck::ToUpperCamelCase;
-use schemars::schema::Schema;
+use schemars::schema::{InstanceType, Schema, SchemaObject};
 use serde_json::{Map, Value};
 use syn::visit::Visit;
 use syn::visit_mut::VisitMut;
-use typify::{TypeSpace, TypeSpaceSettings};
+use typify::{TypeSpace, TypeSpaceImpl, TypeSpaceSettings};
 
 const CONTRACT: &str = "contract/cli_v1.openapi.json";
 const WIRE: &str = "src/hub/wire.rs";
@@ -50,7 +50,17 @@ fn gen_wire(doc: &Value) -> Result<String> {
         .and_then(Value::as_object)
         .context("no components.schemas in the document")?;
 
-    let mut space = TypeSpace::new(TypeSpaceSettings::default().with_struct_builder(false));
+    let mut settings = TypeSpaceSettings::default();
+    settings.with_struct_builder(false).with_conversion(
+        SchemaObject {
+            instance_type: Some(InstanceType::String.into()),
+            format: Some("date-time".into()),
+            ..Default::default()
+        },
+        "::jiff::Timestamp",
+        [TypeSpaceImpl::Display, TypeSpaceImpl::FromStr].into_iter(),
+    );
+    let mut space = TypeSpace::new(&settings);
     space.add_ref_types(
         schemas
             .iter()
@@ -63,6 +73,11 @@ fn gen_wire(doc: &Value) -> Result<String> {
             })
             .collect::<Result<Vec<_>>>()?,
     )?;
+    // typify falls back to chrono for a date-time schema the conversion doesn't match exactly.
+    ensure!(
+        !space.uses_chrono(),
+        "a date or date-time schema would generate chrono types"
+    );
     let mut file: syn::File = syn::parse2(space.to_stream())?;
     open_response_enums(&mut file, &response_type_names(doc)?)?;
     Ok(format!(
@@ -285,6 +300,7 @@ mod tests {
                     "state": { "type": "string", "const": "pending", "title": "State", "default": "pending" },
                     "title": { "type": "string", "title": "Title", "maxLength": 10 },
                     "sha": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                    "at": { "type": "string", "format": "date-time", "title": "At" },
                     "member": { "$ref": "#/components/schemas/Member" },
                     "tag": { "$ref": "#/components/schemas/Tag" },
                 } },
@@ -305,6 +321,22 @@ mod tests {
             out.contains("pub sha: ::std::option::Option<::std::string::String>"),
             "{out}"
         );
+        assert!(
+            out.contains("pub at: ::std::option::Option<::jiff::Timestamp>"),
+            "{out}"
+        );
+        assert!(!out.contains("chrono"), "{out}");
+    }
+
+    #[test]
+    fn a_schema_that_would_need_chrono_fails_generation() {
+        let doc = json!({ "paths": {}, "components": { "schemas": {
+            "Day": { "type": "object", "properties": { "on": { "type": "string", "format": "date" } } },
+        } } });
+
+        let err = gen_wire(&doc).unwrap_err();
+
+        assert!(err.to_string().contains("chrono"), "{err}");
     }
 
     #[test]

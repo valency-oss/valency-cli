@@ -18,11 +18,10 @@ lto = "thin"
 members = ["xtask"]
 
 [dependencies]
-chrono = { version = "0.4", default-features = false, features = ["serde", "std"] }
 clap = { version = "4.6", features = ["derive"] }
 flate2 = "1.1"
-humantime = "2.4"
 ignore = "0.4"
+jiff = { version = "1", default-features = false, features = ["serde", "std"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "system-proxy", "json", "multipart"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
