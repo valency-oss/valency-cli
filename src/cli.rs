@@ -7,6 +7,7 @@ use clap::{Parser, Subcommand};
 use crate::archive::PackError;
 use crate::commands;
 use crate::exit::Exit;
+use crate::hub::{Hub, HubError};
 
 const AGENT_FOOTER: &str = "Using an agent? `valency skill` prints its instructions; \
                             `valency skill install` adds them for your agents.";
@@ -45,7 +46,7 @@ pub enum Command {
         wait: Option<Duration>,
     },
 
-    /// List the licenses, credit roles, fields and topics Hub accepts
+    /// List the licenses, credit roles, fields, topics and AI templates Hub accepts
     Reference,
 
     /// Work with the author list
@@ -85,6 +86,10 @@ pub enum SkillCommand {
 pub enum CliError {
     NotImplemented(&'static str),
     Pack(PackError),
+    TokenMissing,
+    TokenMalformed,
+    HubUrlInvalid(String),
+    Hub(HubError),
 }
 
 impl From<PackError> for CliError {
@@ -93,11 +98,30 @@ impl From<PackError> for CliError {
     }
 }
 
+impl From<HubError> for CliError {
+    fn from(err: HubError) -> Self {
+        CliError::Hub(err)
+    }
+}
+
 impl CliError {
-    fn code(&self) -> &'static str {
+    fn code(&self) -> &str {
         match self {
             CliError::NotImplemented(_) => "not_implemented",
             CliError::Pack(err) => err.code(),
+            CliError::TokenMissing => "cli_token_missing",
+            CliError::TokenMalformed => "cli_token_invalid",
+            CliError::HubUrlInvalid(_) => "hub_url_invalid",
+            CliError::Hub(err) => err.code(),
+        }
+    }
+
+    fn json(&self) -> serde_json::Value {
+        match self {
+            CliError::Hub(err) => err.json(),
+            _ => {
+                serde_json::json!({ "error": { "code": self.code(), "message": self.to_string() } })
+            }
         }
     }
 }
@@ -109,16 +133,36 @@ impl fmt::Display for CliError {
                 write!(f, "valency {command}: not implemented yet")
             }
             CliError::Pack(err) => err.fmt(f),
+            CliError::TokenMissing => write!(
+                f,
+                "VALENCY_TOKEN isn't set (cli_token_missing). \
+                 Create a token in Hub settings and export it."
+            ),
+            CliError::TokenMalformed => write!(
+                f,
+                "VALENCY_TOKEN has spaces or other characters a token never has \
+                 (cli_token_invalid). Copy the token from Hub settings again and export it."
+            ),
+            CliError::HubUrlInvalid(reason) => {
+                write!(
+                    f,
+                    "VALENCY_HUB_URL isn't a Hub address (hub_url_invalid): {reason}"
+                )
+            }
+            CliError::Hub(err) => err.fmt(f),
         }
     }
 }
 
-pub fn run(cli: Cli) -> Exit {
+pub async fn run(cli: Cli) -> Exit {
     let result = match cli.command {
         Command::Init { .. } => Err(CliError::NotImplemented("init")),
         Command::Check => commands::check::check(Path::new("."), cli.json),
         Command::Submit { .. } => Err(CliError::NotImplemented("submit")),
-        Command::Reference => Err(CliError::NotImplemented("reference")),
+        Command::Reference => match Hub::from_env() {
+            Ok(hub) => commands::reference::reference(&hub, cli.json).await,
+            Err(err) => Err(err),
+        },
         Command::Authors {
             command: AuthorsCommand::Draft,
         } => Err(CliError::NotImplemented("authors draft")),
@@ -136,9 +180,7 @@ pub fn run(cli: Cli) -> Exit {
 fn report(err: &CliError, json: bool) -> Exit {
     eprintln!("{err}");
     if json {
-        let body =
-            serde_json::json!({ "error": { "code": err.code(), "message": err.to_string() } });
-        println!("{body}");
+        println!("{}", err.json());
     }
     Exit::from(err)
 }

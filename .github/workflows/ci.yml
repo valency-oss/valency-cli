@@ -26,6 +26,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      - run: cargo xtask gen-wire && git diff --exit-code src/hub/wire.rs
       - uses: EmbarkStudios/cargo-deny-action@v2
 
   cross-os:

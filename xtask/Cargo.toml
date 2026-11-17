@@ -8,10 +8,11 @@ publish = false
 [dependencies]
 anyhow = "1"
 clap = { version = "4.6", features = ["derive"] }
+heck = "0.5"
 prettyplease = "0.3"
 schemars = "0.8"
 serde_json = "1"
-syn = "3"
+syn = { version = "3", features = ["full", "visit", "visit-mut"] }
 typify = "0.8"
 
 [package.metadata.dist]
