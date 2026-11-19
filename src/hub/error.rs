@@ -1,4 +1,5 @@
 use std::fmt;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -6,6 +7,7 @@ use super::wire;
 use super::{SubmissionId, SubmissionState, WorkId};
 
 const INSTALL: &str = "curl -fsSL https://hub.valency.io/install.sh | sh";
+const RATE_LIMITED: &str = "Hub is rate limiting requests; run it again";
 
 #[derive(Debug, Clone)]
 pub enum HubError {
@@ -15,6 +17,9 @@ pub enum HubError {
     Unauthorized(Box<ApiError>),
     /// 426: Hub no longer serves this version of the CLI.
     UpgradeRequired(Box<ApiError>),
+    RateLimited {
+        retry_after: Option<Duration>,
+    },
     /// No answer from Hub: DNS, TLS, a refused connection or a timeout.
     Network(String),
     /// An answer this CLI can't read, such as a proxy's HTML page.
@@ -31,6 +36,9 @@ pub struct ApiError {
     pub code: String,
     pub message: String,
     pub errors: Vec<FieldError>,
+    /// `archive_unsafe`: the files Hub refused, and why, such as `duplicate_path`.
+    pub paths: Vec<String>,
+    pub reason: Option<String>,
     /// The submission's state, on 409 `wrong_status`.
     pub submission_status: Option<SubmissionState>,
     /// On 409 `duplicate_file`.
@@ -69,6 +77,7 @@ impl HubError {
             HubError::Api(err) | HubError::Unauthorized(err) | HubError::UpgradeRequired(err) => {
                 &err.code
             }
+            HubError::RateLimited { .. } => "rate_limited",
             HubError::Network(_) => "hub_unreachable",
             HubError::Unexpected { .. } => "hub_response_invalid",
             HubError::Unsendable(_) => "answers_invalid",
@@ -87,24 +96,34 @@ impl HubError {
                     "path": e.path, "code": e.code, "message": e.message,
                 })).collect::<Vec<_>>(),
             }}),
-            HubError::Network(_) | HubError::Unexpected { .. } => {
+            HubError::RateLimited { .. } | HubError::Network(_) | HubError::Unexpected { .. } => {
                 json!({ "error": { "code": self.code(), "message": self.to_string() } })
             }
         }
     }
 
-    pub(super) fn from_response(status: u16, body: &[u8]) -> Self {
-        let parsed = serde_json::from_slice::<Value>(body).ok().and_then(|raw| {
+    /// Cloudflare's rate limit answers `{"error": "rate limited"}`, with a string, so a 429 is
+    /// read from its status alone.
+    pub(super) fn from_response(status: u16, body: &[u8], retry_after: Option<Duration>) -> Self {
+        if status == 429 {
+            return HubError::RateLimited { retry_after };
+        }
+        let raw = serde_json::from_slice::<Value>(body).ok();
+        let parsed = raw.as_ref().and_then(|raw| {
             let envelope = serde_json::from_value::<wire::ErrorV1>(raw.clone()).ok()?;
             Some((envelope.error, raw.get("error")?.clone()))
         });
-        let Some((wire, body)) = parsed else {
-            return HubError::Unexpected {
-                status,
-                detail: snippet(body),
+        let Some((wire, body_json)) = parsed else {
+            let detail = match raw.as_ref().and_then(|raw| raw.get("error")?.as_str()) {
+                Some(text) => text.to_owned(),
+                None => snippet(body),
             };
+            return HubError::Unexpected { status, detail };
         };
-        let err = Box::new(ApiError::from_wire(status, wire, body));
+        if wire.code == "rate_limited" {
+            return HubError::RateLimited { retry_after };
+        }
+        let err = Box::new(ApiError::from_wire(status, wire, body_json));
         match status {
             401 => HubError::Unauthorized(err),
             426 => HubError::UpgradeRequired(err),
@@ -126,6 +145,12 @@ impl fmt::Display for HubError {
                 } else {
                     write!(f, "{} ({})", err.message, err.code)?;
                 }
+                if let Some(reason) = &err.reason {
+                    write!(f, "\n  reason: {reason}")?;
+                }
+                for path in &err.paths {
+                    write!(f, "\n  {path}")?;
+                }
                 write_field_errors(f, &err.errors)
             }
             HubError::Unauthorized(err) => write!(
@@ -141,6 +166,7 @@ impl fmt::Display for HubError {
                 }
                 write!(f, ". Update it: {INSTALL}")
             }
+            HubError::RateLimited { .. } => f.write_str(RATE_LIMITED),
             HubError::Network(detail) => write!(f, "Couldn't reach Hub: {detail}"),
             HubError::Unexpected { status, detail } => write!(
                 f,
@@ -177,6 +203,8 @@ impl ApiError {
                     message: e.message,
                 })
                 .collect(),
+            paths: wire.paths.unwrap_or_default(),
+            reason: wire.reason,
             submission_status: wire.submission_status.map(SubmissionState::from),
             duplicate: wire.match_.map(DuplicateMatch::from),
             min_version: wire.min_version,
