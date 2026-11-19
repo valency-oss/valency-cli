@@ -98,8 +98,8 @@ fn install_global_writes_under_the_home_folder() {
         .code(0);
 
     let body: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
-    let agents = home.path().join(".agents/skills/valency");
-    let claude = home.path().join(".claude/skills/valency");
+    let agents = home.path().join(".agents").join("skills").join("valency");
+    let claude = home.path().join(".claude").join("skills").join("valency");
     assert_eq!(
         body,
         serde_json::json!({
@@ -133,6 +133,37 @@ fn install_again_replaces_the_installed_skill() {
     assert_installed(&skill);
     assert!(!skill.join("references/removed.md").exists());
     assert_eq!(fs::read_to_string(other).unwrap(), "another skill");
+}
+
+#[cfg(unix)]
+#[test]
+fn install_replaces_a_symlinked_skill_folder_without_emptying_its_target() {
+    let project = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    fs::write(
+        elsewhere.path().join("keep.md"),
+        "not the skill's to delete",
+    )
+    .unwrap();
+    let skills = project.path().join(".claude/skills");
+    fs::create_dir_all(&skills).unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), skills.join("valency")).unwrap();
+
+    valency(project.path(), project.path())
+        .args(["skill", "install"])
+        .assert()
+        .code(0);
+
+    assert_eq!(
+        fs::read_to_string(elsewhere.path().join("keep.md")).unwrap(),
+        "not the skill's to delete"
+    );
+    assert!(
+        !fs::symlink_metadata(skills.join("valency"))
+            .unwrap()
+            .is_symlink()
+    );
+    assert_installed(&skills.join("valency"));
 }
 
 #[test]
