@@ -357,6 +357,14 @@ mod tests {
         "upload_failed",
         "hub_pointer_not_found",
         "submission_state_unknown",
+        "not_a_terminal",
+        "valency_toml_exists",
+        "hub_work_invalid",
+        "not_attested",
+        "cancelled",
+        "prompt_failed",
+        "answers_unreadable",
+        "authors_book_failed",
     ];
 
     fn sent_by_hub_or_cli(code: &str, contract: &str, source: &str) -> bool {

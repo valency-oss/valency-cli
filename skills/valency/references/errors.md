@@ -13,8 +13,8 @@ Some errors carry more fields:
 - `submission_status`: where the submission stands now.
 - `min_version`: the oldest CLI Hub accepts.
 
-Exit 2 is a mistake in the command itself, such as an unknown flag or `valency init` without
-`--answers`: correct the command from the list in SKILL.md. Or it is `confirmation_needed`, below.
+Exit 2 is a mistake in the command itself, such as an unknown flag (correct it from the list in
+SKILL.md), or one of `not_a_terminal`, `valency_toml_exists` and `confirmation_needed`, below.
 Exit 75 isn't an error. SKILL.md says what to do with it. Neither is exit 141: the program reading
 the output, such as `head`, closed it early.
 
@@ -52,7 +52,13 @@ the file, and run `valency init --answers <file> --yes --json` again. `--yes` re
 
 | Code | Meaning | Fix |
 |---|---|---|
-| `answers_invalid` | Hub refused one or more answers. | Fix each `errors[].path`. |
+| `answers_invalid` | The answers file isn't valid JSON for `--answers`, or Hub refused one or more answers. | For the file, fix it at the line and column the message names. From Hub, fix each `errors[].path`. |
+| `answers_unreadable` | The `--answers` file can't be read. | Check the path you passed. |
+| `not_attested` | The answers don't confirm the attestation. | Ask the researcher the attestation question in SKILL.md. Set `attested` only if they say yes. |
+| `not_a_terminal` | `valency init` ran without `--answers` and without a terminal. The command exits 2. | Pass `--answers <file>` or `--answers -`. |
+| `cancelled` | The researcher stopped `init`'s questions at a terminal. Nothing was written. | Nothing to fix. Run it again when they're ready. |
+| `prompt_failed` | `init`'s terminal questions failed. | Run it again, or pass `--answers`. |
+| `authors_book_failed` | A warning, not an exit: the researcher's author book (`~/.config/valency/authors.json`) couldn't be read or updated. | Tell the researcher. They fix or delete that file. |
 | `metadata_invalid` | Hub refused the answers when `submit` saved them. | Fix each `errors[].path`, then run `valency submit` again. |
 | `title_invalid` | The `title` has no text. | Remove `title`, or ask the researcher for one. |
 | `identifier_on_valency` | A `related` entry points at Valency itself. | Remove the entry that `errors[].path` names. |
@@ -66,7 +72,9 @@ the file, and run `valency init --answers <file> --yes --json` again. `--yes` re
 | `valency_toml_missing` | The folder has no `valency.toml`. | Run `valency init --answers <file> --json`, after asking the researcher the questions in SKILL.md. |
 | `valency_toml_invalid` | `valency.toml` doesn't parse. The message gives the line and column. | Show the researcher the line. They fix the file, or you run `valency init --answers <file> --yes --json` again with their answers. |
 | `valency_toml_unreadable` | `valency.toml` can't be read, for example because of its permissions. | Tell the researcher the message. They fix the file's permissions. |
-| `valency_toml_unwritable` | `submit` couldn't save its `[hub]` table in `valency.toml`. | Tell the researcher the message. Once they fix the file's permissions or free disk space, run `valency submit` again. |
+| `valency_toml_exists` | `init` won't replace an existing `valency.toml` without `--yes`. The command exits 2. | Ask the researcher whether to replace their earlier answers. If they agree, use the `--yes` form. Its `[hub]` table is kept. |
+| `valency_toml_unwritable` | `init` couldn't write `valency.toml`, or `submit` couldn't save its `[hub]` table. | Tell the researcher the message. Once they fix the folder's or file's permissions, or free disk space, run the same command again. |
+| `hub_work_invalid` | `work` in the `[hub]` table isn't a Hub paper id. | Ask the researcher. They set it to their paper's id, or remove the `[hub]` table to send the folder as a new paper. |
 
 ## The folder
 
