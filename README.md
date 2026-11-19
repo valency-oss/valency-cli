@@ -95,6 +95,7 @@ valency submit    # upload; Hub emails you a link to review and approve the pape
 | 1    | Failed. With `--json`, `error.code` on stdout says why.                   |
 | 2    | Bad flags, or no terminal and no `--answers`.                             |
 | 75   | Stopped before the submission was finalized. Run the same command again. |
+| 141  | The program reading the output closed it early, as `head` does.           |
 
 ## Development
 
