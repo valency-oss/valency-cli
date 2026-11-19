@@ -303,7 +303,7 @@ mod tests {
             .iter()
             .flat_map(|(_, text)| text.split('`').skip(1).step_by(2))
             .filter_map(|span| span.strip_prefix("--"))
-            .filter(|flag| !flag.contains(' '))
+            .filter_map(|flag| flag.split(' ').next())
             .collect();
         assert!(
             named.contains(&"answers") && named.contains(&"yes"),
