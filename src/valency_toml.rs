@@ -107,8 +107,8 @@ pub fn set_hub(path: &Path, hub: &HubPointer) -> io::Result<()> {
         .parse()
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
     let entries = [
-        ("submission", hub.submission.as_deref()),
-        ("work", hub.work.as_deref()),
+        ("submission", hub.submission.map(|id| id.to_string())),
+        ("work", hub.work.map(|id| id.to_string())),
     ];
     if entries.iter().all(|(_, value)| value.is_none()) {
         doc.remove("hub");
@@ -126,7 +126,7 @@ pub fn set_hub(path: &Path, hub: &HubPointer) -> io::Result<()> {
         })?;
         for (key, value) in entries {
             match value {
-                Some(value) => set_keeping_decor(table, key, value),
+                Some(value) => set_keeping_decor(table, key, &value),
                 None => {
                     table.remove(key);
                 }
@@ -215,6 +215,10 @@ mod tests {
     use super::*;
     use crate::answers::{AiUse, Author};
 
+    fn uuid(text: &str) -> uuid::Uuid {
+        text.parse().unwrap()
+    }
+
     const EXAMPLE: &str = include_str!("../tests/fixtures/answers/example.toml");
 
     fn dir_with(contents: &str) -> (tempfile::TempDir, PathBuf) {
@@ -290,7 +294,7 @@ mod tests {
         let without_hub = EXAMPLE.split("\n[hub]").next().unwrap();
         let (_dir, path) = dir_with(without_hub);
         let hub = HubPointer {
-            submission: Some("7c1e2f0a-5b0d-4c61-9a59-2f4d8f0e6b11".into()),
+            submission: Some(uuid("7c1e2f0a-5b0d-4c61-9a59-2f4d8f0e6b11")),
             work: None,
         };
         set_hub(&path, &hub).unwrap();
@@ -308,8 +312,8 @@ mod tests {
     fn set_hub_keeps_comments_and_order() {
         let (_dir, path) = dir_with(EXAMPLE);
         let hub = HubPointer {
-            submission: Some("7c1e2f0a-5b0d-4c61-9a59-2f4d8f0e6b11".into()),
-            work: Some("11111111-2222-3333-4444-555555555555".into()),
+            submission: Some(uuid("7c1e2f0a-5b0d-4c61-9a59-2f4d8f0e6b11")),
+            work: Some(uuid("11111111-2222-3333-4444-555555555555")),
         };
         set_hub(&path, &hub).unwrap();
         let after = fs::read_to_string(&path).unwrap();
@@ -333,7 +337,7 @@ mod tests {
             &path,
             &HubPointer {
                 submission: None,
-                work: Some("0b6f3c2e-8d1a-4f5b-9c7e-2a4d6f8b0c1e".into()),
+                work: Some(uuid("0b6f3c2e-8d1a-4f5b-9c7e-2a4d6f8b0c1e")),
             },
         )
         .unwrap();
@@ -355,7 +359,7 @@ mod tests {
             &path,
             &HubPointer {
                 submission: None,
-                work: Some("0b6f3c2e-8d1a-4f5b-9c7e-2a4d6f8b0c1e".into()),
+                work: Some(uuid("0b6f3c2e-8d1a-4f5b-9c7e-2a4d6f8b0c1e")),
             },
         )
         .unwrap();
@@ -409,6 +413,16 @@ mod tests {
         let err = read(&path).unwrap_err();
         assert!(err.to_string().contains("check digit"), "{err}");
         assert!(matches!(err, FileError::Parse { line, .. } if line > 1));
+    }
+
+    #[test]
+    fn read_refuses_a_hub_work_that_is_not_a_uuid() {
+        let (_dir, path) = dir_with(&EXAMPLE.replace("0b6f3c2e-8d1a", "0b6f3c2e-8d1x"));
+        let FileError::Parse { line, .. } = read(&path).unwrap_err() else {
+            panic!("expected a parse error");
+        };
+        let expected_line = EXAMPLE.lines().position(|l| l.starts_with("work")).unwrap() + 1;
+        assert_eq!(line, expected_line);
     }
 
     #[test]

@@ -17,7 +17,7 @@ mod hub;
 mod output;
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "init and submit are its callers")
+    expect(dead_code, reason = "init and submit call its writers")
 )]
 mod valency_toml;
 

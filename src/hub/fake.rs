@@ -184,7 +184,13 @@ impl HubApi for FakeHub {
 }
 
 pub fn api_error(status: u16, code: &str) -> HubError {
-    let body = json!({ "error": { "code": code, "message": format!("Hub says {code}.") } });
+    api_error_body(
+        status,
+        json!({ "error": { "code": code, "message": format!("Hub says {code}.") } }),
+    )
+}
+
+pub fn api_error_body(status: u16, body: Value) -> HubError {
     HubError::from_response(status, body.to_string().as_bytes())
 }
 

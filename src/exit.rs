@@ -31,7 +31,9 @@ impl From<&CliError> for Exit {
             | CliError::TokenMissing
             | CliError::TokenMalformed
             | CliError::HubUrlInvalid(_)
-            | CliError::Hub(_) => Exit::Error,
+            | CliError::Hub(_)
+            | CliError::ValencyTomlMissing
+            | CliError::ValencyToml(_) => Exit::Error,
         }
     }
 }
