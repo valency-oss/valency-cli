@@ -262,6 +262,20 @@ fn self_update_needs_a_receipt_for_this_copy() {
     assert!(Updater::new(&receipt, exe).is_ok(), "the prefix's bin");
 }
 
+#[test]
+fn the_running_exe_moves_aside_and_a_copy_stays_in_its_place() {
+    let dir = TempDir::new().unwrap();
+    let exe = dir.path().join("valency.exe");
+    let aside = dir.path().join("valency.exe.old");
+    fs::write(&exe, "0.1.0").unwrap();
+    fs::write(&aside, "an earlier update").unwrap();
+
+    move_running_exe_aside(&exe).unwrap();
+
+    assert_eq!(fs::read_to_string(&exe).unwrap(), "0.1.0");
+    assert_eq!(fs::read_to_string(&aside).unwrap(), "0.1.0");
+}
+
 #[cfg(unix)]
 mod installer {
     use super::*;

@@ -378,7 +378,14 @@ pub enum Outcome {
 impl Updater {
     pub fn for_this_exe() -> Result<Updater, UpdateError> {
         let path = Receipt::path().ok_or_else(|| {
-            UpdateError::Unavailable("HOME isn't set, so it can't find its install receipt".into())
+            let var = if cfg!(windows) {
+                "LOCALAPPDATA"
+            } else {
+                "HOME"
+            };
+            UpdateError::Unavailable(format!(
+                "{var} isn't set, so it can't find its install receipt"
+            ))
         })?;
         let exe = std::env::current_exe()
             .map_err(|e| UpdateError::Unavailable(format!("it can't find itself: {e}")))?;

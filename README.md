@@ -48,8 +48,9 @@ folder to your `PATH`. Open a new terminal, then run `valency --version`.
 - To uninstall, delete `~/.local/bin/valency` and `~/.config/valency/`, and remove the
   `. "$HOME/.config/valency/env.sh"` line from your shell profiles. If you use fish, also delete
   `~/.config/fish/conf.d/valency.env.fish`. On Windows, delete
-  `%USERPROFILE%\.local\bin\valency.exe` and `%LOCALAPPDATA%\valency\`, and remove
-  `%USERPROFILE%\.local\bin` from your user `Path` if nothing else uses it.
+  `%USERPROFILE%\.local\bin\valency.exe`, `valency.exe.old` beside it if an update left one,
+  `%LOCALAPPDATA%\valency\` and `%APPDATA%\valency\`, and remove `%USERPROFILE%\.local\bin` from
+  your user `Path` if nothing else uses it.
 
 The shell installer checks the download against the SHA-256 recorded in the release, but only when
 `sha256sum` is installed; without it, the installer says it skipped the check. The PowerShell
