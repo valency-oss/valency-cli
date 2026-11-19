@@ -24,7 +24,7 @@ The researcher fixes these. Tell them what to do, then wait. Never ask for the t
 
 | Code | Meaning | Fix |
 |---|---|---|
-| `cli_token_missing` | `VALENCY_TOKEN` isn't set. | The researcher creates a token in Hub under Settings > Access tokens, with "Submit papers" on. They add `export VALENCY_TOKEN=<token>` to their shell profile, and start a new terminal and agent session. |
+| `cli_token_missing` | `VALENCY_TOKEN` isn't set. | The researcher creates a token in Hub under Settings > Access tokens, with "Submit papers" on. On macOS or Linux they add `export VALENCY_TOKEN=<token>` to their shell profile. On Windows they run `[Environment]::SetEnvironmentVariable("VALENCY_TOKEN", "<token>", "User")` in PowerShell. Then they start a new terminal and agent session. |
 | `cli_token_invalid` | Hub doesn't accept the token: it is mistyped, revoked or expired. | The researcher creates a new token, as for `cli_token_missing`. |
 | `token_permission` | The token can't submit papers. | The researcher turns on "Submit papers" for the token in Hub settings. |
 | `not_entitled` | The researcher's account doesn't have access to Hub. | The researcher contacts Valency. |
@@ -64,13 +64,13 @@ the file, and run `valency init --answers <file> --yes --json` again. `--yes` re
 
 | Code | Meaning | Fix |
 |---|---|---|
-| `answers_invalid` | The answers file isn't valid JSON for `--answers`, or Hub refused one or more answers. | For the file, fix it at the line and column the message names. From Hub, fix each `errors[].path`. |
+| `answers_invalid` | The `--answers` file isn't valid, for example broken JSON or an id that isn't a Hub id, or Hub refused one or more answers. | For the file, fix it at the line and column the message names. From Hub, fix each `errors[].path`. |
 | `answers_unreadable` | The `--answers` file can't be read. | Check the path you passed. |
 | `not_attested` | The answers don't confirm the attestation. | Ask the researcher the attestation question in SKILL.md. Set `attested` only if they say yes. |
 | `not_a_terminal` | `valency init` ran without `--answers` and without a terminal. The command exits 2. | Pass `--answers <file>` or `--answers -`. |
 | `cancelled` | The researcher stopped `init`'s questions at a terminal. Nothing was written. | Nothing to fix. Run it again when they're ready. |
 | `prompt_failed` | `init`'s terminal questions failed. | Run it again, or pass `--answers`. |
-| `authors_book_failed` | A warning, not an exit: the researcher's author book (`~/.config/valency/authors.json`) couldn't be read or updated. | Tell the researcher. They fix or delete that file. |
+| `authors_book_failed` | A warning, not an exit: the researcher's author book couldn't be read or updated. The message names the file: `~/.config/valency/authors.json`, or `%APPDATA%\valency\authors.json` on Windows. | Tell the researcher. They fix or delete that file. |
 | `metadata_invalid` | Hub refused the answers when `submit` saved them. | Fix each `errors[].path`, then run `valency submit` again. |
 | `title_invalid` | The `title` has no text. | Remove `title`, or ask the researcher for one. |
 | `identifier_on_valency` | A `related` entry points at Valency itself. | Remove the entry that `errors[].path` names. |
@@ -82,7 +82,7 @@ the file, and run `valency init --answers <file> --yes --json` again. `--yes` re
 | Code | Meaning | Fix |
 |---|---|---|
 | `valency_toml_missing` | The folder has no `valency.toml`. | Run `valency init --answers <file> --json`, after asking the researcher the questions in SKILL.md. |
-| `valency_toml_invalid` | `valency.toml` doesn't parse. The message gives the line and column. | Show the researcher the line. They fix the file, or you run `valency init --answers <file> --yes --json` again with their answers. |
+| `valency_toml_invalid` | `valency.toml` doesn't parse, or its `[hub]` table holds an id that isn't a Hub id. The message gives the line and column. | Show the researcher the line. They fix the file, or you run `valency init --answers <file> --yes --json` again with their answers. |
 | `valency_toml_unreadable` | `valency.toml` can't be read, for example because of its permissions. | Tell the researcher the message. They fix the file's permissions. |
 | `valency_toml_exists` | `init` won't replace an existing `valency.toml` without `--yes`. The command exits 2. | Ask the researcher whether to replace their earlier answers. If they agree, use the `--yes` form. Its `[hub]` table is kept. |
 | `valency_toml_unwritable` | `init` couldn't write `valency.toml`, or `submit` couldn't save its `[hub]` table. | Tell the researcher the message. Once they fix the folder's or file's permissions, or free disk space, run the same command again. |

@@ -61,7 +61,7 @@ them with Hub and writes them to `valency.toml`. Look up every id and slug in
 | `related` | no | Where else the paper appears. Each entry has `scheme` (`doi` or `url`), `value`, and optionally `attested_relation`: `isPreprintOf`, `isVersionOf` or `isIdenticalTo`, as the researcher states it. |
 | `fields.primary` | yes | A field `slug` from `domains[].fields`. |
 | `fields.secondary` | no | More field slugs. |
-| `fields.topics` | no | Topic slugs from `topics`, up to 5. |
+| `fields.topics` | no | Topic slugs from `topics`, up to 10. |
 | `keywords` | no | Short phrases. |
 | `authors` | yes | The byline, in order. See "Authors". |
 | `ai` | yes | `{ "none": true }`, or `contributors`. See "AI use". |

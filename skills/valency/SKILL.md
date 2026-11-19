@@ -86,7 +86,7 @@ Every command exits with one of these codes:
 4. **Ask the questions.** Ask one topic at a time, in this order:
    1. The license readers see on the paper.
    2. Whether the paper was published elsewhere, or has a preprint: its DOI or URL.
-   3. The primary field, any secondary fields, up to five topics, and keywords.
+   3. The primary field, any secondary fields, up to ten topics, and keywords.
    4. How AI contributed: which tools, and in which credit roles. "None" is a valid answer. If you
       helped with this paper earlier, say so, and let the researcher decide how to record it.
       Each tool is one of the templates in `reference`. When the researcher names a tool without
