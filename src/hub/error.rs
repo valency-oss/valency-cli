@@ -276,7 +276,7 @@ impl fmt::Display for UploadError {
 }
 
 /// A network error with its causes, which reqwest's own message leaves out.
-pub(super) fn chain(err: &reqwest::Error) -> String {
+pub(crate) fn chain(err: &reqwest::Error) -> String {
     let mut out = err.to_string();
     let mut source = std::error::Error::source(err);
     while let Some(cause) = source {

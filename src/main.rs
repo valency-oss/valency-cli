@@ -15,6 +15,7 @@ mod next;
 mod output;
 mod prompts;
 mod ui;
+mod update;
 mod valency_toml;
 
 use std::process::ExitCode;

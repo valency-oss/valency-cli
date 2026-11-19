@@ -1,0 +1,336 @@
+use std::io::Cursor;
+
+use clap::Parser;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use super::*;
+
+const PREK: &[u8] = include_bytes!("../../tests/fixtures/update/prek-v0.5.11-dist-manifest.json");
+const VALENCY: &[u8] =
+    include_bytes!("../../tests/fixtures/update/valency-v0.1.0-dev-dist-manifest.json");
+
+fn v(version: &str) -> Version {
+    Version::parse(version).unwrap()
+}
+
+fn at(hours: i64) -> Timestamp {
+    "2026-11-19T12:00:00Z".parse::<Timestamp>().unwrap() + SignedDuration::from_hours(hours)
+}
+
+fn manifest(version: &str) -> Value {
+    json!({
+        "announcement_tag": format!("v{version}"),
+        "releases": [{ "app_name": "valency", "app_version": version }],
+    })
+}
+
+struct Setup {
+    dir: TempDir,
+    daily: Daily,
+}
+
+impl Setup {
+    fn new(current: &str, releases: &str) -> Setup {
+        let dir = TempDir::new().unwrap();
+        let bin = dir.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        let daily = Daily {
+            updater: Updater {
+                current: v(current),
+                releases: releases.into(),
+                receipt: Receipt {
+                    install_prefix: bin.clone(),
+                    modify_path: false,
+                },
+                exe: bin.join("valency"),
+            },
+            cache: dir.path().join("valency/update-check.json"),
+            timeout: Duration::from_millis(300),
+        };
+        Setup { dir, daily }
+    }
+
+    fn cache(&self) -> Cache {
+        Cache::load(&self.daily.cache)
+    }
+
+    fn set_cache(&self, cache: &Cache) {
+        cache.save(&self.daily.cache).unwrap();
+    }
+
+    fn checked(&self, latest: &str, hours: i64) {
+        self.set_cache(&Cache {
+            checked_at: Some(at(hours)),
+            latest: Some(v(latest)),
+            ..self.cache()
+        });
+    }
+
+    fn prompt(&self, hours: i64, typed: &str) -> Option<Answer> {
+        self.daily
+            .prompt(at(hours), &mut Cursor::new(typed.as_bytes()))
+    }
+}
+
+async fn releases(manifest_reply: ResponseTemplate) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/latest/download/dist-manifest.json"))
+        .respond_with(manifest_reply)
+        .mount(&server)
+        .await;
+    server
+}
+
+fn requests_to(server_requests: &[wiremock::Request], suffix: &str) -> usize {
+    server_requests
+        .iter()
+        .filter(|r| r.url.path().ends_with(suffix))
+        .count()
+}
+
+#[test]
+fn reads_the_version_and_tag_from_published_manifests() {
+    assert_eq!(
+        Release::from_manifest(PREK, "prek").unwrap(),
+        Release {
+            version: v("0.5.11"),
+            tag: "v0.5.11".into()
+        }
+    );
+    assert_eq!(
+        Release::from_manifest(VALENCY, "valency").unwrap(),
+        Release {
+            version: v("0.1.0-dev"),
+            tag: "v0.1.0-dev".into()
+        }
+    );
+    assert!(Release::from_manifest(PREK, "valency").is_err());
+    assert!(Release::from_manifest(b"<html>", "valency").is_err());
+}
+
+#[test]
+fn a_newer_version_prompts_and_the_same_or_an_older_one_does_not() {
+    for (current, latest, asks) in [
+        ("0.1.0", "0.2.0", true),
+        ("0.1.0-rc.1", "0.1.0", true),
+        ("0.1.0", "0.1.0", false),
+        ("0.2.0", "0.1.9", false),
+        ("0.1.0", "0.1.0-rc.2", false),
+    ] {
+        let setup = Setup::new(current, "http://127.0.0.1:9");
+        setup.checked(latest, 0);
+        let asked = setup.prompt(1, "n\n").is_some();
+        assert_eq!(asked, asks, "{current} with {latest} out");
+    }
+}
+
+#[test]
+fn no_answer_or_an_unknown_one_counts_as_no() {
+    let setup = Setup::new("0.1.0", "http://127.0.0.1:9");
+    setup.checked("0.2.0", 0);
+    assert_eq!(setup.prompt(1, "maybe\nY\n"), Some(Answer::Yes));
+    let setup = Setup::new("0.1.0", "http://127.0.0.1:9");
+    setup.checked("0.2.0", 0);
+    assert_eq!(setup.prompt(1, "maybe\n"), Some(Answer::Later));
+    let setup = Setup::new("0.1.0", "http://127.0.0.1:9");
+    setup.checked("0.2.0", 0);
+    assert_eq!(setup.prompt(1, "\n"), Some(Answer::Yes));
+}
+
+#[test]
+fn n_asks_again_after_the_next_days_check() {
+    let setup = Setup::new("0.1.0", "http://127.0.0.1:9");
+    setup.checked("0.2.0", 0);
+    assert_eq!(setup.prompt(1, "n\n"), Some(Answer::Later));
+    assert_eq!(setup.prompt(5, "n\n"), None);
+    setup.checked("0.2.0", 24);
+    assert_eq!(setup.prompt(24, "n\n"), Some(Answer::Later));
+}
+
+#[test]
+fn s_skips_that_version_until_a_newer_one_is_out() {
+    let setup = Setup::new("0.1.0", "http://127.0.0.1:9");
+    setup.checked("0.2.0", 0);
+    assert_eq!(setup.prompt(1, "s\n"), Some(Answer::Skip));
+    assert_eq!(setup.cache().dismissed_version, Some(v("0.2.0")));
+    setup.checked("0.2.0", 24);
+    assert_eq!(setup.prompt(25, "n\n"), None);
+    setup.checked("0.2.1", 48);
+    assert_eq!(setup.prompt(49, "n\n"), Some(Answer::Later));
+}
+
+#[tokio::test]
+async fn checks_at_most_once_a_day() {
+    let server = releases(ResponseTemplate::new(200).set_body_json(manifest("0.2.0"))).await;
+    let setup = Setup::new("0.1.0", &server.uri());
+
+    let pending = setup
+        .daily
+        .start_check(at(0))
+        .expect("no check yet, so one is due");
+    setup.daily.finish(pending);
+    assert_eq!(setup.cache().latest, Some(v("0.2.0")));
+    assert!(setup.daily.start_check(at(23)).is_none());
+    let pending = setup.daily.start_check(at(24)).expect("a day later");
+    setup.daily.finish(pending);
+
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_404_a_timeout_or_bad_json_means_no_update() {
+    for reply in [
+        ResponseTemplate::new(404),
+        ResponseTemplate::new(200)
+            .set_body_json(manifest("0.2.0"))
+            .set_delay(Duration::from_secs(2)),
+        ResponseTemplate::new(200).set_body_string("{\"releases\": "),
+        ResponseTemplate::new(200).set_body_json(json!({"announcement_tag": "v0.2.0"})),
+    ] {
+        let server = releases(reply).await;
+        let setup = Setup::new("0.1.0", &server.uri());
+        let pending = setup.daily.start_check(at(0)).unwrap();
+        setup.daily.finish(pending);
+        assert_eq!(
+            setup.cache(),
+            Cache {
+                checked_at: Some(at(0)),
+                ..Cache::default()
+            }
+        );
+        assert_eq!(setup.prompt(1, "y\n"), None);
+        assert!(setup.daily.start_check(at(2)).is_none());
+    }
+}
+
+#[test]
+fn every_suppression_rule_turns_the_check_off() {
+    let gate = |args: &[&str], env: &[&str], terminal: bool| {
+        let cli = Cli::try_parse_from([&["valency"], args].concat()).unwrap();
+        Gate::decide(&cli, &|name| env.contains(&name), terminal).daily
+    };
+    assert!(gate(&["check"], &[], true), "a person at a terminal");
+    assert!(gate(&["init"], &[], true), "the interactive init");
+    for env in ["VALENCY_NO_UPDATE_CHECK", "CI", "BUILD_NUMBER", "RUN_ID"] {
+        assert!(!gate(&["check"], &[env], true), "{env}");
+    }
+    assert!(!gate(&["check"], &[], false), "no terminal");
+    for args in [
+        &["check", "--json"][..],
+        &["submit", "--yes"],
+        &["init", "--answers", "answers.json"],
+        &["skill"],
+        &["skill", "install"],
+        &["self", "update"],
+    ] {
+        assert!(!gate(args, &[], true), "{args:?}");
+    }
+}
+
+#[test]
+fn self_update_needs_a_receipt_for_this_copy() {
+    let dir = TempDir::new().unwrap();
+    let bin = dir.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let receipt = dir.path().join("valency-receipt.json");
+    let exe = bin.join("valency");
+
+    let missing = Updater::new(&receipt, exe.clone()).err().unwrap();
+    assert_eq!(missing.code(), "self_update_unavailable");
+    assert!(
+        missing.to_string().contains("no install receipt"),
+        "{missing}"
+    );
+
+    let elsewhere = dir.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    let receipt_for = |prefix: &Path| {
+        let body =
+            json!({ "install_prefix": prefix, "install_layout": "flat", "modify_path": true });
+        fs::write(&receipt, body.to_string()).unwrap();
+    };
+    receipt_for(&elsewhere);
+    let other = Updater::new(&receipt, exe.clone()).err().unwrap();
+    assert_eq!(other.code(), "self_update_unavailable");
+
+    receipt_for(&bin);
+    assert!(Updater::new(&receipt, exe.clone()).is_ok());
+    receipt_for(dir.path());
+    assert!(Updater::new(&receipt, exe).is_ok(), "the prefix's bin");
+}
+
+#[cfg(unix)]
+mod installer {
+    use super::*;
+
+    const RECORD: &str = "printf '%s %s' \"$VALENCY_INSTALL_DIR\" \"${VALENCY_NO_MODIFY_PATH:-}\" \
+                          > \"$VALENCY_INSTALL_DIR/installed\"\n";
+
+    async fn release(version: &str, script: &str) -> MockServer {
+        let server = releases(ResponseTemplate::new(200).set_body_json(manifest(version))).await;
+        Mock::given(method("GET"))
+            .and(path(format!("/download/v{version}/valency-installer.sh")))
+            .respond_with(ResponseTemplate::new(200).set_body_string(script))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    fn installed(setup: &Setup) -> Option<String> {
+        fs::read_to_string(setup.dir.path().join("bin/installed")).ok()
+    }
+
+    #[tokio::test]
+    async fn self_update_runs_the_installer_into_the_receipts_directory() {
+        let server = release("0.2.0", RECORD).await;
+        let setup = Setup::new("0.1.0", &server.uri());
+
+        let outcome = setup.daily.updater.update().await.unwrap();
+
+        assert_eq!(outcome, Outcome::Updated(v("0.2.0")));
+        let bin = setup.dir.path().join("bin");
+        assert_eq!(installed(&setup), Some(format!("{} 1", bin.display())));
+    }
+
+    #[tokio::test]
+    async fn self_update_on_the_latest_version_installs_nothing() {
+        let server = release("0.2.0", RECORD).await;
+        let setup = Setup::new("0.2.0", &server.uri());
+
+        let outcome = setup.daily.updater.update().await.unwrap();
+
+        assert_eq!(outcome, Outcome::Latest(v("0.2.0")));
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests_to(&requests, "valency-installer.sh"), 0);
+        assert_eq!(installed(&setup), None);
+    }
+
+    #[tokio::test]
+    async fn a_failing_installer_is_an_update_failure() {
+        let server = release("0.2.0", "exit 3\n").await;
+        let setup = Setup::new("0.1.0", &server.uri());
+
+        let err = setup.daily.updater.update().await.unwrap_err();
+
+        assert_eq!(err.code(), "update_failed");
+        assert!(err.to_string().contains("exit status: 3"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn the_426_offer_updates_on_yes_and_not_on_no() {
+        let server = release("0.2.0", RECORD).await;
+        let setup = Setup::new("0.1.0", &server.uri());
+
+        offer(&setup.daily.updater, &mut Cursor::new(&b"n\n"[..])).await;
+        assert_eq!(installed(&setup), None);
+        offer(&setup.daily.updater, &mut Cursor::new(&b"\n"[..])).await;
+        assert!(installed(&setup).is_some());
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests_to(&requests, "valency-installer.sh"), 1);
+    }
+}

@@ -14,6 +14,7 @@ use crate::hub::{Hub, HubError, UploadError};
 use crate::next::{self, Next};
 use crate::output::{errln, outln};
 use crate::ui::{PromptError, Terminal};
+use crate::update::{self, UpdateError};
 use crate::valency_toml::FileError;
 
 const MAIN_HELP: &str = "\
@@ -169,6 +170,28 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<SkillCommand>,
     },
+
+    /// Manage this copy of valency
+    #[command(name = "self")]
+    SelfManage {
+        #[command(subcommand)]
+        command: SelfCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SelfCommand {
+    /// Update valency to the latest release, with the installer that installed it
+    Update,
+}
+
+impl Command {
+    pub fn yes(&self) -> bool {
+        matches!(
+            self,
+            Command::Init { yes: true, .. } | Command::Submit { yes: true, .. }
+        )
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -218,11 +241,18 @@ pub enum CliError {
     NotAttested,
     Answers(AnswersError),
     Prompt(PromptError),
+    Update(UpdateError),
 }
 
 impl From<PromptError> for CliError {
     fn from(err: PromptError) -> Self {
         CliError::Prompt(err)
+    }
+}
+
+impl From<UpdateError> for CliError {
+    fn from(err: UpdateError) -> Self {
+        CliError::Update(err)
     }
 }
 
@@ -271,6 +301,7 @@ impl CliError {
             CliError::Answers(err) => err.code(),
             CliError::Prompt(PromptError::Cancelled) => "cancelled",
             CliError::Prompt(PromptError::Io(_)) => "prompt_failed",
+            CliError::Update(err) => err.code(),
         }
     }
 
@@ -351,11 +382,17 @@ impl fmt::Display for CliError {
             ),
             CliError::Answers(err) => err.fmt(f),
             CliError::Prompt(err) => write!(f, "{err} ({})", self.code()),
+            CliError::Update(err) => err.fmt(f),
         }
     }
 }
 
 pub async fn run(cli: Cli) -> Exit {
+    update::around(update::Gate::of(&cli), command(cli)).await
+}
+
+async fn command(cli: Cli) -> Exit {
+    let yes = cli.command.yes();
     let result = match cli.command {
         Command::Init { answers, yes } => init(answers, yes, cli.json).await,
         Command::Check => match Hub::from_env() {
@@ -392,10 +429,13 @@ pub async fn run(cli: Cli) -> Exit {
         Command::Skill {
             command: Some(SkillCommand::Install { .. }),
         } => Err(CliError::NotImplemented("skill install")),
+        Command::SelfManage {
+            command: SelfCommand::Update,
+        } => commands::self_update::self_update(cli.json).await,
     };
     match result {
         Ok(()) => Exit::Ok,
-        Err(err) => report(&err, cli.json),
+        Err(err) => report(&err, cli.json, yes).await,
     }
 }
 
@@ -420,10 +460,17 @@ async fn authors_draft(json: bool) -> Result<(), CliError> {
     commands::authors::authors_draft(&hub, Path::new("."), AuthorsBook::open(), json).await
 }
 
-fn report(err: &CliError, json: bool) -> Exit {
-    errln!("{err}\n{}", err.next().step);
+async fn report(err: &CliError, json: bool, yes: bool) -> Exit {
+    errln!(
+        "{err}
+{}",
+        err.next().step
+    );
     if json {
         outln!("{}", err.json());
+    }
+    if let CliError::Hub(HubError::UpgradeRequired(_)) = err {
+        update::offer_after_426(json, yes).await;
     }
     Exit::from(err)
 }

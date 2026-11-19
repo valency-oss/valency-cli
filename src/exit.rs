@@ -43,7 +43,8 @@ impl From<&CliError> for Exit {
             | CliError::TokenCannotSubmit
             | CliError::NotAttested
             | CliError::Answers(_)
-            | CliError::Prompt(_) => Exit::Error,
+            | CliError::Prompt(_)
+            | CliError::Update(_) => Exit::Error,
             CliError::NotATerminal | CliError::ValencyTomlExists => Exit::Usage,
         }
     }
