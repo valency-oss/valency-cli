@@ -44,7 +44,8 @@ impl From<&CliError> for Exit {
             | CliError::NotAttested
             | CliError::Answers(_)
             | CliError::Prompt(_)
-            | CliError::Update(_) => Exit::Error,
+            | CliError::Update(_)
+            | CliError::SkillInstall { .. } => Exit::Error,
             CliError::NotATerminal | CliError::ValencyTomlExists => Exit::Usage,
         }
     }

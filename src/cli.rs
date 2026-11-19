@@ -262,6 +262,7 @@ pub enum CliError {
     Answers(AnswersError),
     Prompt(PromptError),
     Update(UpdateError),
+    SkillInstall { path: PathBuf, source: io::Error },
 }
 
 impl From<PromptError> for CliError {
@@ -322,6 +323,7 @@ impl CliError {
             CliError::Prompt(PromptError::Cancelled) => "cancelled",
             CliError::Prompt(PromptError::Io(_)) => "prompt_failed",
             CliError::Update(err) => err.code(),
+            CliError::SkillInstall { .. } => "skill_install_failed",
         }
     }
 
@@ -403,6 +405,11 @@ impl fmt::Display for CliError {
             CliError::Answers(err) => err.fmt(f),
             CliError::Prompt(err) => write!(f, "{err} ({})", self.code()),
             CliError::Update(err) => err.fmt(f),
+            CliError::SkillInstall { path, source } => write!(
+                f,
+                "Couldn't install the skill in {} (skill_install_failed): {source}",
+                path.display()
+            ),
         }
     }
 }
@@ -445,10 +452,17 @@ async fn command(cli: Cli) -> Exit {
         Command::Authors {
             command: AuthorsCommand::Draft,
         } => authors_draft(cli.json).await,
-        Command::Skill { command: None } => Err(CliError::NotImplemented("skill")),
+        Command::Skill { command: None } => commands::skill::print(cli.json),
         Command::Skill {
-            command: Some(SkillCommand::Install { .. }),
-        } => Err(CliError::NotImplemented("skill install")),
+            command: Some(SkillCommand::Install { global, .. }),
+        } => {
+            let scope = if global {
+                commands::skill::Scope::Global
+            } else {
+                commands::skill::Scope::Project
+            };
+            commands::skill::install(scope, cli.json)
+        }
         Command::SelfManage {
             command: SelfCommand::Update,
         } => commands::self_update::self_update(cli.json).await,

@@ -4,3 +4,4 @@ pub mod init;
 pub mod reference;
 pub mod self_update;
 pub mod submit;
+pub mod skill;
