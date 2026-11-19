@@ -15,6 +15,7 @@ mod exit;
 )]
 mod hub;
 mod output;
+mod ui;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "init and submit call its writers")

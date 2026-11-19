@@ -242,6 +242,12 @@ pub enum UploadError {
     },
 }
 
+impl UploadError {
+    pub fn code(&self) -> &'static str {
+        "upload_failed"
+    }
+}
+
 impl fmt::Display for UploadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
