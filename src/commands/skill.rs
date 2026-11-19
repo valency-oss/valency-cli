@@ -251,7 +251,9 @@ mod tests {
                     .ok_or_else(|| {
                         format!("`{line}`: `valency {}` has no --{long}", command.get_name())
                     })?;
-                if arg.get_action().takes_values() && words.next().is_none() {
+                if arg.get_action().takes_values()
+                    && !matches!(words.next(), Some(value) if !value.starts_with("--"))
+                {
                     return Err(format!("`{line}`: --{long} needs a value"));
                 }
             } else if let Some(sub) = command.find_subcommand(word) {
@@ -280,6 +282,37 @@ mod tests {
     }
 
     #[test]
+    fn every_flag_the_skill_names_on_its_own_exists() {
+        fn longs(command: &Command, out: &mut BTreeSet<String>) {
+            out.extend(
+                command
+                    .get_arguments()
+                    .filter_map(|a| a.get_long())
+                    .map(String::from),
+            );
+            for sub in command.get_subcommands() {
+                longs(sub, out);
+            }
+        }
+        let mut root = Cli::command();
+        root.build();
+        let mut known = BTreeSet::new();
+        longs(&root, &mut known);
+        let named: Vec<&str> = FILES
+            .iter()
+            .flat_map(|(_, text)| text.split('`').skip(1).step_by(2))
+            .filter_map(|span| span.strip_prefix("--"))
+            .filter(|flag| !flag.contains(' '))
+            .collect();
+        assert!(
+            named.contains(&"answers") && named.contains(&"yes"),
+            "{named:?}"
+        );
+        let missing: Vec<_> = named.iter().filter(|f| !known.contains(**f)).collect();
+        assert!(missing.is_empty(), "no such flag: {missing:?}");
+    }
+
+    #[test]
     fn the_command_check_refuses_what_the_cli_lacks() {
         let mut root = Cli::command();
         root.build();
@@ -289,6 +322,7 @@ mod tests {
             "valency submit --wait",
             "valency init answers.json",
             "valency skill install --everywhere",
+            "valency submit --wait --typo",
         ] {
             assert!(check_invocation(&root, line).is_err(), "{line}");
         }
@@ -315,6 +349,8 @@ mod tests {
         "valency_toml_missing",
         "valency_toml_invalid",
         "valency_toml_unreadable",
+        "rate_limited",
+        "confirmation_needed",
     ];
 
     fn sent_by_hub_or_cli(code: &str, contract: &str, source: &str) -> bool {
