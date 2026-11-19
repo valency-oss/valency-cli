@@ -104,18 +104,20 @@ async fn offer(updater: &Updater, mut input: impl BufRead + Send + 'static) -> b
             std::future::pending::<()>().await;
         }
     };
-    let answer = tokio::select! {
-        answer = answer => answer.unwrap_or(Answer::Later),
+    let offered = async {
+        answer.await == Ok(Answer::Yes)
+            && matches!(
+                updater.update_and_say("Run the command again.").await,
+                Some(Outcome::Updated(_))
+            )
+    };
+    tokio::select! {
+        updated = offered => updated,
         () = interrupted => {
             errln!("");
-            Answer::Later
+            false
         }
-    };
-    answer == Answer::Yes
-        && matches!(
-            updater.update_and_say("Run the command again.").await,
-            Some(Outcome::Updated(_))
-        )
+    }
 }
 
 struct Daily {
