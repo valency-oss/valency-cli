@@ -69,25 +69,13 @@ fn at_terminal() -> bool {
 
 /// Asks about a newer version before the command, and checks for one while it runs.
 pub async fn around(gate: Gate, command: impl Future<Output = Exit>) -> Exit {
-    let daily = if gate.daily { Daily::from_env() } else { None };
-    let Some(daily) = daily else {
-        return command.await;
-    };
-    let now = Timestamp::now();
-    let pending = daily.start_check(now);
-    if daily.prompt(now, &mut io::stdin().lock()) == Some(Answer::Yes)
-        && daily
-            .updater
-            .update_and_say("Run the command again to use it.")
-            .await
-    {
-        return Exit::Ok;
+    match gate.daily.then(Daily::from_env).flatten() {
+        Some(daily) => {
+            let input = Box::new(io::stdin().lock());
+            daily.around(Timestamp::now(), input, command).await
+        }
+        None => command.await,
     }
-    let exit = command.await;
-    if let Some(pending) = pending {
-        daily.finish(pending);
-    }
-    exit
 }
 
 /// Hub refused this version (426). Offers to update when someone can answer.
@@ -121,6 +109,31 @@ impl Daily {
             cache: crate::config::file("update-check.json").ok()?,
             timeout: CHECK_TIMEOUT,
         })
+    }
+
+    /// Takes the input to drop it before the command runs, which may read stdin itself.
+    async fn around(
+        &self,
+        now: Timestamp,
+        mut input: Box<dyn BufRead>,
+        command: impl Future<Output = Exit>,
+    ) -> Exit {
+        let pending = self.start_check(now);
+        let answer = self.prompt(now, &mut *input);
+        drop(input);
+        if answer == Some(Answer::Yes)
+            && self
+                .updater
+                .update_and_say("Run the command again to use it.")
+                .await
+        {
+            return Exit::Incomplete;
+        }
+        let exit = command.await;
+        if let Some(pending) = pending {
+            self.finish(pending);
+        }
+        exit
     }
 
     /// Claims today's check in the cache before fetching, so a check that fails or is cut
@@ -462,11 +475,13 @@ impl Updater {
             .create_new(true)
             .open(&path)
             .and_then(|mut file| io::Write::write_all(&mut file, script))?;
-        // Windows won't overwrite a running executable, but it will rename one.
-        let aside = cfg!(windows).then(|| self.exe.with_extension("exe.old"));
-        if let Some(aside) = &aside {
-            let _ = fs::remove_file(aside);
-            fs::rename(&self.exe, aside)?;
+        // Windows won't overwrite a running executable, but it will rename one. The copy
+        // left in its place keeps valency installed if the update is cut short.
+        if cfg!(windows) {
+            let aside = self.exe.with_extension("exe.old");
+            let _ = fs::remove_file(&aside);
+            fs::rename(&self.exe, &aside)?;
+            fs::copy(&aside, &self.exe)?;
         }
         let mut installer = if cfg!(windows) {
             let mut powershell = std::process::Command::new("powershell");
@@ -484,20 +499,13 @@ impl Updater {
         }
         let status = installer.status();
         let _ = fs::remove_file(&path);
-        let result = match status {
+        match status {
             Ok(status) if status.success() => Ok(()),
             Ok(status) => Err(io::Error::other(format!(
                 "the installer exited with {status}"
             ))),
             Err(e) => Err(io::Error::other(format!("the installer didn't start: {e}"))),
-        };
-        if let Some(aside) = aside
-            && result.is_err()
-            && !self.exe.exists()
-        {
-            let _ = fs::rename(aside, &self.exe);
         }
-        result
     }
 }
 

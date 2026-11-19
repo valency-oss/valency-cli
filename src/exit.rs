@@ -15,7 +15,7 @@ pub enum Exit {
     Error = 1,
     /// Bad flags, or no terminal and no `--answers`.
     Usage = 2,
-    /// EX_TEMPFAIL: stopped before the submission was finalized.
+    /// EX_TEMPFAIL: stopped before the submission was finalized, or to update valency first.
     Incomplete = 75,
 }
 

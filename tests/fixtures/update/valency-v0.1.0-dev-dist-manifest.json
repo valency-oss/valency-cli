@@ -43,13 +43,11 @@
   "artifacts": {
     "sha256.sum": {
       "name": "sha256.sum",
-      "kind": "unified-checksum",
-      "path": "/home/curtis/dev/valency/tasks/hub-cli/repos/valency-cli-4-6/target/distrib/sha256.sum"
+      "kind": "unified-checksum"
     },
     "source.tar.gz": {
       "name": "source.tar.gz",
       "kind": "source-tarball",
-      "path": "/home/curtis/dev/valency/tasks/hub-cli/repos/valency-cli-4-6/target/distrib/source.tar.gz",
       "checksum": "source.tar.gz.sha256",
       "checksums": {
         "sha256": "b87e00ae0ebfaac499bbe5b8e5dd18ce52e2ee923f77cfcf36a93193e125991d"
@@ -57,8 +55,7 @@
     },
     "source.tar.gz.sha256": {
       "name": "source.tar.gz.sha256",
-      "kind": "checksum",
-      "path": "/home/curtis/dev/valency/tasks/hub-cli/repos/valency-cli-4-6/target/distrib/source.tar.gz.sha256"
+      "kind": "checksum"
     },
     "valency-installer.ps1": {
       "name": "valency-installer.ps1",
@@ -68,7 +65,6 @@
         "x86_64-pc-windows-gnu",
         "x86_64-pc-windows-msvc"
       ],
-      "path": "/home/curtis/dev/valency/tasks/hub-cli/repos/valency-cli-4-6/target/distrib/valency-installer.ps1",
       "install_hint": "powershell -ExecutionPolicy Bypass -c \"irm https://github.com/valency-oss/valency-cli/releases/download/v0.1.0-dev/valency-installer.ps1 | iex\"",
       "description": "Install prebuilt binaries via powershell script"
     },
@@ -86,7 +82,6 @@
         "x86_64-unknown-linux-musl-dynamic",
         "x86_64-unknown-linux-musl-static"
       ],
-      "path": "/home/curtis/dev/valency/tasks/hub-cli/repos/valency-cli-4-6/target/distrib/valency-installer.sh",
       "install_hint": "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/valency-oss/valency-cli/releases/download/v0.1.0-dev/valency-installer.sh | sh",
       "description": "Install prebuilt binaries via shell script"
     }
@@ -184,12 +179,5 @@
     }
   },
   "linkage": [],
-  "upload_files": [
-    "/home/curtis/dev/valency/tasks/hub-cli/repos/valency-cli-4-6/target/distrib/source.tar.gz",
-    "/home/curtis/dev/valency/tasks/hub-cli/repos/valency-cli-4-6/target/distrib/source.tar.gz.sha256",
-    "/home/curtis/dev/valency/tasks/hub-cli/repos/valency-cli-4-6/target/distrib/valency-installer.sh",
-    "/home/curtis/dev/valency/tasks/hub-cli/repos/valency-cli-4-6/target/distrib/valency-installer.ps1",
-    "/home/curtis/dev/valency/tasks/hub-cli/repos/valency-cli-4-6/target/distrib/sha256.sum"
-  ],
   "github_attestations": true
 }

@@ -93,7 +93,7 @@ fn requests_to(server_requests: &[wiremock::Request], suffix: &str) -> usize {
 }
 
 #[test]
-fn reads_the_version_and_tag_from_published_manifests() {
+fn reads_the_version_and_tag_from_dist_manifests() {
     assert_eq!(
         Release::from_manifest(PREK, "prek").unwrap(),
         Release {
@@ -318,6 +318,41 @@ mod installer {
 
         assert_eq!(err.code(), "update_failed");
         assert!(err.to_string().contains("exit status: 3"), "{err}");
+    }
+
+    async fn run_after(setup: &Setup, typed: &'static str) -> (Exit, bool) {
+        let ran = std::cell::Cell::new(false);
+        let command = async {
+            ran.set(true);
+            Exit::Ok
+        };
+        let input = Box::new(Cursor::new(typed.as_bytes()));
+        let exit = setup.daily.around(at(1), input, command).await;
+        (exit, ran.get())
+    }
+
+    #[tokio::test]
+    async fn yes_updates_and_stops_so_the_command_runs_on_the_new_version() {
+        let server = release("0.2.0", RECORD).await;
+        let setup = Setup::new("0.1.0", &server.uri());
+        setup.checked("0.2.0", 0);
+
+        assert_eq!(run_after(&setup, "y\n").await, (Exit::Incomplete, false));
+        assert!(installed(&setup).is_some());
+    }
+
+    #[tokio::test]
+    async fn no_or_a_failed_update_runs_the_command() {
+        let server = release("0.2.0", "exit 3\n").await;
+        let setup = Setup::new("0.1.0", &server.uri());
+        setup.checked("0.2.0", 0);
+        assert_eq!(run_after(&setup, "y\n").await, (Exit::Ok, true));
+
+        let setup = Setup::new("0.1.0", &server.uri());
+        setup.checked("0.2.0", 0);
+        assert_eq!(run_after(&setup, "n\n").await, (Exit::Ok, true));
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests_to(&requests, "valency-installer.sh"), 1);
     }
 
     #[tokio::test]
