@@ -114,7 +114,7 @@ the file, and run `valency init --answers <file> --yes --json` again. `--yes` re
 | `wrong_status` | The submission changed on Hub while the command ran, for example in Hub's web form. | Run `valency submit` again. It reads where the submission stands now. |
 | `etag_stale` | Someone saved changes on Hub between the CLI's read and its save. | Run `valency submit` again. |
 | `etag_required` | The CLI saved without the version Hub needs. | Tell the researcher. Updating the CLI may fix it. |
-| `not_found` | Hub has no such submission or paper for this account. | Tell the researcher. If they discarded it on Hub, the next `valency submit` starts a new paper. |
+| `not_found` | Hub has no such submission or paper for this account. | Tell the researcher. If they discarded it on Hub, the next `valency submit` reports `hub_pointer_not_found`, and they delete the line that message names to send the folder as a new paper. |
 | `target_not_found` | The paper in `valency.toml`'s `[hub]` table isn't on Hub. | Ask the researcher. To send the folder as a separate new paper, they remove the `[hub]` table. |
 | `target_forbidden` | That paper belongs to another account. Only the person who first submitted a paper can send a new version. | Ask the researcher, as for `target_not_found`. |
 | `target_invalid` | That paper can't take a new version. | Ask the researcher, as for `target_not_found`. |
