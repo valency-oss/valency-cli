@@ -3,16 +3,17 @@ use std::fmt::Write;
 
 use crate::cli::CliError;
 use crate::hub::{HubApi, Reference};
+use crate::output::{err, outln};
 
 pub async fn reference(hub: &impl HubApi, json: bool) -> Result<(), CliError> {
     let reference = hub.reference().await?;
     if json {
-        println!(
+        outln!(
             "{}",
             serde_json::to_string(&reference).expect("reference serializes")
         );
     } else {
-        eprint!("{}", listing(&reference));
+        err!("{}", listing(&reference));
     }
     Ok(())
 }
