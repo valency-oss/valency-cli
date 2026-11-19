@@ -73,9 +73,10 @@ Every command exits with one of these codes:
 ## Workflow
 
 1. **Look at the folder.** Find the paper: a main `.tex` file or a PDF. If `valency.toml` exists,
-   read it. It holds earlier answers. A `[hub]` table in it means the paper is already on Hub, and
-   `submit` sends a new version. Ask the researcher whether the earlier answers still hold. If they
-   do and there is no `[hub]` table, go to step 6. If there is a `[hub]` table, also ask what
+   read it. It holds earlier answers. A `work` id in its `[hub]` table means the paper is already on
+   Hub, and `submit` sends a new version. A `submission` id alone means an earlier `submit` didn't
+   finish, and the next `submit` continues it. Ask the researcher whether the earlier answers still
+   hold. If they do and there is no `work` id, go to step 6. If there is a `work` id, also ask what
    changed in this version. Write the earlier answers with the new `version_notes` as in step 5,
    using the `--yes` form, then go to step 6.
 2. **Load the choices.** Run `valency reference --json`. Use it to look up ids and to suggest a few
@@ -95,7 +96,7 @@ Every command exits with one of these codes:
       its model, such as "Claude", ask which model it was. Use the template named "Other" only
       when they don't know.
    5. Code, data or formal proofs that go with the paper: their links.
-   6. For a new version only: notes on what changed.
+   6. For a new version only (a `work` id in `[hub]`): notes on what changed.
    7. The attestation, word for word: "I am an author of this work or am authorized to submit it
       on behalf of an organization on its byline." Set `attested` only when the researcher says
       yes.
