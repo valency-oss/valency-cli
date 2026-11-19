@@ -75,7 +75,9 @@ Every command exits with one of these codes:
 1. **Look at the folder.** Find the paper: a main `.tex` file or a PDF. If `valency.toml` exists,
    read it. It holds earlier answers. A `[hub]` table in it means the paper is already on Hub, and
    `submit` sends a new version. Ask the researcher whether the earlier answers still hold. If they
-   do, go to step 6.
+   do and there is no `[hub]` table, go to step 6. If there is a `[hub]` table, also ask what
+   changed in this version. Write the earlier answers with the new `version_notes` as in step 5,
+   using the `--yes` form, then go to step 6.
 2. **Load the choices.** Run `valency reference --json`. Use it to look up ids and to suggest a few
    likely options. Don't paste whole lists to the researcher.
 3. **Draft the authors.** Run `valency authors draft --json`. Show the researcher the authors in
