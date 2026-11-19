@@ -55,6 +55,16 @@ the file, and run `valency init --answers <file> --yes --json` again. `--yes` re
 | `title_invalid` | The `title` has no text. | Remove `title`, or ask the researcher for one. |
 | `identifier_on_valency` | A `related` entry points at Valency itself. | Remove the entry that `errors[].path` names. |
 
+## valency.toml
+
+`check` and `submit` read `valency.toml` first.
+
+| Code | Meaning | Fix |
+|---|---|---|
+| `valency_toml_missing` | The folder has no `valency.toml`. | Run `valency init --answers <file> --json`, after asking the researcher the questions in SKILL.md. |
+| `valency_toml_invalid` | `valency.toml` doesn't parse. The message gives the line and column. | Show the researcher the line. They fix the file, or you run `valency init --answers <file> --yes --json` again with their answers. |
+| `valency_toml_unreadable` | `valency.toml` can't be read, for example because of its permissions. | Tell the researcher the message. They fix the file's permissions. |
+
 ## The folder
 
 `check` and `submit` pack the folder before they contact Hub.
