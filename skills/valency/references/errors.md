@@ -86,7 +86,6 @@ the file, and run `valency init --answers <file> --yes --json` again. `--yes` re
 | `valency_toml_unreadable` | `valency.toml` can't be read, for example because of its permissions. | Tell the researcher the message. They fix the file's permissions. |
 | `valency_toml_exists` | `init` won't replace an existing `valency.toml` without `--yes`. The command exits 2. | Ask the researcher whether to replace their earlier answers. If they agree, use the `--yes` form. Its `[hub]` table is kept. |
 | `valency_toml_unwritable` | `init` couldn't write `valency.toml`, or `submit` couldn't save its `[hub]` table. | Tell the researcher the message. Once they fix the folder's or file's permissions, or free disk space, run the same command again. |
-| `hub_work_invalid` | `work` in the `[hub]` table isn't a Hub paper id. | Ask the researcher. They set it to their paper's id, or remove the `[hub]` table to send the folder as a new paper. |
 
 ## The folder
 
