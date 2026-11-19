@@ -33,7 +33,7 @@ The researcher fixes these. Tell them what to do, then wait. Never ask for the t
 
 | Code | Meaning | Fix |
 |---|---|---|
-| `rate_limited` | Hub or its network asked the CLI to slow down. The command exits 75. | Wait as long as the message says, or a minute, then run the same command again. |
+| `rate_limited` | Hub or its network kept answering "too many requests" for more than a minute. The command exits 75. `submit` reports it as `"status": "incomplete"` with `"reason": "rate_limited"`. Other commands print this error. | Wait a minute or two, then run the same command again. |
 | `hub_unreachable` | No answer from Hub: no network, a proxy, or a timeout. | Wait a minute, then run the same command again. If it keeps failing, tell the researcher. |
 | `hub_unavailable` | Hub is briefly unavailable. | Wait a minute, then run the same command again. |
 | `identity_unavailable` | Hub couldn't check the token just now. | Wait a minute, then run the same command again. |
@@ -65,6 +65,7 @@ the file, and run `valency init --answers <file> --yes --json` again. `--yes` re
 | `valency_toml_missing` | The folder has no `valency.toml`. | Run `valency init --answers <file> --json`, after asking the researcher the questions in SKILL.md. |
 | `valency_toml_invalid` | `valency.toml` doesn't parse. The message gives the line and column. | Show the researcher the line. They fix the file, or you run `valency init --answers <file> --yes --json` again with their answers. |
 | `valency_toml_unreadable` | `valency.toml` can't be read, for example because of its permissions. | Tell the researcher the message. They fix the file's permissions. |
+| `valency_toml_unwritable` | `submit` couldn't save its `[hub]` table in `valency.toml`. | Tell the researcher the message. Once they fix the file's permissions or free disk space, run `valency submit` again. |
 
 ## The folder
 
@@ -84,7 +85,11 @@ the file, and run `valency init --answers <file> --yes --json` again. `--yes` re
 
 | Code | Meaning | Fix |
 |---|---|---|
-| `confirmation_needed` | `submit` needs a yes from the researcher, and `--yes` wasn't given. The command exits 2, and `message` holds the question. | Ask the researcher the question. If they say yes, run the same command with `--yes`. |
+| `confirmation_needed` | `submit` needs a yes from the researcher, and `--yes` wasn't given. The command exits 2. With `--json`, `message` is the question. | Ask the researcher the question. If they say yes, run the same command with `--yes`. |
+| `declined` | The researcher answered no at a terminal. Nothing changed on Hub. | Nothing to fix. Run `valency submit` again to be asked again. |
+| `upload_failed` | Storage refused or dropped the upload. | Run `valency submit` again. It discards the upload and sends it again. |
+| `hub_pointer_not_found` | Hub has no submission or paper with the id in `valency.toml`'s `[hub]` table for this token. | Check with the researcher that `VALENCY_HUB_URL` and the token are the ones they used before. If they discarded that submission on Hub, they delete the line the message names. |
+| `submission_state_unknown` | Hub reported a submission state this CLI is too old to know. | Ask the researcher to update the CLI (see `cli_upgrade_required`), and give them `error.review_url` to check the submission. |
 | `duplicate_file` | Hub already has this exact archive. `match` says where. | Tell the researcher what `match` names. If it is their own submission or paper, `valency submit` continues from it. |
 | `wrong_status` | The submission changed on Hub while the command ran, for example in Hub's web form. | Run `valency submit` again. It reads where the submission stands now. |
 | `etag_stale` | Someone saved changes on Hub between the CLI's read and its save. | Run `valency submit` again. |

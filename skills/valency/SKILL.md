@@ -111,10 +111,12 @@ Every command exits with one of four codes:
    Fix each `error.errors[].path` with the researcher, as in step 5. If the researcher asked only to
    prepare the submission, stop here.
 7. **Submit.** Run `valency submit --json --wait 90s`. Read `status` in the JSON:
-   - `finalized`: go to step 8.
+   - `finalized`: go to step 8. If `finalized_by` is `wizard` or `wizard_after_save`, the
+     submission was finished in Hub's web form, so tell the researcher.
    - `unchanged`: nothing changed since the last submission. Tell the researcher, naming the paper
      by its `title`.
-   - `incomplete` (exit 75): see "Exit 75" below.
+   - `incomplete` (exit 75): `reason` is `interrupted`, `wait_expired` or `rate_limited`. See
+     "Exit 75" below.
    - `confirmation_needed` (exit 2): ask the researcher the question in `error.message`. If they
      say yes, run `valency submit --yes --json --wait 90s`.
    - `failed`: Hub couldn't read the paper. See "A submission that failed" in
@@ -133,7 +135,7 @@ stopped. It is not a failure. It happens when Hub is still reading the paper at 
 
 - Run the same command again, with the same flags, input and folder. A `next` field says the same
   thing for a person; don't run the bare command it names.
-- If the code is `rate_limited`, wait first: as long as the message says, or a minute.
+- If `reason` or `error.code` is `rate_limited`, wait a minute or two first.
 - A run that continues never sends the paper twice.
 - If it still exits 75 after about 10 minutes, stop. Tell the researcher which command to run again
   later. If the JSON has a `review_url`, give them that too.

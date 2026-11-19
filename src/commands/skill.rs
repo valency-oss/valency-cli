@@ -349,8 +349,13 @@ mod tests {
         "valency_toml_missing",
         "valency_toml_invalid",
         "valency_toml_unreadable",
+        "valency_toml_unwritable",
         "rate_limited",
         "confirmation_needed",
+        "declined",
+        "upload_failed",
+        "hub_pointer_not_found",
+        "submission_state_unknown",
     ];
 
     fn sent_by_hub_or_cli(code: &str, contract: &str, source: &str) -> bool {
