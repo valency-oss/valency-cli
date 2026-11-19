@@ -6,7 +6,6 @@ use serde_json::json;
 
 use crate::cli::CliError;
 
-/// `skills/valency/`, the skill's one source. A test checks that this list is the whole folder.
 const FILES: &[(&str, &str)] = &[
     ("SKILL.md", include_str!("../../skills/valency/SKILL.md")),
     (
@@ -21,7 +20,6 @@ const FILES: &[(&str, &str)] = &[
 
 const VERSION_STAMP: &str = "{{CLI_VERSION}}";
 
-/// Where each agent looks for skills, under the project folder or the home folder.
 const AGENT_SKILL_DIRS: [[&str; 2]; 2] = [[".agents", "skills"], [".claude", "skills"]];
 
 pub enum Scope {
@@ -29,7 +27,6 @@ pub enum Scope {
     Global,
 }
 
-/// The skill's files, with this CLI's version stamped into SKILL.md.
 fn files() -> impl Iterator<Item = (&'static str, String)> {
     FILES.iter().map(|&(path, text)| {
         let text = if path == "SKILL.md" {
@@ -41,8 +38,6 @@ fn files() -> impl Iterator<Item = (&'static str, String)> {
     })
 }
 
-/// SKILL.md, then each reference under a comment naming its path, so an agent that hasn't
-/// installed the skill still gets the files SKILL.md links to.
 pub fn print(json: bool) -> Result<(), CliError> {
     if json {
         let files: serde_json::Map<_, _> = files()
@@ -75,7 +70,7 @@ pub fn install(scope: Scope, json: bool) -> Result<(), CliError> {
     let mut installed = Vec::new();
     for [agent, skills] in AGENT_SKILL_DIRS {
         let target = base.join(agent).join(skills).join("valency");
-        install_into(&target).map_err(|source| CliError::SkillInstall {
+        replace_with_skill(&target).map_err(|source| CliError::SkillInstall {
             path: target.clone(),
             source,
         })?;
@@ -95,8 +90,7 @@ pub fn install(scope: Scope, json: bool) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Replaces whatever is at `target` with the skill, so a re-run converges on this version's files.
-fn install_into(target: &Path) -> io::Result<()> {
+fn replace_with_skill(target: &Path) -> io::Result<()> {
     match fs::symlink_metadata(target) {
         Ok(meta) if meta.is_dir() => fs::remove_dir_all(target)?,
         Ok(_) => fs::remove_file(target)?,
@@ -221,7 +215,6 @@ mod tests {
         ));
     }
 
-    /// Every `valency …` command line in the skill: inline code and lines in code blocks.
     fn invocations(text: &str) -> Vec<String> {
         let mut found = Vec::new();
         let mut in_block = false;
@@ -245,8 +238,6 @@ mod tests {
         found
     }
 
-    /// Walks the clap tree: each word names a subcommand, each `--flag` exists where it is used,
-    /// and a flag that takes a value has one.
     fn check_invocation(root: &Command, line: &str) -> Result<(), String> {
         let globals: Vec<_> = root.get_arguments().filter(|a| a.is_global_set()).collect();
         let mut command = root;
@@ -309,7 +300,6 @@ mod tests {
         }
     }
 
-    /// The first cell of each table row in errors.md, when it is one `code`.
     fn documented_codes(text: &str) -> Vec<&str> {
         text.lines()
             .filter_map(|line| line.strip_prefix("| `")?.split_once("` |"))
@@ -321,8 +311,7 @@ mod tests {
             .collect()
     }
 
-    /// Codes Hub names in the vendored contract, and string literals in the CLI's own source.
-    fn known(code: &str, contract: &str, source: &str) -> bool {
+    fn sent_by_hub_or_cli(code: &str, contract: &str, source: &str) -> bool {
         contract.contains(&format!("`{code}`")) || source.contains(&format!("\"{code}\""))
     }
 
@@ -361,12 +350,12 @@ mod tests {
         assert!(codes.contains(&"cli_token_missing") && codes.contains(&"file_too_large"));
         let unknown: Vec<_> = codes
             .into_iter()
-            .filter(|code| !known(code, contract, &source))
+            .filter(|code| !sent_by_hub_or_cli(code, contract, &source))
             .collect();
         assert!(
             unknown.is_empty(),
             "not sent by Hub or the CLI: {unknown:?}"
         );
-        assert!(!known("skill_typo_code", contract, &source));
+        assert!(!sent_by_hub_or_cli("skill_typo_code", contract, &source));
     }
 }
