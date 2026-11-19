@@ -15,8 +15,8 @@ Some errors carry more fields:
 
 Exit 2 is a mistake in the command itself, such as an unknown flag (correct it from the list in
 SKILL.md), or one of `not_a_terminal`, `valency_toml_exists` and `confirmation_needed`, below.
-Exit 75 isn't an error. SKILL.md says what to do with it. Neither is exit 141: the program reading
-the output, such as `head`, closed it early.
+Exit 75 isn't an error. SKILL.md says what to do with it. Exit 141 means the program reading the
+output, such as `head`, closed it early. The command stopped there, so run it again without the pipe.
 
 ## The token and the account
 
@@ -28,7 +28,19 @@ The researcher fixes these. Tell them what to do, then wait. Never ask for the t
 | `cli_token_invalid` | Hub doesn't accept the token: it is mistyped, revoked or expired. | The researcher creates a new token, as for `cli_token_missing`. |
 | `token_permission` | The token can't submit papers. | The researcher turns on "Submit papers" for the token in Hub settings. |
 | `not_entitled` | The researcher's account doesn't have access to Hub. | The researcher contacts Valency. |
-| `cli_upgrade_required` | This CLI is older than Hub accepts. | Ask the researcher to update it: `curl -fsSL https://hub.valency.io/install.sh \| sh`. |
+| `cli_upgrade_required` | This CLI is older than Hub accepts. | Ask the researcher to update it with the install command below. |
+
+To update the CLI, the researcher runs the install command again. On macOS and Linux:
+
+```sh
+curl -fsSL https://hub.valency.io/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://hub.valency.io/install.ps1 | iex"
+```
 
 ## Reaching Hub
 

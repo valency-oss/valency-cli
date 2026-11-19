@@ -68,7 +68,7 @@ Every command exits with one of these codes:
 | 1 | Failed. `error.code` says why. | Look up the code in [references/errors.md](references/errors.md). |
 | 2 | Bad flags, `init` without `--answers`, or `submit` needs a yes (`confirmation_needed`). The CLI never prompts without a terminal. | Fix the command, or ask the researcher the question in `error.message`. |
 | 75 | Not finished, and not failed. | Run the same command again. See "Exit 75" below. |
-| 141 | The program reading the output closed it early, as `head` does. Nothing failed. | Nothing. To see all of the output, run the command again without the pipe. |
+| 141 | The program reading the output closed it early, as `head` does. The command stopped there and may not have finished. | Run it again without the pipe before you rely on the result. Never pipe `init` or `submit`. |
 
 ## Workflow
 
