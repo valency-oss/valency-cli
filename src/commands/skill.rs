@@ -347,13 +347,6 @@ mod tests {
     }
 
     const LANDING_IN_OPEN_PRS: &[&str] = &[
-        "valency_toml_unwritable",
-        "rate_limited",
-        "confirmation_needed",
-        "declined",
-        "upload_failed",
-        "hub_pointer_not_found",
-        "submission_state_unknown",
         "not_a_terminal",
         "valency_toml_exists",
         "not_attested",
