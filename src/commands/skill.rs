@@ -22,7 +22,7 @@ const FILES: &[(&str, &str)] = &[
 const VERSION_STAMP: &str = "{{CLI_VERSION}}";
 
 /// Where each agent looks for skills, under the project folder or the home folder.
-const AGENT_SKILL_DIRS: [&str; 2] = [".agents/skills", ".claude/skills"];
+const AGENT_SKILL_DIRS: [[&str; 2]; 2] = [[".agents", "skills"], [".claude", "skills"]];
 
 pub enum Scope {
     Project,
@@ -73,8 +73,8 @@ pub fn install(scope: Scope, json: bool) -> Result<(), CliError> {
             })?,
     };
     let mut installed = Vec::new();
-    for dir in AGENT_SKILL_DIRS {
-        let target = base.join(dir).join("valency");
+    for [agent, skills] in AGENT_SKILL_DIRS {
+        let target = base.join(agent).join(skills).join("valency");
         install_into(&target).map_err(|source| CliError::SkillInstall {
             path: target.clone(),
             source,
