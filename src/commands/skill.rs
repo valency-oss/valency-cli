@@ -60,12 +60,10 @@ pub fn print(json: bool) -> Result<(), CliError> {
 pub fn install(scope: Scope, json: bool) -> Result<(), CliError> {
     let base = match scope {
         Scope::Project => PathBuf::from("."),
-        Scope::Global => std::env::home_dir()
-            .filter(|home| !home.as_os_str().is_empty())
-            .ok_or_else(|| CliError::SkillInstall {
-                path: PathBuf::from("~"),
-                source: io::Error::new(io::ErrorKind::NotFound, "the home folder isn't set"),
-            })?,
+        Scope::Global => std::env::home_dir().ok_or_else(|| CliError::SkillInstall {
+            path: PathBuf::from("~"),
+            source: io::Error::new(io::ErrorKind::NotFound, "the home folder isn't set"),
+        })?,
     };
     let mut installed = Vec::new();
     for [agent, skills] in AGENT_SKILL_DIRS {
@@ -93,7 +91,9 @@ pub fn install(scope: Scope, json: bool) -> Result<(), CliError> {
 fn replace_with_skill(target: &Path) -> io::Result<()> {
     match fs::symlink_metadata(target) {
         Ok(meta) if meta.is_dir() => fs::remove_dir_all(target)?,
-        Ok(_) => fs::remove_file(target).or_else(|_| fs::remove_dir(target))?,
+        Ok(_) => {
+            fs::remove_file(target).or_else(|first| fs::remove_dir(target).map_err(|_| first))?
+        }
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
         Err(err) => return Err(err),
     }
