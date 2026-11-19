@@ -15,7 +15,8 @@ Some errors carry more fields:
 
 Exit 2 is a mistake in the command itself, such as an unknown flag or `valency init` without
 `--answers`: correct the command from the list in SKILL.md. Or it is `confirmation_needed`, below.
-Exit 75 isn't an error. SKILL.md says what to do with it.
+Exit 75 isn't an error. SKILL.md says what to do with it. Neither is exit 141: the program reading
+the output, such as `head`, closed it early.
 
 ## The token and the account
 

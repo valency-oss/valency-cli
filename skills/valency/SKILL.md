@@ -60,7 +60,7 @@ the folder as a new paper when the old one was removed from Hub. Without `--yes`
 exit 2 and `confirmation_needed`, and the question is in `error.message`. Ask the researcher that
 question. Run the `--yes` form only when they say yes.
 
-Every command exits with one of four codes:
+Every command exits with one of these codes:
 
 | Exit | Meaning | What you do |
 |---|---|---|
@@ -68,6 +68,7 @@ Every command exits with one of four codes:
 | 1 | Failed. `error.code` says why. | Look up the code in [references/errors.md](references/errors.md). |
 | 2 | Bad flags, `init` without `--answers`, or `submit` needs a yes (`confirmation_needed`). The CLI never prompts without a terminal. | Fix the command, or ask the researcher the question in `error.message`. |
 | 75 | Not finished, and not failed. | Run the same command again. See "Exit 75" below. |
+| 141 | The program reading the output closed it early, as `head` does. Nothing failed. | Nothing. To see all of the output, run the command again without the pipe. |
 
 ## Workflow
 

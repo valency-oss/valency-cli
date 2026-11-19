@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 
 use crate::cli::CliError;
+use crate::output::{self, errln, outln};
 
 const FILES: &[(&str, &str)] = &[
     ("SKILL.md", include_str!("../../skills/valency/SKILL.md")),
@@ -43,7 +44,7 @@ pub fn print(json: bool) -> Result<(), CliError> {
         let files: serde_json::Map<_, _> = files()
             .map(|(path, text)| (path.to_owned(), text.into()))
             .collect();
-        println!("{}", json!({ "files": files }));
+        outln!("{}", json!({ "files": files }));
         return Ok(());
     }
     let mut out = String::new();
@@ -53,7 +54,7 @@ pub fn print(json: bool) -> Result<(), CliError> {
         }
         out += &text;
     }
-    print!("{out}");
+    output::stdout(format_args!("{out}"));
     Ok(())
 }
 
@@ -78,12 +79,12 @@ pub fn install(scope: Scope, json: bool) -> Result<(), CliError> {
         });
     }
     let shown: Vec<String> = installed.iter().map(|p| p.display().to_string()).collect();
-    eprintln!(
+    errln!(
         "Installed the Valency skill for your agents: {}",
         shown.join(", ")
     );
     if json {
-        println!("{}", json!({ "status": "installed", "paths": shown }));
+        outln!("{}", json!({ "status": "installed", "paths": shown }));
     }
     Ok(())
 }
