@@ -597,9 +597,9 @@ impl<'de> Deserialize<'de> for Attested {
 #[serde(deny_unknown_fields)]
 pub struct HubPointer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub submission: Option<String>,
+    pub submission: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub work: Option<String>,
+    pub work: Option<Uuid>,
 }
 
 impl fmt::Display for Orcid {
