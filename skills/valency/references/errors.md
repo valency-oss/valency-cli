@@ -13,9 +13,9 @@ Some errors carry more fields:
 - `submission_status`: where the submission stands now.
 - `min_version`: the oldest CLI Hub accepts.
 
-Exit 2 is a mistake in the command itself: an unknown flag, or `valency init` without `--answers`.
-Correct the command from the list in SKILL.md. Exit 75 isn't an error. SKILL.md says what to do
-with it.
+Exit 2 is a mistake in the command itself, such as an unknown flag or `valency init` without
+`--answers`: correct the command from the list in SKILL.md. Or it is `confirmation_needed`, below.
+Exit 75 isn't an error. SKILL.md says what to do with it.
 
 ## The token and the account
 
@@ -33,6 +33,7 @@ The researcher fixes these. Tell them what to do, then wait. Never ask for the t
 
 | Code | Meaning | Fix |
 |---|---|---|
+| `rate_limited` | Hub or its network asked the CLI to slow down. The command exits 75. | Wait as long as the message says, or a minute, then run the same command again. |
 | `hub_unreachable` | No answer from Hub: no network, a proxy, or a timeout. | Wait a minute, then run the same command again. If it keeps failing, tell the researcher. |
 | `hub_unavailable` | Hub is briefly unavailable. | Wait a minute, then run the same command again. |
 | `identity_unavailable` | Hub couldn't check the token just now. | Wait a minute, then run the same command again. |
@@ -83,6 +84,7 @@ the file, and run `valency init --answers <file> --yes --json` again. `--yes` re
 
 | Code | Meaning | Fix |
 |---|---|---|
+| `confirmation_needed` | `submit` needs a yes from the researcher, and `--yes` wasn't given. The command exits 2, and `message` holds the question. | Ask the researcher the question. If they say yes, run the same command with `--yes`. |
 | `duplicate_file` | Hub already has this exact archive. `match` says where. | Tell the researcher what `match` names. If it is their own submission or paper, `valency submit` continues from it. |
 | `wrong_status` | The submission changed on Hub while the command ran, for example in Hub's web form. | Run `valency submit` again. It reads where the submission stands now. |
 | `etag_stale` | Someone saved changes on Hub between the CLI's read and its save. | Run `valency submit` again. |

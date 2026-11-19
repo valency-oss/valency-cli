@@ -26,7 +26,10 @@ draft on Hub. Nothing you run publishes it.
   `valency.toml` already exists, the researcher's confirmation that its answers still hold is
   enough. Never choose an answer for them. Run `valency skill install` only when the researcher
   agrees to add the skill's folders. `valency reference`, `valency authors draft` and
-  `valency check` only read, so you can run them first.
+  `valency check` write nothing, so you can run them first. `valency authors draft` sends the
+  start of each `.tex` file to Hub to read the author list.
+- **Submit only when asked to.** If the researcher asked you only to prepare the submission, stop
+  after `valency check` and tell them the paper is ready to submit.
 - **Only `valency init` writes `valency.toml`.** Don't edit it yourself. To change an answer, run
   `valency init` again with new answers. Never delete its `[hub]` table: that table links the
   folder to the paper on Hub.
@@ -43,15 +46,19 @@ This is the only list of commands and flags in this skill.
 |---|---|---|
 | `valency reference --json` | nothing | The licenses, fields, topics, credit roles and AI templates Hub accepts. |
 | `valency authors draft --json` | nothing | Drafts the author list from the paper's `.tex` files, the researcher's Hub account and their author book. |
-| `valency init --answers <file> --json` | `valency.toml` | Checks the answers with Hub, then writes `valency.toml`. `--answers -` reads stdin. |
-| `valency init --answers <file> --yes --json` | `valency.toml` | The same, and replaces an existing `valency.toml`. Its `[hub]` table is kept. |
+| `valency init --answers <file> --json` | `valency.toml`, the author book | Checks the answers with Hub, writes `valency.toml`, and adds the authors to the researcher's author book. `--answers -` reads stdin. |
+| `valency init --answers <file> --yes --json` | `valency.toml`, the author book | The same, and replaces an existing `valency.toml`. Its `[hub]` table is kept. |
 | `valency check --json` | nothing | Lists the files `submit` sends and checks `valency.toml` with Hub. |
-| `valency submit --yes --json --wait 90s` | Hub, `valency.toml`'s `[hub]` | Uploads the folder, waits up to 90 s for Hub to read it, saves the answers and makes the draft. |
-| `valency skill install` | `.agents/skills/`, `.claude/skills/` | Installs this skill in this folder. `--global` installs it for all of the researcher's projects. |
+| `valency submit --json --wait 90s` | Hub, `valency.toml`'s `[hub]` | Uploads the folder, waits up to 90 s for Hub to read it, saves the answers and makes the draft. |
+| `valency submit --yes --json --wait 90s` | Hub, `valency.toml`'s `[hub]` | The same, and answers yes to the question `submit` stopped on. |
+| `valency skill install` | `.agents/skills/`, `.claude/skills/` | Installs this skill in this folder. |
+| `valency skill install --global` | `~/.agents/skills/`, `~/.claude/skills/` | Installs this skill for all of the researcher's projects. |
 
-`--yes` answers yes to every confirmation. For `submit`, that means: send a new version of a paper
-already on Hub, or finish a submission that is waiting in review on Hub, which replaces edits made
-there. Ask the researcher before you pass `--yes` in those cases.
+`submit` sometimes needs a yes from the researcher: to send a new version of a paper already on
+Hub, to finish a submission waiting in review on Hub (this replaces edits made there), or to send
+the folder as a new paper when the old one was removed from Hub. Without `--yes`, it stops with
+exit 2 and `confirmation_needed`, and the question is in `error.message`. Ask the researcher that
+question. Run the `--yes` form only when they say yes.
 
 Every command exits with one of four codes:
 
@@ -59,7 +66,7 @@ Every command exits with one of four codes:
 |---|---|---|
 | 0 | Done. | Continue. |
 | 1 | Failed. `error.code` says why. | Look up the code in [references/errors.md](references/errors.md). |
-| 2 | Bad flags, or `init` without `--answers`. The CLI never prompts without a terminal. | Fix the command. |
+| 2 | Bad flags, `init` without `--answers`, or `submit` needs a yes (`confirmation_needed`). The CLI never prompts without a terminal. | Fix the command, or ask the researcher the question in `error.message`. |
 | 75 | Not finished, and not failed. | Run the same command again. See "Exit 75" below. |
 
 ## Workflow
@@ -72,8 +79,9 @@ Every command exits with one of four codes:
    likely options. Don't paste whole lists to the researcher.
 3. **Draft the authors.** Run `valency authors draft --json`. Show the researcher the authors in
    byline order. Ask them to confirm each name, the order and the affiliations, and to give an
-   email for each co-author who has none. An ORCID iD is optional. Exactly one person is marked
-   `me`: the researcher.
+   email for each co-author who has none. An ORCID iD is optional. One person is marked `me`: the
+   researcher. If the researcher isn't an author and submits for an organization on the byline,
+   remove their entry, and confirm the organization is on the byline instead.
 4. **Ask the questions.** Ask one topic at a time, in this order:
    1. The license readers see on the paper.
    2. Whether the paper was published elsewhere, or has a preprint: its DOI or URL.
@@ -94,17 +102,21 @@ Every command exits with one of four codes:
 5. **Write the answers.** Write them as JSON, in the format in
    [references/answers.md](references/answers.md), to a file outside the paper folder, such as a
    temporary directory. A file inside the folder would be sent with the paper. Then run
-   `valency init --answers <file> --json`. If it exits 1 with `answers_invalid`, each
-   `error.errors[].path` names a field. Ask the researcher about each one, fix the file and run it
-   again.
+   `valency init --answers <file> --json`. If `valency.toml` already exists, the researcher has
+   agreed to new answers, so use the `--yes` form to replace it. If it exits 1 with
+   `answers_invalid`, each `error.errors[].path` names a field. Ask the researcher about each one,
+   fix the file and run it again.
 6. **Check.** Run `valency check --json`. Show the researcher which files will be sent and which
    are left out. A file they want left out goes in `.hubignore`, which takes `.gitignore` patterns.
-   Fix each `error.errors[].path` with the researcher, as in step 5.
-7. **Submit.** Run `valency submit --yes --json --wait 90s`. Read `status` in the JSON:
+   Fix each `error.errors[].path` with the researcher, as in step 5. If the researcher asked only to
+   prepare the submission, stop here.
+7. **Submit.** Run `valency submit --json --wait 90s`. Read `status` in the JSON:
    - `finalized`: go to step 8.
-   - `unchanged`: nothing changed since the last submission. Tell the researcher, and give them
-     `review_url`.
+   - `unchanged`: nothing changed since the last submission. Tell the researcher, naming the paper
+     by its `title`.
    - `incomplete` (exit 75): see "Exit 75" below.
+   - `confirmation_needed` (exit 2): ask the researcher the question in `error.message`. If they
+     say yes, run `valency submit --yes --json --wait 90s`.
    - `failed`: Hub couldn't read the paper. See "A submission that failed" in
      [references/errors.md](references/errors.md).
    - an `error` object (exit 1): look up `error.code` in
@@ -119,9 +131,9 @@ Exit 75 means the command stopped before it finished, and running it again conti
 stopped. It is not a failure. It happens when Hub is still reading the paper at the end of
 `--wait`, and when Hub asks the CLI to slow down.
 
-- If the JSON has a `next` field, do what it says.
-- Otherwise run the same command again, unchanged. If the message asks you to wait first, wait that
-  long.
+- Run the same command again, with the same flags, input and folder. A `next` field says the same
+  thing for a person; don't run the bare command it names.
+- If the code is `rate_limited`, wait first: as long as the message says, or a minute.
 - A run that continues never sends the paper twice.
-- If it still exits 75 after about 10 minutes, stop. Give the researcher `review_url`, and tell
-  them to run `valency submit` again later.
+- If it still exits 75 after about 10 minutes, stop. Tell the researcher which command to run again
+  later. If the JSON has a `review_url`, give them that too.
