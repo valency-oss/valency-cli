@@ -70,8 +70,7 @@ impl Setup {
     }
 
     fn prompt(&self, hours: i64, typed: &str) -> Option<Answer> {
-        self.daily
-            .prompt(at(hours), &mut Cursor::new(typed.as_bytes()))
+        self.daily.prompt(at(hours), Cursor::new(typed.as_bytes()))
     }
 }
 
@@ -170,12 +169,12 @@ async fn checks_at_most_once_a_day() {
 
     let pending = setup
         .daily
-        .start_check(at(0))
+        .claim_todays_check(at(0))
         .expect("no check yet, so one is due");
     setup.daily.finish(pending);
     assert_eq!(setup.cache().latest, Some(v("0.2.0")));
-    assert!(setup.daily.start_check(at(23)).is_none());
-    let pending = setup.daily.start_check(at(24)).expect("a day later");
+    assert!(setup.daily.claim_todays_check(at(23)).is_none());
+    let pending = setup.daily.claim_todays_check(at(24)).expect("a day later");
     setup.daily.finish(pending);
 
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
@@ -193,7 +192,7 @@ async fn a_404_a_timeout_or_bad_json_means_no_update() {
     ] {
         let server = releases(reply).await;
         let setup = Setup::new("0.1.0", &server.uri());
-        let pending = setup.daily.start_check(at(0)).unwrap();
+        let pending = setup.daily.claim_todays_check(at(0)).unwrap();
         setup.daily.finish(pending);
         assert_eq!(
             setup.cache(),
@@ -203,7 +202,7 @@ async fn a_404_a_timeout_or_bad_json_means_no_update() {
             }
         );
         assert_eq!(setup.prompt(1, "y\n"), None);
-        assert!(setup.daily.start_check(at(2)).is_none());
+        assert!(setup.daily.claim_todays_check(at(2)).is_none());
     }
 }
 
@@ -211,7 +210,7 @@ async fn a_404_a_timeout_or_bad_json_means_no_update() {
 fn every_suppression_rule_turns_the_check_off() {
     let gate = |args: &[&str], env: &[&str], terminal: bool| {
         let cli = Cli::try_parse_from([&["valency"], args].concat()).unwrap();
-        Gate::decide(&cli, &|name| env.contains(&name), terminal).daily
+        UpdateCheck::decide(&cli, &|name| env.contains(&name), terminal).allowed
     };
     assert!(gate(&["check"], &[], true), "a person at a terminal");
     assert!(gate(&["init"], &[], true), "the interactive init");
@@ -326,8 +325,11 @@ mod installer {
             ran.set(true);
             Exit::Ok
         };
-        let input = Box::new(Cursor::new(typed.as_bytes()));
-        let exit = setup.daily.around(at(1), input, command).await;
+        let input = Cursor::new(typed.as_bytes());
+        let exit = setup
+            .daily
+            .run_with_update_check(at(1), input, command)
+            .await;
         (exit, ran.get())
     }
 

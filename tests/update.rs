@@ -22,8 +22,6 @@ async fn releases(latest: &str) -> MockServer {
     server
 }
 
-/// A home with a receipt naming the directory the test binary is in, as the installer
-/// writes it, and an update check last made two days ago.
 fn installed_home() -> TempDir {
     let home = TempDir::new().unwrap();
     let bin = assert_cmd::cargo::cargo_bin("valency");

@@ -388,7 +388,7 @@ impl fmt::Display for CliError {
 }
 
 pub async fn run(cli: Cli) -> Exit {
-    update::around(update::Gate::of(&cli), command(cli)).await
+    update::run_with_update_check(update::UpdateCheck::for_run(&cli), command(cli)).await
 }
 
 async fn command(cli: Cli) -> Exit {

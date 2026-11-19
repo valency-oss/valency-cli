@@ -27,17 +27,16 @@ const INSTALLER: &str = if cfg!(windows) {
     "valency-installer.sh"
 };
 
-/// Whether this run may check for a new version and ask about it.
-pub struct Gate {
-    daily: bool,
+pub struct UpdateCheck {
+    allowed: bool,
 }
 
-impl Gate {
-    pub fn of(cli: &Cli) -> Gate {
-        Gate::decide(cli, &env_set, at_terminal())
+impl UpdateCheck {
+    pub fn for_run(cli: &Cli) -> UpdateCheck {
+        UpdateCheck::decide(cli, &env_set, at_terminal())
     }
 
-    fn decide(cli: &Cli, set: &dyn Fn(&str) -> bool, terminal: bool) -> Gate {
+    fn decide(cli: &Cli, set: &dyn Fn(&str) -> bool, terminal: bool) -> UpdateCheck {
         let command_may_ask = !matches!(
             cli.command,
             Command::Skill { .. }
@@ -47,8 +46,8 @@ impl Gate {
                     ..
                 }
         );
-        Gate {
-            daily: may_ask(cli.json, cli.command.yes(), set, terminal)
+        UpdateCheck {
+            allowed: may_ask(cli.json, cli.command.yes(), set, terminal)
                 && command_may_ask
                 && !set("VALENCY_NO_UPDATE_CHECK"),
         }
@@ -64,21 +63,23 @@ fn env_set(name: &str) -> bool {
 }
 
 fn at_terminal() -> bool {
-    io::stdin().is_terminal() && io::stderr().is_terminal()
+    io::stdin().is_terminal() && io::stdout().is_terminal() && io::stderr().is_terminal()
 }
 
-/// Asks about a newer version before the command, and checks for one while it runs.
-pub async fn around(gate: Gate, command: impl Future<Output = Exit>) -> Exit {
-    match gate.daily.then(Daily::from_env).flatten() {
+pub async fn run_with_update_check(
+    check: UpdateCheck,
+    command: impl Future<Output = Exit>,
+) -> Exit {
+    match check.allowed.then(Daily::from_env).flatten() {
         Some(daily) => {
-            let input = Box::new(io::stdin().lock());
-            daily.around(Timestamp::now(), input, command).await
+            daily
+                .run_with_update_check(Timestamp::now(), io::stdin().lock(), command)
+                .await
         }
         None => command.await,
     }
 }
 
-/// Hub refused this version (426). Offers to update when someone can answer.
 pub async fn offer_after_426(json: bool, yes: bool) {
     if !may_ask(json, yes, &env_set, at_terminal()) {
         return;
@@ -102,7 +103,6 @@ struct Daily {
 }
 
 impl Daily {
-    /// Only for a copy the Valency installer put in place, which `self update` can replace.
     fn from_env() -> Option<Daily> {
         Some(Daily {
             updater: Updater::for_this_exe().ok()?,
@@ -111,23 +111,21 @@ impl Daily {
         })
     }
 
-    /// Takes the input to drop it before the command runs, which may read stdin itself.
-    async fn around(
+    async fn run_with_update_check(
         &self,
         now: Timestamp,
-        mut input: Box<dyn BufRead>,
+        input: impl BufRead,
         command: impl Future<Output = Exit>,
     ) -> Exit {
-        let pending = self.start_check(now);
-        let answer = self.prompt(now, &mut *input);
-        drop(input);
-        if answer == Some(Answer::Yes)
-            && self
+        let pending = self.claim_todays_check(now);
+        if self.prompt(now, input) == Some(Answer::Yes) {
+            let updated = self
                 .updater
                 .update_and_say("Run the command again to use it.")
-                .await
-        {
-            return Exit::Incomplete;
+                .await;
+            if matches!(updated, Some(Outcome::Updated(_))) {
+                return Exit::Incomplete;
+            }
         }
         let exit = command.await;
         if let Some(pending) = pending {
@@ -136,16 +134,17 @@ impl Daily {
         exit
     }
 
-    /// Claims today's check in the cache before fetching, so a check that fails or is cut
-    /// short still counts as the day's one.
-    fn start_check(&self, now: Timestamp) -> Option<Pending> {
+    fn claim_todays_check(&self, now: Timestamp) -> Option<Pending> {
         let mut cache = Cache::load(&self.cache);
         if !cache.due(now) {
             return None;
         }
         cache.checked_at = Some(now);
         cache.save(&self.cache).ok()?;
-        Some(Pending::spawn(self.updater.releases.clone(), self.timeout))
+        Some(Pending::on_own_thread(
+            self.updater.releases.clone(),
+            self.timeout,
+        ))
     }
 
     fn finish(&self, pending: Pending) {
@@ -156,7 +155,7 @@ impl Daily {
         }
     }
 
-    fn prompt(&self, now: Timestamp, input: &mut dyn BufRead) -> Option<Answer> {
+    fn prompt(&self, now: Timestamp, mut input: impl BufRead) -> Option<Answer> {
         let mut cache = Cache::load(&self.cache);
         let current = &self.updater.current;
         let latest = cache.offer(current)?;
@@ -165,7 +164,7 @@ impl Daily {
         );
         let hint =
             format!("Type y to update now, n to be asked again tomorrow, or s to skip {latest}:");
-        let answer = ask(&question, &hint, true, input);
+        let answer = ask(&question, &hint, true, &mut input);
         match answer {
             Answer::Skip => cache.dismissed_version = Some(latest),
             Answer::Yes | Answer::Later => cache.asked_at = Some(now),
@@ -208,8 +207,6 @@ impl Cache {
             .is_none_or(|at| now < at || now.duration_since(at) >= CHECK_EVERY)
     }
 
-    /// The version to ask about: newer than this one, not skipped, and not asked about since
-    /// the last check.
     fn offer(&self, current: &Version) -> Option<Version> {
         let latest = self.latest.as_ref()?;
         let skipped = self.dismissed_version.as_ref().is_some_and(|d| latest <= d);
@@ -250,9 +247,7 @@ struct Pending {
 }
 
 impl Pending {
-    /// On a thread of its own, so a command that blocks its thread on a prompt doesn't stall
-    /// the check.
-    fn spawn(releases: String, timeout: Duration) -> Pending {
+    fn on_own_thread(releases: String, timeout: Duration) -> Pending {
         let (sender, found) = mpsc::channel();
         std::thread::spawn(move || {
             let release = tokio::runtime::Builder::new_current_thread()
@@ -331,7 +326,6 @@ async fn download(url: &str, timeout: Duration) -> Result<Vec<u8>, String> {
     Ok(response.bytes().await.map_err(failed)?.to_vec())
 }
 
-/// What dist's installer records in `valency-receipt.json`.
 #[derive(Debug, Deserialize)]
 struct Receipt {
     install_prefix: PathBuf,
@@ -388,7 +382,7 @@ impl Updater {
         })?;
         let exe = std::env::current_exe()
             .map_err(|e| UpdateError::Unavailable(format!("it can't find itself: {e}")))?;
-        Updater::new(&path, exe)
+        Updater::new(&path, fs::canonicalize(&exe).unwrap_or(exe))
     }
 
     fn new(receipt_path: &Path, exe: PathBuf) -> Result<Updater, UpdateError> {
@@ -426,7 +420,6 @@ impl Updater {
         })
     }
 
-    /// Re-runs the latest release's installer into the directory the receipt names.
     pub async fn update(&self) -> Result<Outcome, UpdateError> {
         let release = latest(&self.releases, UPDATE_TIMEOUT)
             .await
@@ -444,25 +437,22 @@ impl Updater {
         Ok(Outcome::Updated(release.version))
     }
 
-    /// Prints the outcome; true when the new version is installed.
-    async fn update_and_say(&self, then: &str) -> bool {
-        match self.update().await {
+    async fn update_and_say(&self, then: &str) -> Option<Outcome> {
+        let outcome = self.update().await;
+        match &outcome {
             Ok(Outcome::Updated(version)) => {
                 errln!("Updated valency {} → {version}. {then}", self.current);
-                true
             }
-            Ok(Outcome::Latest(version)) => {
-                errln!("valency {version} is the latest release.");
-                false
-            }
-            Err(err) => {
-                errln!("{err}");
-                false
-            }
+            Ok(Outcome::Latest(version)) => errln!("valency {version} is the latest release."),
+            Err(err) => errln!("{err}"),
         }
+        outcome.ok()
     }
 
     fn install(&self, script: &[u8]) -> io::Result<()> {
+        if cfg!(windows) {
+            move_running_exe_aside(&self.exe)?;
+        }
         static RUNS: AtomicU32 = AtomicU32::new(0);
         let path = std::env::temp_dir().join(format!(
             "valency-{}-{}-{INSTALLER}",
@@ -470,18 +460,14 @@ impl Updater {
             RUNS.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = fs::remove_file(&path);
-        fs::OpenOptions::new()
+        let written = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&path)
-            .and_then(|mut file| io::Write::write_all(&mut file, script))?;
-        // Windows won't overwrite a running executable, but it will rename one. The copy
-        // left in its place keeps valency installed if the update is cut short.
-        if cfg!(windows) {
-            let aside = self.exe.with_extension("exe.old");
-            let _ = fs::remove_file(&aside);
-            fs::rename(&self.exe, &aside)?;
-            fs::copy(&aside, &self.exe)?;
+            .and_then(|mut file| io::Write::write_all(&mut file, script));
+        if let Err(err) = written {
+            let _ = fs::remove_file(&path);
+            return Err(err);
         }
         let mut installer = if cfg!(windows) {
             let mut powershell = std::process::Command::new("powershell");
@@ -509,11 +495,19 @@ impl Updater {
     }
 }
 
+/// Windows won't overwrite a running executable, but it will rename one.
+fn move_running_exe_aside(exe: &Path) -> io::Result<()> {
+    let aside = exe.with_extension("exe.old");
+    let _ = fs::remove_file(&aside);
+    fs::rename(exe, &aside)?;
+    fs::copy(&aside, exe).map(drop).inspect_err(|_| {
+        let _ = fs::rename(&aside, exe);
+    })
+}
+
 #[derive(Debug)]
 pub enum UpdateError {
-    /// Not installed by the Valency installer, or not this copy.
     Unavailable(String),
-    /// The latest release couldn't be found.
     Check(String),
     Install(String),
 }

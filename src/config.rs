@@ -2,7 +2,6 @@ use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 
-/// `~/.config/valency/<name>`, or `%APPDATA%\valency\<name>` on Windows.
 pub fn file(name: &str) -> io::Result<PathBuf> {
     let base = ConfigBase::THIS_PLATFORM;
     base.file(std::env::var_os(base.var()), name)
