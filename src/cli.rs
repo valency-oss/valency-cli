@@ -469,8 +469,10 @@ async fn report(err: &CliError, json: bool, yes: bool) -> Exit {
     if json {
         outln!("{}", err.json());
     }
-    if let CliError::Hub(HubError::UpgradeRequired(_)) = err {
-        update::offer_after_426(json, yes).await;
+    if let CliError::Hub(HubError::UpgradeRequired(_)) = err
+        && update::offer_after_426(json, yes).await
+    {
+        return Exit::Incomplete;
     }
     Exit::from(err)
 }

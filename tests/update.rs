@@ -27,7 +27,11 @@ fn installed_home() -> TempDir {
     let bin = assert_cmd::cargo::cargo_bin("valency");
     let config = home.path().join("config/valency");
     fs::create_dir_all(&config).unwrap();
-    let receipt = json!({ "install_prefix": bin.parent().unwrap(), "install_layout": "flat" });
+    let receipt = json!({
+        "install_prefix": bin.parent().unwrap(),
+        "install_layout": "flat",
+        "binaries": ["valency"],
+    });
     fs::write(config.join("valency-receipt.json"), receipt.to_string()).unwrap();
     let cache = home.path().join(".config/valency");
     fs::create_dir_all(&cache).unwrap();

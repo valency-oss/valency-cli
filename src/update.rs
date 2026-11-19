@@ -80,20 +80,42 @@ pub async fn run_with_update_check(
     }
 }
 
-pub async fn offer_after_426(json: bool, yes: bool) {
+/// True when the new version is installed.
+pub async fn offer_after_426(json: bool, yes: bool) -> bool {
     if !may_ask(json, yes, &env_set, at_terminal()) {
-        return;
+        return false;
     }
-    if let Ok(updater) = Updater::for_this_exe() {
-        offer(&updater, &mut io::stdin().lock()).await;
+    match Updater::for_this_exe() {
+        Ok(updater) => offer(&updater, io::BufReader::new(io::stdin())).await,
+        Err(_) => false,
     }
 }
 
-async fn offer(updater: &Updater, input: &mut dyn BufRead) {
-    let hint = "Type y to update now, or n to stop:";
-    if ask("Update now? [Y/n]", hint, false, input) == Answer::Yes {
-        updater.update_and_say("Run the command again.").await;
-    }
+/// Reads the answer on a thread of its own: a command such as submit has already replaced
+/// Ctrl-C's default, so a blocking read here would ignore it.
+async fn offer(updater: &Updater, mut input: impl BufRead + Send + 'static) -> bool {
+    let (sender, answer) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let hint = "Type y to update now, or n to stop:";
+        let _ = sender.send(ask("Update now? [Y/n]", hint, false, &mut input));
+    });
+    let interrupted = async {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    let answer = tokio::select! {
+        answer = answer => answer.unwrap_or(Answer::Later),
+        () = interrupted => {
+            errln!("");
+            Answer::Later
+        }
+    };
+    answer == Answer::Yes
+        && matches!(
+            updater.update_and_say("Run the command again.").await,
+            Some(Outcome::Updated(_))
+        )
 }
 
 struct Daily {
@@ -156,15 +178,15 @@ impl Daily {
     }
 
     fn prompt(&self, now: Timestamp, mut input: impl BufRead) -> Option<Answer> {
-        let mut cache = Cache::load(&self.cache);
         let current = &self.updater.current;
-        let latest = cache.offer(current)?;
+        let latest = Cache::load(&self.cache).offer(current)?;
         let question = format!(
             "A new version of valency is available: {current} → {latest}. Update now? [Y/n/s]"
         );
         let hint =
             format!("Type y to update now, n to be asked again tomorrow, or s to skip {latest}:");
         let answer = ask(&question, &hint, true, &mut input);
+        let mut cache = Cache::load(&self.cache);
         match answer {
             Answer::Skip => cache.dismissed_version = Some(latest),
             Answer::Yes | Answer::Later => cache.asked_at = Some(now),
@@ -329,6 +351,8 @@ async fn download(url: &str, timeout: Duration) -> Result<Vec<u8>, String> {
 #[derive(Debug, Deserialize)]
 struct Receipt {
     install_prefix: PathBuf,
+    #[serde(default)]
+    binaries: Vec<String>,
     #[serde(default = "modifies_path")]
     modify_path: bool,
 }
@@ -356,9 +380,13 @@ impl Receipt {
             (Ok(a), Ok(b)) => a == b,
             _ => false,
         };
-        exe.parent().is_some_and(|dir| {
+        let named = |name: Option<&std::ffi::OsStr>| {
+            name.is_some_and(|name| self.binaries.iter().any(|b| name == b.as_str()))
+        };
+        let in_prefix = exe.parent().is_some_and(|dir| {
             same(dir, &self.install_prefix) || same(dir, &self.install_prefix.join("bin"))
-        })
+        });
+        in_prefix && (named(exe.file_name()) || named(exe.file_stem()))
     }
 }
 
@@ -457,9 +485,11 @@ impl Updater {
     }
 
     fn install(&self, script: &[u8]) -> io::Result<()> {
-        if cfg!(windows) {
-            move_running_exe_aside(&self.exe)?;
-        }
+        let aside = if cfg!(windows) {
+            Some(move_running_exe_aside(&self.exe)?)
+        } else {
+            None
+        };
         static RUNS: AtomicU32 = AtomicU32::new(0);
         let path = std::env::temp_dir().join(format!(
             "valency-{}-{}-{INSTALLER}",
@@ -467,9 +497,11 @@ impl Updater {
             RUNS.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = fs::remove_file(&path);
-        let written = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let written = options
             .open(&path)
             .and_then(|mut file| io::Write::write_all(&mut file, script));
         if let Err(err) = written {
@@ -492,24 +524,35 @@ impl Updater {
         }
         let status = installer.status();
         let _ = fs::remove_file(&path);
-        match status {
+        let result = match status {
             Ok(status) if status.success() => Ok(()),
             Ok(status) => Err(io::Error::other(format!(
                 "the installer exited with {status}"
             ))),
             Err(e) => Err(io::Error::other(format!("the installer didn't start: {e}"))),
+        };
+        if let (Err(_), Some(aside)) = (&result, &aside) {
+            let _ = fs::rename(aside, &self.exe);
         }
+        result
     }
 }
 
 /// Windows won't overwrite a running executable, but it will rename one.
-fn move_running_exe_aside(exe: &Path) -> io::Result<()> {
+/// The copy is made first, so only the moment between two renames has no `valency.exe`.
+fn move_running_exe_aside(exe: &Path) -> io::Result<PathBuf> {
     let aside = exe.with_extension("exe.old");
+    let staged = exe.with_extension("exe.new");
+    fs::copy(exe, &staged)?;
     let _ = fs::remove_file(&aside);
-    fs::rename(exe, &aside)?;
-    fs::copy(&aside, exe).map(drop).inspect_err(|_| {
+    if let Err(err) = fs::rename(exe, &aside) {
+        let _ = fs::remove_file(&staged);
+        return Err(err);
+    }
+    fs::rename(&staged, exe).inspect_err(|_| {
         let _ = fs::rename(&aside, exe);
-    })
+    })?;
+    Ok(aside)
 }
 
 #[derive(Debug)]

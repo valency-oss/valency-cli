@@ -43,6 +43,7 @@ impl Setup {
                 releases: releases.into(),
                 receipt: Receipt {
                     install_prefix: bin.clone(),
+                    binaries: vec!["valency".into()],
                     modify_path: false,
                 },
                 exe: bin.join("valency"),
@@ -249,7 +250,7 @@ fn self_update_needs_a_receipt_for_this_copy() {
     fs::create_dir(&elsewhere).unwrap();
     let receipt_for = |prefix: &Path| {
         let body =
-            json!({ "install_prefix": prefix, "install_layout": "flat", "modify_path": true });
+            json!({ "install_prefix": prefix, "install_layout": "flat", "binaries": ["valency"] });
         fs::write(&receipt, body.to_string()).unwrap();
     };
     receipt_for(&elsewhere);
@@ -258,6 +259,10 @@ fn self_update_needs_a_receipt_for_this_copy() {
 
     receipt_for(&bin);
     assert!(Updater::new(&receipt, exe.clone()).is_ok());
+    let renamed = Updater::new(&receipt, bin.join("valency-old"))
+        .err()
+        .unwrap();
+    assert_eq!(renamed.code(), "self_update_unavailable", "a renamed copy");
     receipt_for(dir.path());
     assert!(Updater::new(&receipt, exe).is_ok(), "the prefix's bin");
 }
@@ -270,10 +275,11 @@ fn the_running_exe_moves_aside_and_a_copy_stays_in_its_place() {
     fs::write(&exe, "0.1.0").unwrap();
     fs::write(&aside, "an earlier update").unwrap();
 
-    move_running_exe_aside(&exe).unwrap();
+    assert_eq!(move_running_exe_aside(&exe).unwrap(), aside);
 
     assert_eq!(fs::read_to_string(&exe).unwrap(), "0.1.0");
     assert_eq!(fs::read_to_string(&aside).unwrap(), "0.1.0");
+    assert!(!dir.path().join("valency.exe.new").exists());
 }
 
 #[cfg(unix)]
@@ -376,9 +382,9 @@ mod installer {
         let server = release("0.2.0", RECORD).await;
         let setup = Setup::new("0.1.0", &server.uri());
 
-        offer(&setup.daily.updater, &mut Cursor::new(&b"n\n"[..])).await;
+        assert!(!offer(&setup.daily.updater, Cursor::new(&b"n\n"[..])).await);
         assert_eq!(installed(&setup), None);
-        offer(&setup.daily.updater, &mut Cursor::new(&b"\n"[..])).await;
+        assert!(offer(&setup.daily.updater, Cursor::new(&b"\n"[..])).await);
         assert!(installed(&setup).is_some());
 
         let requests = server.received_requests().await.unwrap();
