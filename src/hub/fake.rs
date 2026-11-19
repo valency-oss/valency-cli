@@ -191,7 +191,7 @@ pub fn api_error(status: u16, code: &str) -> HubError {
 }
 
 pub fn api_error_body(status: u16, body: Value) -> HubError {
-    HubError::from_response(status, body.to_string().as_bytes())
+    HubError::from_response(status, body.to_string().as_bytes(), None)
 }
 
 pub fn status(state: SubmissionState) -> SubmissionStatus {

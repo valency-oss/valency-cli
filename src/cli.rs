@@ -1,4 +1,5 @@
 use std::fmt;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -7,8 +8,9 @@ use clap::{Parser, Subcommand};
 use crate::archive::PackError;
 use crate::commands;
 use crate::exit::Exit;
-use crate::hub::{Hub, HubError};
+use crate::hub::{Hub, HubError, UploadError};
 use crate::output::{errln, outln};
+use crate::ui::Terminal;
 use crate::valency_toml::FileError;
 
 const AGENT_FOOTER: &str = "Using an agent? `valency skill` prints its instructions; \
@@ -94,6 +96,15 @@ pub enum CliError {
     Hub(HubError),
     ValencyTomlMissing,
     ValencyToml(FileError),
+    TomlWrite {
+        path: PathBuf,
+        source: io::Error,
+    },
+    Upload {
+        err: UploadError,
+        review_url: String,
+    },
+    ConfirmationNeeded(String),
 }
 
 impl From<PackError> for CliError {
@@ -120,7 +131,7 @@ impl From<HubError> for CliError {
 }
 
 impl CliError {
-    fn code(&self) -> &str {
+    pub(crate) fn code(&self) -> &str {
         match self {
             CliError::NotImplemented(_) => "not_implemented",
             CliError::Pack(err) => err.code(),
@@ -131,12 +142,19 @@ impl CliError {
             CliError::ValencyTomlMissing => "valency_toml_missing",
             CliError::ValencyToml(FileError::Io { .. }) => "valency_toml_unreadable",
             CliError::ValencyToml(FileError::Parse { .. }) => "valency_toml_invalid",
+            CliError::TomlWrite { .. } => "valency_toml_unwritable",
+            CliError::Upload { err, .. } => err.code(),
+            CliError::ConfirmationNeeded(_) => "confirmation_needed",
         }
     }
 
-    fn json(&self) -> serde_json::Value {
+    pub(crate) fn json(&self) -> serde_json::Value {
         match self {
             CliError::Hub(err) => err.json(),
+            // An agent asks the researcher this, then runs the command again with --yes.
+            CliError::ConfirmationNeeded(question) => {
+                serde_json::json!({ "error": { "code": self.code(), "message": question } })
+            }
             _ => {
                 serde_json::json!({ "error": { "code": self.code(), "message": self.to_string() } })
             }
@@ -174,6 +192,21 @@ impl fmt::Display for CliError {
                  Run `valency init` in the paper's folder to write it."
             ),
             CliError::ValencyToml(err) => write!(f, "{err} ({})", self.code()),
+            CliError::TomlWrite { path, source } => write!(
+                f,
+                "Couldn't update {} (valency_toml_unwritable): {source}",
+                path.display()
+            ),
+            CliError::Upload { err, review_url } => write!(
+                f,
+                "{err} (upload_failed). Run `valency submit` again; it starts the upload over. \
+                 The submission: {review_url}"
+            ),
+            CliError::ConfirmationNeeded(question) => write!(
+                f,
+                "{question}\nThere's no terminal to answer on (confirmation_needed). \
+                 Run it in a terminal, or pass --yes to answer yes."
+            ),
         }
     }
 }
@@ -185,7 +218,25 @@ pub async fn run(cli: Cli) -> Exit {
             Ok(hub) => commands::check::check(&hub, Path::new("."), cli.json).await,
             Err(err) => Err(err),
         },
-        Command::Submit { .. } => Err(CliError::NotImplemented("submit")),
+        Command::Submit { wait } => {
+            let deadline = wait.and_then(|wait| tokio::time::Instant::now().checked_add(wait));
+            let ui = Terminal::new(cli.yes);
+            let submitted = match Hub::from_env() {
+                Ok(hub) => {
+                    let interrupt = async {
+                        if tokio::signal::ctrl_c().await.is_err() {
+                            std::future::pending::<()>().await;
+                        }
+                    };
+                    commands::submit::submit(&hub, Path::new("."), &ui, interrupt, deadline).await
+                }
+                Err(err) => Err(err),
+            };
+            match submitted {
+                Ok(outcome) => return commands::submit::report(&outcome, &ui, cli.json),
+                Err(err) => Err(err),
+            }
+        }
         Command::Reference => match Hub::from_env() {
             Ok(hub) => commands::reference::reference(&hub, cli.json).await,
             Err(err) => Err(err),
