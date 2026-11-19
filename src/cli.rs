@@ -9,6 +9,7 @@ use crate::commands;
 use crate::exit::Exit;
 use crate::hub::{Hub, HubError};
 use crate::output::{errln, outln};
+use crate::valency_toml::FileError;
 
 const AGENT_FOOTER: &str = "Using an agent? `valency skill` prints its instructions; \
                             `valency skill install` adds them for your agents.";
@@ -91,11 +92,24 @@ pub enum CliError {
     TokenMalformed,
     HubUrlInvalid(String),
     Hub(HubError),
+    ValencyTomlMissing,
+    ValencyToml(FileError),
 }
 
 impl From<PackError> for CliError {
     fn from(err: PackError) -> Self {
         CliError::Pack(err)
+    }
+}
+
+impl From<FileError> for CliError {
+    fn from(err: FileError) -> Self {
+        match err {
+            FileError::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
+                CliError::ValencyTomlMissing
+            }
+            err => CliError::ValencyToml(err),
+        }
     }
 }
 
@@ -114,6 +128,9 @@ impl CliError {
             CliError::TokenMalformed => "cli_token_invalid",
             CliError::HubUrlInvalid(_) => "hub_url_invalid",
             CliError::Hub(err) => err.code(),
+            CliError::ValencyTomlMissing => "valency_toml_missing",
+            CliError::ValencyToml(FileError::Io { .. }) => "valency_toml_unreadable",
+            CliError::ValencyToml(FileError::Parse { .. }) => "valency_toml_invalid",
         }
     }
 
@@ -151,6 +168,12 @@ impl fmt::Display for CliError {
                 )
             }
             CliError::Hub(err) => err.fmt(f),
+            CliError::ValencyTomlMissing => write!(
+                f,
+                "There's no valency.toml in this folder (valency_toml_missing). \
+                 Run `valency init` in the paper's folder to write it."
+            ),
+            CliError::ValencyToml(err) => write!(f, "{err} ({})", self.code()),
         }
     }
 }
@@ -158,7 +181,10 @@ impl fmt::Display for CliError {
 pub async fn run(cli: Cli) -> Exit {
     let result = match cli.command {
         Command::Init { .. } => Err(CliError::NotImplemented("init")),
-        Command::Check => commands::check::check(Path::new("."), cli.json),
+        Command::Check => match Hub::from_env() {
+            Ok(hub) => commands::check::check(&hub, Path::new("."), cli.json).await,
+            Err(err) => Err(err),
+        },
         Command::Submit { .. } => Err(CliError::NotImplemented("submit")),
         Command::Reference => match Hub::from_env() {
             Ok(hub) => commands::reference::reference(&hub, cli.json).await,
