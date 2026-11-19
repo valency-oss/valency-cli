@@ -34,12 +34,12 @@ async fn main() -> ExitCode {
         Ok(cli) => cli,
         Err(err) => {
             // --help and --version arrive here too, on stdout.
-            let _ = err.print();
-            let exit = if err.use_stderr() {
-                Exit::Usage
+            let (exit, name) = if err.use_stderr() {
+                (Exit::Usage, "stderr")
             } else {
-                Exit::Ok
+                (Exit::Ok, "stdout")
             };
+            output::written(err.print(), name);
             return exit.into();
         }
     };

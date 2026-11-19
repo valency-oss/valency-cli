@@ -29,7 +29,12 @@ pub fn stderr(args: fmt::Arguments<'_>) {
 }
 
 fn write(to: &mut impl Write, args: fmt::Arguments<'_>, name: &str) {
-    match to.write_fmt(args).and_then(|()| to.flush()) {
+    written(to.write_fmt(args).and_then(|()| to.flush()), name);
+}
+
+/// For output written by other crates, such as clap's help and usage errors.
+pub fn written(result: io::Result<()>, name: &str) {
+    match result {
         Ok(()) => {}
         Err(err) if err.kind() == io::ErrorKind::BrokenPipe => std::process::exit(CLOSED_EARLY),
         Err(err) => panic!("failed printing to {name}: {err}"),

@@ -87,3 +87,26 @@ async fn stderr_closed_early_ends_quietly_with_141() {
     assert_eq!(status.code(), Some(CLOSED_EARLY));
     assert!(stdout.is_empty());
 }
+
+/// clap's own output is shorter than a pipe's buffer, so the reader closes before the CLI starts.
+fn with_closed(stream: &str, args: &[&str]) -> Option<i32> {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_valency"));
+    cmd.args(args).stdout(Stdio::null()).stderr(Stdio::null());
+    match stream {
+        "stdout" => cmd.stdout(writer),
+        _ => cmd.stderr(writer),
+    };
+    cmd.status().unwrap().code()
+}
+
+#[test]
+fn clap_output_to_a_closed_reader_ends_with_141() {
+    assert_eq!(with_closed("stdout", &["--help"]), Some(CLOSED_EARLY));
+    assert_eq!(with_closed("stdout", &["--version"]), Some(CLOSED_EARLY));
+    assert_eq!(
+        with_closed("stderr", &["--no-such-flag"]),
+        Some(CLOSED_EARLY)
+    );
+}
