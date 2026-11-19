@@ -235,6 +235,27 @@ pub fn work(raw_sha256: Option<Sha256>) -> Work {
     }
 }
 
+pub fn whoami(can_submit: bool) -> WhoAmI {
+    WhoAmI {
+        user: User {
+            id: "u1".into(),
+            email: "ada@example.edu".into(),
+            name: Some("Ada Lovelace".into()),
+            given_name: Some("Ada".into()),
+            family_name: Some("Lovelace".into()),
+            orcid: Some("0000-0002-1825-0097".into()),
+            organizations: vec![Organization {
+                id: "O_7f3k2m9q".into(),
+                name: "Analytical Engines Ltd".into(),
+                can_publish: true,
+            }],
+        },
+        can_submit,
+        min_cli_version: "0.1.0".into(),
+        hub_origin: "https://hub.valency.io".into(),
+    }
+}
+
 pub fn reference() -> Reference {
     Reference {
         licenses: vec![License {

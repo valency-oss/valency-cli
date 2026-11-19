@@ -1,9 +1,5 @@
 mod answers;
 mod archive;
-#[expect(
-    dead_code,
-    reason = "init is its caller; tests never open the real book"
-)]
 mod authors_book;
 mod cli;
 mod commands;
@@ -15,11 +11,8 @@ mod exit;
 )]
 mod hub;
 mod output;
+mod prompts;
 mod ui;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "init and submit call its writers")
-)]
 mod valency_toml;
 
 use std::process::ExitCode;

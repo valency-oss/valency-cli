@@ -35,6 +35,20 @@ impl BookEntry {
         }
     }
 
+    /// A co-author from the book. `appears_as` stays behind: it is how an earlier paper
+    /// printed the name.
+    pub fn person(&self) -> Person {
+        Person {
+            given_names: self.given_names.clone(),
+            family_name: self.family_name.clone(),
+            appears_as: None,
+            email: self.email.clone(),
+            orcid: self.orcid.clone(),
+            submitter: false,
+            affiliations: self.affiliations.clone(),
+        }
+    }
+
     fn same_person(&self, other: &BookEntry) -> bool {
         let email = |entry: &BookEntry| entry.email.as_ref().map(|e| e.as_str().to_lowercase());
         name_key(self) == name_key(other) && email(self) == email(other)
@@ -42,11 +56,11 @@ impl BookEntry {
 }
 
 fn name_key(entry: &BookEntry) -> String {
-    let name = format!(
-        "{} {}",
-        entry.given_names,
-        entry.family_name.as_deref().unwrap_or("")
-    );
+    person_key(&entry.given_names, entry.family_name.as_deref())
+}
+
+pub fn person_key(given_names: &str, family_name: Option<&str>) -> String {
+    let name = format!("{given_names} {}", family_name.unwrap_or(""));
     name.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -75,6 +89,10 @@ impl AuthorsBook {
         Ok(AuthorsBook { path, entries })
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub fn entries(&self) -> &[BookEntry] {
         &self.entries
     }
@@ -94,9 +112,14 @@ impl AuthorsBook {
             let Author::Person(person) = author else {
                 continue;
             };
-            let entry = BookEntry::from_person(person);
+            let mut entry = BookEntry::from_person(person);
             match self.entries.iter_mut().find(|e| e.same_person(&entry)) {
-                Some(existing) => *existing = entry,
+                Some(existing) => {
+                    if entry.appears_as.is_none() {
+                        entry.appears_as = existing.appears_as.take();
+                    }
+                    *existing = entry;
+                }
                 None => self.entries.push(entry),
             }
         }
@@ -176,6 +199,24 @@ mod tests {
             submitter: false,
             affiliations: Vec::new(),
         })
+    }
+
+    #[test]
+    fn confirming_a_person_keeps_how_an_earlier_paper_printed_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("authors.json");
+        let mut printed = person("Charles", "Babbage", Some("cb@example.org"), None);
+        if let Author::Person(p) = &mut printed {
+            p.appears_as = Some("C. Babbage".into());
+        }
+        let mut book = AuthorsBook::open_at(path.clone()).unwrap();
+        book.add_confirmed(&[printed]).unwrap();
+
+        book.add_confirmed(&[person("Charles", "Babbage", Some("cb@example.org"), None)])
+            .unwrap();
+
+        let book = AuthorsBook::open_at(path).unwrap();
+        assert_eq!(book.entries()[0].appears_as.as_deref(), Some("C. Babbage"));
     }
 
     #[test]

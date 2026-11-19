@@ -190,6 +190,14 @@ struct Listed {
     size: u64,
 }
 
+impl Listing {
+    pub(crate) fn files(&self) -> impl Iterator<Item = (&str, &Path)> {
+        self.files
+            .iter()
+            .map(|f| (f.name.as_str(), f.rel.as_path()))
+    }
+}
+
 pub(crate) fn list(root: &Path, limits: Limits) -> Result<Listing, PackError> {
     let mut files = Vec::new();
     let mut skipped = Vec::new();

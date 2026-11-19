@@ -34,25 +34,22 @@ fn unknown_flag_is_a_usage_error() {
 #[test]
 fn unbuilt_command_exits_1() {
     valency()
-        .args(["authors", "draft"])
+        .arg("skill")
         .assert()
         .code(1)
         .stdout("")
-        .stderr("valency authors draft: not implemented yet\n");
+        .stderr("valency skill: not implemented yet\n");
 }
 
 #[test]
 fn json_error_is_one_object_on_stdout() {
-    let out = valency()
-        .args(["authors", "draft", "--json"])
-        .assert()
-        .code(1);
+    let out = valency().args(["skill", "--json"]).assert().code(1);
     let body: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
     assert_eq!(
         body,
         serde_json::json!({ "error": {
             "code": "not_implemented",
-            "message": "valency authors draft: not implemented yet",
+            "message": "valency skill: not implemented yet",
         }})
     );
 }

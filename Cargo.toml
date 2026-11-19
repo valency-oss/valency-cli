@@ -33,6 +33,7 @@ toml_edit = "0.25"
 tokio = { version = "1", features = ["macros", "rt", "signal", "sync", "time"] }
 url = "2"
 uuid = { version = "1", features = ["serde"] }
+inquire = "0.9.5"
 
 [dev-dependencies]
 assert_cmd = "2.2"
