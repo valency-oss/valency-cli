@@ -3,6 +3,7 @@ mod archive;
 mod authors_book;
 mod cli;
 mod commands;
+mod config;
 mod duration;
 mod exit;
 #[cfg_attr(
