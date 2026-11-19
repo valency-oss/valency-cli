@@ -8,6 +8,7 @@ use crate::archive::PackError;
 use crate::commands;
 use crate::exit::Exit;
 use crate::hub::{Hub, HubError};
+use crate::output::{errln, outln};
 
 const AGENT_FOOTER: &str = "Using an agent? `valency skill` prints its instructions; \
                             `valency skill install` adds them for your agents.";
@@ -178,9 +179,9 @@ pub async fn run(cli: Cli) -> Exit {
 }
 
 fn report(err: &CliError, json: bool) -> Exit {
-    eprintln!("{err}");
+    errln!("{err}");
     if json {
-        println!("{}", err.json());
+        outln!("{}", err.json());
     }
     Exit::from(err)
 }

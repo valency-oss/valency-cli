@@ -14,6 +14,7 @@ mod exit;
     expect(dead_code, reason = "init, check and submit call the rest")
 )]
 mod hub;
+mod output;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "init and submit are its callers")

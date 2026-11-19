@@ -2,12 +2,13 @@ use std::path::Path;
 
 use crate::archive::{self, Packed};
 use crate::cli::CliError;
+use crate::output::{err, outln};
 
 pub fn check(root: &Path, json: bool) -> Result<(), CliError> {
     let packed = archive::pack(root)?;
-    eprint!("{}", files(&packed));
+    err!("{}", files(&packed));
     if json {
-        println!("{}", files_json(&packed));
+        outln!("{}", files_json(&packed));
     }
     Ok(())
 }

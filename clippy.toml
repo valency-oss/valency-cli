@@ -1,0 +1,6 @@
+disallowed-macros = [
+    { path = "std::print", reason = "use outln! from crate::output, which exits 141 when the reader closes early" },
+    { path = "std::println", reason = "use outln! from crate::output, which exits 141 when the reader closes early" },
+    { path = "std::eprint", reason = "use err! from crate::output, which exits 141 when the reader closes early" },
+    { path = "std::eprintln", reason = "use errln! from crate::output, which exits 141 when the reader closes early" },
+]
