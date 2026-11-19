@@ -34,11 +34,11 @@ fn unknown_flag_is_a_usage_error() {
 #[test]
 fn unbuilt_command_exits_1() {
     valency()
-        .arg("submit")
+        .args(["authors", "draft"])
         .assert()
         .code(1)
         .stdout("")
-        .stderr("valency submit: not implemented yet\n");
+        .stderr("valency authors draft: not implemented yet\n");
 }
 
 #[test]

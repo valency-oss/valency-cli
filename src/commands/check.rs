@@ -63,7 +63,7 @@ fn ready_json(packed: &Packed) -> serde_json::Value {
     }})
 }
 
-fn decimal_size(bytes: u64) -> String {
+pub(crate) fn decimal_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
     if bytes < 1000 {
         return format!("{bytes} B");

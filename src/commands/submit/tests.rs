@@ -1,0 +1,1368 @@
+use std::fs;
+use std::path::Path;
+
+use serde_json::json;
+use tempfile::TempDir;
+
+use super::*;
+use crate::hub::fake::{self, Call, FakeHub, SUBMISSION, WORK, created, metadata, status, work};
+use crate::hub::{Disposition, Etag, UploadError};
+use crate::ui::fake::Script;
+
+use SubmissionState::*;
+
+const OTHER: SubmissionId = SubmissionId(Uuid::from_u128(0x5a11));
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn folder(hub: &str) -> TempDir {
+    let dir = TempDir::new().unwrap();
+    copy_dir(Path::new("tests/fixtures/paper"), dir.path());
+    let example = include_str!("../../../tests/fixtures/answers/example.toml");
+    let answers = &example[..example.find("[hub]").unwrap()];
+    fs::write(dir.path().join("valency.toml"), format!("{answers}{hub}")).unwrap();
+    dir
+}
+
+fn submission_pointer() -> String {
+    format!("[hub]\nsubmission = \"{SUBMISSION}\"\n")
+}
+
+fn work_pointer() -> String {
+    format!("[hub]\nwork = \"{WORK}\"\n")
+}
+
+fn pointer(dir: &TempDir) -> HubPointer {
+    valency_toml::read(&dir.path().join("valency.toml"))
+        .unwrap()
+        .hub
+        .unwrap_or_default()
+}
+
+fn sha(dir: &TempDir) -> Sha256 {
+    archive::pack(dir.path()).unwrap().sha256
+}
+
+async fn run(hub: &FakeHub, dir: &TempDir, ui: &Script) -> Result<Outcome, CliError> {
+    submit(hub, dir.path(), ui, std::future::pending(), None).await
+}
+
+fn creates(hub: FakeHub) -> FakeHub {
+    hub.check_replies([Ok(())])
+        .create_replies([Ok(created())])
+        .upload_replies([Ok(())])
+}
+
+fn finishes(hub: FakeHub) -> FakeHub {
+    hub.metadata_replies([Ok(metadata("Parsed title"))])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Ok(status(Finalized))])
+}
+
+fn states(
+    states: impl IntoIterator<Item = SubmissionState>,
+) -> Vec<Result<SubmissionStatus, HubError>> {
+    states.into_iter().map(|s| Ok(status(s))).collect()
+}
+
+fn finalized(by: FinalizedBy) -> Outcome {
+    Outcome::Finalized {
+        work: Some(WORK),
+        review_url: status(Finalized).review_url,
+        document: None,
+        by,
+    }
+}
+
+fn calls_named(hub: &FakeHub, keep: impl Fn(&Call) -> bool) -> Vec<Call> {
+    hub.calls().into_iter().filter(|c| keep(c)).collect()
+}
+
+fn duplicate(
+    relationship: &str,
+    submission: Option<(SubmissionId, &str)>,
+    work: Option<WorkId>,
+) -> HubError {
+    fake::api_error_body(
+        409,
+        json!({ "error": {
+            "code": "duplicate_file",
+            "message": "Hub already has this file.",
+            "match": {
+                "relationship": relationship,
+                "submission": submission.map(|(id, state)| json!({ "id": id.0, "status": state })),
+                "work": work.map(|id| json!({ "id": id.0, "title": "Ocean heat uptake since 2005", "state": "UNPUBLISHED" })),
+            },
+        }}),
+    )
+}
+
+mod table {
+    use super::*;
+
+    fn submission(state: SubmissionState) -> Remote {
+        Remote::Submission(status(state))
+    }
+
+    #[test]
+    fn one_case_per_row_of_the_state_table() {
+        let ours = Sha256::from_hex(&"a".repeat(64)).unwrap();
+        let theirs = Sha256::from_hex(&"b".repeat(64)).unwrap();
+        let url = status(Processing).review_url;
+        let removed = Work {
+            removed: true,
+            ..work(Some(ours))
+        };
+        let rows: Vec<(&str, Remote, bool, Step)> = vec![
+            (
+                "no [hub]",
+                Remote::Nothing,
+                false,
+                Step::Create { target: None },
+            ),
+            (
+                "uploading, this run",
+                submission(AwaitingUpload),
+                true,
+                Step::Wait(SUBMISSION),
+            ),
+            (
+                "uploading, left by a stopped run",
+                submission(AwaitingUpload),
+                false,
+                Step::Discard(SUBMISSION),
+            ),
+            (
+                "uploaded",
+                submission(Uploaded),
+                false,
+                Step::Wait(SUBMISSION),
+            ),
+            (
+                "uploaded, this run",
+                submission(Uploaded),
+                true,
+                Step::Wait(SUBMISSION),
+            ),
+            (
+                "processing",
+                submission(Processing),
+                false,
+                Step::Wait(SUBMISSION),
+            ),
+            (
+                "in review, this run",
+                submission(ReadyToFinalize),
+                true,
+                Step::Finish(SUBMISSION),
+            ),
+            (
+                "in review, not this run",
+                submission(ReadyToFinalize),
+                false,
+                Step::ConfirmThenFinish(SUBMISSION),
+            ),
+            (
+                "finalized",
+                submission(Finalized),
+                false,
+                Step::Done(finalized(FinalizedBy::Earlier)),
+            ),
+            (
+                "failed",
+                submission(Failed),
+                true,
+                Step::Done(Outcome::Failed {
+                    failure: None,
+                    review_url: url.clone(),
+                    during_review: false,
+                }),
+            ),
+            (
+                "a state newer than this CLI",
+                submission(Unknown),
+                true,
+                Step::Done(Outcome::UnknownState { review_url: url }),
+            ),
+            (
+                "work removed",
+                Remote::Work(removed),
+                false,
+                Step::ConfirmNewPaper {
+                    title: "Ocean heat uptake since 2005".into(),
+                },
+            ),
+            (
+                "work holds this archive",
+                Remote::Work(work(Some(ours))),
+                false,
+                Step::Done(Outcome::Unchanged {
+                    work: WORK,
+                    title: "Ocean heat uptake since 2005".into(),
+                }),
+            ),
+            (
+                "work holds another archive",
+                Remote::Work(work(Some(theirs))),
+                false,
+                Step::ConfirmNewVersion {
+                    target: WORK,
+                    title: "Ocean heat uptake since 2005".into(),
+                },
+            ),
+            (
+                "work's latest version removed",
+                Remote::Work(work(None)),
+                false,
+                Step::ConfirmNewVersion {
+                    target: WORK,
+                    title: "Ocean heat uptake since 2005".into(),
+                },
+            ),
+            (
+                "submission gone",
+                Remote::Gone(Gone::Submission(SUBMISSION)),
+                false,
+                Step::Done(Outcome::Gone(Gone::Submission(SUBMISSION))),
+            ),
+            (
+                "work gone",
+                Remote::Gone(Gone::Work(WORK)),
+                false,
+                Step::Done(Outcome::Gone(Gone::Work(WORK))),
+            ),
+        ];
+        for (row, remote, this_run, expected) in rows {
+            assert_eq!(next_step(&remote, &ours, this_run), expected, "{row}");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_ready_folder_runs_from_create_to_finalized() {
+    let dir = folder("");
+    let hub = finishes(creates(FakeHub::default())).submission_replies(states([
+        AwaitingUpload,
+        AwaitingUpload,
+        Uploaded,
+        Processing,
+        ReadyToFinalize,
+        Finalized,
+    ]));
+    let ui = Script::default();
+
+    let outcome = run(&hub, &dir, &ui).await.unwrap();
+
+    assert_eq!(outcome, finalized(FinalizedBy::ThisRun));
+    let url = status(Finalized).review_url;
+    let size = decimal_size(archive::pack(dir.path()).unwrap().bytes.len() as u64);
+    assert_eq!(
+        *ui.lines.borrow(),
+        [
+            format!("Created submission 00000000 — {url}"),
+            format!("Uploading {size}"),
+            PARSING.to_owned(),
+            "Saved your answers".to_owned(),
+        ]
+    );
+    assert!(ui.asked.borrow().is_empty());
+    let calls = hub.calls();
+    assert_eq!(calls[0], Call::Check(None));
+    assert_eq!(
+        calls[1],
+        Call::Create {
+            sha256: sha(&dir).to_string(),
+            target: None
+        }
+    );
+    assert_eq!(calls[2], Call::Submission(SUBMISSION));
+    assert!(matches!(calls[3], Call::Upload { .. }), "{calls:?}");
+    // Finalize's own answer settles the run, with no read after it.
+    assert_eq!(
+        &calls[calls.len() - 4..],
+        [
+            Call::Submission(SUBMISSION),
+            Call::Metadata(SUBMISSION),
+            calls[calls.len() - 2].clone(),
+            Call::Finalize(SUBMISSION),
+        ]
+    );
+    let Call::SaveMetadata { metadata, etag, .. } = &calls[calls.len() - 2] else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(etag, &Etag("\"e1\"".into()));
+    assert_eq!(metadata["title"], "Parsed title");
+    assert_eq!(metadata["authors"][0]["given_names"], "Ada");
+    assert_eq!(
+        pointer(&dir),
+        HubPointer {
+            submission: None,
+            work: Some(WORK.0)
+        }
+    );
+    assert_eq!(Exit::from(&outcome), Exit::Ok);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_wait_polls_every_2_s_backing_off_to_5_s() {
+    let dir = folder(&submission_pointer());
+    let hub = FakeHub::default().submission_replies(states([Processing]));
+    let start = Instant::now();
+    let interrupt = tokio::time::sleep(Duration::from_secs(30));
+
+    submit(&hub, dir.path(), &Script::default(), interrupt, None)
+        .await
+        .unwrap();
+
+    let reads_at_seconds = [0, 2, 5, 9, 14, 19, 24, 29];
+    assert_eq!(hub.calls().len(), reads_at_seconds.len());
+    assert_eq!(start.elapsed(), Duration::from_secs(30));
+}
+
+#[tokio::test(start_paused = true)]
+async fn ctrl_c_during_the_parse_stops_with_the_link_and_keeps_the_pointer() {
+    let dir = folder("");
+    let hub = creates(FakeHub::default()).submission_replies(states([AwaitingUpload, Processing]));
+    let ui = Script::default();
+    let ctrl_c = tokio::time::sleep(Duration::from_secs(10));
+
+    let outcome = submit(&hub, dir.path(), &ui, ctrl_c, None).await.unwrap();
+
+    let url = status(Processing).review_url;
+    assert_eq!(
+        outcome,
+        Outcome::Stopped {
+            review_url: Some(url.clone()),
+            why: Stop::Interrupted
+        }
+    );
+    assert_eq!(Exit::from(&outcome), Exit::Incomplete);
+    assert_eq!(pointer(&dir).submission, Some(SUBMISSION.0));
+    assert_eq!(
+        outcome.lines(),
+        [
+            "Stopped. To finish, run `valency submit` again.".to_owned(),
+            format!("The submission: {url}")
+        ]
+    );
+    assert_eq!(
+        outcome.json(),
+        json!({ "status": "incomplete", "review_url": url, "next": "run `valency submit` again", "reason": "interrupted" })
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_wait_limit_stops_the_run() {
+    let dir = folder(&submission_pointer());
+    let hub = FakeHub::default().submission_replies(states([Uploaded]));
+    let deadline = Instant::now() + Duration::from_secs(1);
+
+    let outcome = submit(
+        &hub,
+        dir.path(),
+        &Script::default(),
+        std::future::pending(),
+        Some(deadline),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        outcome,
+        Outcome::Stopped {
+            review_url: Some(status(Uploaded).review_url),
+            why: Stop::WaitExpired
+        }
+    );
+    assert_eq!(outcome.json()["reason"], "wait_expired");
+    assert_eq!(Instant::now(), deadline);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_wait_limit_never_cuts_an_upload_or_a_question_short() {
+    let dir = folder("");
+    let hub = creates(FakeHub::default()).submission_replies(states([
+        AwaitingUpload,
+        AwaitingUpload,
+        AwaitingUpload,
+        Uploaded,
+    ]));
+    let start = Instant::now();
+
+    let outcome = submit(
+        &hub,
+        dir.path(),
+        &Script::default(),
+        std::future::pending(),
+        Some(start),
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        matches!(
+            outcome,
+            Outcome::Stopped {
+                why: Stop::WaitExpired,
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        calls_named(&hub, |c| matches!(c, Call::Upload { .. })).len(),
+        1
+    );
+    // Hub reported the upload at 5 s, so the grace ended there.
+    assert_eq!(start.elapsed(), Duration::from_secs(5));
+    assert_eq!(pointer(&dir).submission, Some(SUBMISSION.0));
+
+    let dir = folder(&submission_pointer());
+    let hub = finishes(FakeHub::default()).submission_replies(states([ReadyToFinalize, Finalized]));
+    let outcome = submit(
+        &hub,
+        dir.path(),
+        &Script::answering([true]),
+        std::future::pending(),
+        Some(Instant::now()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome, finalized(FinalizedBy::ThisRun));
+}
+
+#[tokio::test]
+async fn a_duplicate_of_another_work_leaves_the_pointer_to_this_one() {
+    let other = WorkId(Uuid::from_u128(0xbeef));
+    let dir = folder(&work_pointer());
+    let hub = FakeHub::default()
+        .work_replies([Ok(work(None))])
+        .check_replies([Ok(())])
+        .create_replies([Err(duplicate("own_work", None, Some(other)))]);
+
+    let err = run(&hub, &dir, &Script::answering([true]))
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.code(), "duplicate_file");
+    assert_eq!(
+        pointer(&dir),
+        HubPointer {
+            submission: None,
+            work: Some(WORK.0)
+        }
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_resumed_during_the_parse_asks_before_finishing() {
+    for resumed_at in [vec![Uploaded], vec![Processing], vec![]] {
+        let state = resumed_at.first().copied().unwrap_or(ReadyToFinalize);
+        let dir = folder(&submission_pointer());
+        let replies = resumed_at.into_iter().chain([ReadyToFinalize, Finalized]);
+        let hub = finishes(FakeHub::default()).submission_replies(states(replies));
+        let ui = Script::answering([true]);
+
+        let outcome = run(&hub, &dir, &ui).await.unwrap();
+
+        assert_eq!(outcome, finalized(FinalizedBy::ThisRun), "{state:?}");
+        let continuing = format!(
+            "Continuing submission 00000000 — {}",
+            status(state).review_url
+        );
+        assert_eq!(ui.lines.borrow()[0], continuing, "{state:?}");
+        assert_eq!(
+            ui.lines
+                .borrow()
+                .iter()
+                .filter(|l| **l == continuing)
+                .count(),
+            1,
+            "{state:?}"
+        );
+        assert_eq!(
+            *ui.asked.borrow(),
+            [
+                "Submission 00000000 is waiting in review on Hub. Finish it with the answers in \
+                 valency.toml? Edits made in the Hub wizard will be replaced."
+            ],
+            "{state:?}"
+        );
+        assert!(calls_named(&hub, |c| matches!(c, Call::Create { .. })).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn declining_to_finish_leaves_hub_as_it_is() {
+    let dir = folder(&submission_pointer());
+    let hub = FakeHub::default().submission_replies(states([ReadyToFinalize]));
+    let ui = Script::answering([false]);
+
+    let outcome = run(&hub, &dir, &ui).await.unwrap();
+
+    assert_eq!(
+        outcome,
+        Outcome::Declined {
+            review_url: Some(status(ReadyToFinalize).review_url)
+        }
+    );
+    assert_eq!(Exit::from(&outcome), Exit::Error);
+    assert_eq!(outcome.json()["error"]["code"], "declined");
+    assert_eq!(hub.calls(), [Call::Submission(SUBMISSION)]);
+    assert_eq!(pointer(&dir).submission, Some(SUBMISSION.0));
+}
+
+#[tokio::test]
+async fn with_no_terminal_and_no_yes_a_question_is_a_usage_error() {
+    let dir = folder(&submission_pointer());
+    let hub = FakeHub::default().submission_replies(states([ReadyToFinalize]));
+
+    let err = run(&hub, &dir, &Script::without_terminal())
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, CliError::ConfirmationNeeded(_)), "{err:?}");
+    assert_eq!(Exit::from(&err), Exit::Usage);
+    assert!(
+        err.to_string().ends_with("pass --yes to answer yes."),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn a_run_that_finds_it_finalized_or_failed_reports_it() {
+    let dir = folder(&format!(
+        "[hub]\nsubmission = \"{SUBMISSION}\"\nwork = \"{WORK}\"\n"
+    ));
+    let hub = FakeHub::default().submission_replies(states([Finalized]));
+    assert_eq!(
+        run(&hub, &dir, &Script::default()).await.unwrap(),
+        finalized(FinalizedBy::Earlier)
+    );
+    assert_eq!(
+        pointer(&dir),
+        HubPointer {
+            submission: None,
+            work: Some(WORK.0)
+        }
+    );
+
+    let dir = folder(&format!(
+        "[hub]\nsubmission = \"{SUBMISSION}\"\nwork = \"{WORK}\"\n"
+    ));
+    let mut failed = status(Failed);
+    failed.failure = Some(Failure {
+        code: "latex_no_root".into(),
+        disposition: Disposition::FixAndResubmit,
+    });
+    let hub = FakeHub::default().submission_replies([Ok(failed.clone())]);
+
+    let outcome = run(&hub, &dir, &Script::default()).await.unwrap();
+
+    assert_eq!(
+        outcome,
+        Outcome::Failed {
+            failure: failed.failure.clone(),
+            review_url: failed.review_url.clone(),
+            during_review: false
+        }
+    );
+    assert_eq!(Exit::from(&outcome), Exit::Error);
+    assert_eq!(
+        pointer(&dir),
+        HubPointer {
+            submission: None,
+            work: Some(WORK.0)
+        }
+    );
+    assert_eq!(
+        outcome.lines(),
+        [
+            format!(
+                "Hub couldn't process the submission (latex_no_root): {}",
+                failed.review_url
+            ),
+            "Fix the paper, then run `valency submit` again.".to_owned(),
+        ]
+    );
+    assert_eq!(
+        outcome.json(),
+        json!({ "status": "failed", "review_url": failed.review_url,
+                "failure": { "code": "latex_no_root", "disposition": "fix_and_resubmit" } })
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stale_upload_is_discarded_and_the_folder_submitted_again() {
+    let dir = folder(&submission_pointer());
+    // Read at 0, 2, 5, 9, 14, 19, 24, 29 and, at the end of the 30 s grace, 30 s.
+    let stale_reads = 9;
+    let replies =
+        std::iter::repeat_n(AwaitingUpload, stale_reads + 1).chain([ReadyToFinalize, Finalized]);
+    let hub = finishes(creates(FakeHub::default()))
+        .discard_replies([Ok(())])
+        .submission_replies(states(replies));
+    let ui = Script::default();
+    let start = Instant::now();
+
+    let outcome = run(&hub, &dir, &ui).await.unwrap();
+
+    assert_eq!(outcome, finalized(FinalizedBy::ThisRun));
+    assert_eq!(start.elapsed(), UPLOAD_GRACE);
+    let calls = hub.calls();
+    assert_eq!(
+        calls[stale_reads - 1..stale_reads + 2],
+        [
+            Call::Submission(SUBMISSION),
+            Call::Discard(SUBMISSION),
+            Call::Check(None)
+        ]
+    );
+    assert!(ui.asked.borrow().is_empty(), "the new upload is this run's");
+    assert_eq!(
+        ui.lines.borrow()[..2],
+        [
+            CHECKING_UPLOAD.to_owned(),
+            "Discarded submission 00000000, which an earlier run left waiting for its upload."
+                .to_owned()
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_discard_that_races_the_upload_reads_hub_again() {
+    let dir = folder(&submission_pointer());
+    let hub = FakeHub::default()
+        .discard_replies([Err(fake::api_error(409, "wrong_status"))])
+        .submission_replies(states(
+            std::iter::repeat_n(AwaitingUpload, 9).chain([Processing]),
+        ));
+    let interrupt = tokio::time::sleep(Duration::from_secs(40));
+
+    let outcome = submit(&hub, dir.path(), &Script::default(), interrupt, None)
+        .await
+        .unwrap();
+
+    assert!(matches!(outcome, Outcome::Stopped { .. }), "{outcome:?}");
+    assert_eq!(
+        hub.calls()[9..11],
+        [Call::Discard(SUBMISSION), Call::Submission(SUBMISSION)]
+    );
+    assert_eq!(pointer(&dir).submission, Some(SUBMISSION.0));
+}
+
+#[tokio::test]
+async fn an_unchanged_folder_changes_nothing_on_hub() {
+    let dir = folder(&work_pointer());
+    let hub = FakeHub::default().work_replies([Ok(work(Some(sha(&dir))))]);
+    let before = fs::read(dir.path().join("valency.toml")).unwrap();
+
+    let outcome = run(&hub, &dir, &Script::default()).await.unwrap();
+
+    assert_eq!(
+        outcome,
+        Outcome::Unchanged {
+            work: WORK,
+            title: "Ocean heat uptake since 2005".into()
+        }
+    );
+    assert_eq!(Exit::from(&outcome), Exit::Ok);
+    assert_eq!(hub.calls(), [Call::Work(WORK)]);
+    assert_eq!(fs::read(dir.path().join("valency.toml")).unwrap(), before);
+    assert_eq!(
+        outcome.lines(),
+        ["Nothing changed since the version of \"Ocean heat uptake since 2005\" on Hub."]
+    );
+    assert_eq!(
+        outcome.json(),
+        json!({ "status": "unchanged", "work_id": WORK.to_string(), "title": "Ocean heat uptake since 2005" })
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_changed_folder_asks_then_submits_a_new_version() {
+    let dir = folder(&work_pointer());
+    let hub = finishes(creates(FakeHub::default()))
+        .work_replies([Ok(work(Some(Sha256::from_hex(&"b".repeat(64)).unwrap())))])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize, Finalized]));
+    let ui = Script::answering([true]);
+
+    let outcome = run(&hub, &dir, &ui).await.unwrap();
+
+    assert_eq!(outcome, finalized(FinalizedBy::ThisRun));
+    assert_eq!(
+        *ui.asked.borrow(),
+        [
+            "This folder changed since \"Ocean heat uptake since 2005\" was last submitted. \
+             Submit it as a new version of \"Ocean heat uptake since 2005\"?"
+        ]
+    );
+    let calls = hub.calls();
+    assert_eq!(calls[1], Call::Check(Some(WORK)));
+    assert_eq!(
+        calls[2],
+        Call::Create {
+            sha256: sha(&dir).to_string(),
+            target: Some(WORK)
+        }
+    );
+    assert_eq!(
+        pointer(&dir),
+        HubPointer {
+            submission: None,
+            work: Some(WORK.0)
+        }
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_version_in_flight_keeps_its_work_in_the_pointer() {
+    let dir = folder(&work_pointer());
+    let hub = creates(FakeHub::default())
+        .work_replies([Ok(work(None))])
+        .submission_replies(states([AwaitingUpload, Processing]));
+    let interrupt = tokio::time::sleep(Duration::from_secs(3));
+
+    submit(
+        &hub,
+        dir.path(),
+        &Script::answering([true]),
+        interrupt,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        pointer(&dir),
+        HubPointer {
+            submission: Some(SUBMISSION.0),
+            work: Some(WORK.0)
+        }
+    );
+}
+
+#[tokio::test]
+async fn declining_a_new_version_sends_nothing() {
+    let dir = folder(&work_pointer());
+    let hub = FakeHub::default().work_replies([Ok(work(None))]);
+
+    let outcome = run(&hub, &dir, &Script::answering([false])).await.unwrap();
+
+    assert_eq!(outcome, Outcome::Declined { review_url: None });
+    assert_eq!(hub.calls(), [Call::Work(WORK)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_removed_work_asks_then_submits_a_new_paper() {
+    let dir = folder(&work_pointer());
+    let hub = finishes(creates(FakeHub::default()))
+        .work_replies([Ok(Work {
+            removed: true,
+            ..work(None)
+        })])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize, Finalized]));
+    let ui = Script::answering([true]);
+
+    run(&hub, &dir, &ui).await.unwrap();
+
+    assert_eq!(
+        *ui.asked.borrow(),
+        [
+            "\"Ocean heat uptake since 2005\" was removed from Hub. Submit this folder again as a new paper?"
+        ]
+    );
+    assert_eq!(
+        hub.calls()[2],
+        Call::Create {
+            sha256: sha(&dir).to_string(),
+            target: None
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_pointer_hub_answers_404_for_is_kept_and_reported() {
+    let both = format!("[hub]\nsubmission = \"{SUBMISSION}\"\nwork = \"{WORK}\"\n");
+    let dir = folder(&both);
+    let hub = FakeHub::default().submission_replies([Err(fake::api_error(404, "not_found"))]);
+    let before = fs::read(dir.path().join("valency.toml")).unwrap();
+
+    let outcome = run(&hub, &dir, &Script::default()).await.unwrap();
+
+    assert_eq!(outcome, Outcome::Gone(Gone::Submission(SUBMISSION)));
+    assert_eq!(Exit::from(&outcome), Exit::Error);
+    assert_eq!(outcome.json()["error"]["code"], "hub_pointer_not_found");
+    assert_eq!(fs::read(dir.path().join("valency.toml")).unwrap(), before);
+    assert_eq!(
+        outcome.lines()[1],
+        "To submit this folder again, delete `submission` from [hub] in valency.toml."
+    );
+
+    let dir = folder(&work_pointer());
+    let hub = FakeHub::default().work_replies([Err(fake::api_error(404, "not_found"))]);
+    let outcome = run(&hub, &dir, &Script::default()).await.unwrap();
+    assert_eq!(outcome, Outcome::Gone(Gone::Work(WORK)));
+    assert_eq!(pointer(&dir).work, Some(WORK.0));
+    assert!(outcome.lines()[0].contains("check VALENCY_HUB_URL and VALENCY_TOKEN"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_duplicate_of_an_own_submission_continues_with_it() {
+    let dir = folder("");
+    let hub = finishes(FakeHub::default())
+        .check_replies([Ok(())])
+        .create_replies([Err(duplicate(
+            "own_submission",
+            Some((OTHER, "processing")),
+            None,
+        ))])
+        .submission_replies(states([ReadyToFinalize, Finalized]));
+    let ui = Script::answering([true]);
+
+    let outcome = run(&hub, &dir, &ui).await.unwrap();
+
+    assert_eq!(outcome, finalized(FinalizedBy::ThisRun));
+    assert_eq!(
+        ui.lines.borrow()[..2],
+        [
+            "Hub already has this archive as your submission 00000000.".to_owned(),
+            format!(
+                "Continuing submission 00000000 — {}",
+                status(ReadyToFinalize).review_url
+            ),
+        ]
+    );
+    assert_eq!(hub.calls()[2], Call::Submission(OTHER));
+    assert_eq!(ui.asked.borrow().len(), 1, "the wizard may have edited it");
+}
+
+#[tokio::test]
+async fn a_duplicate_of_the_current_version_is_unchanged() {
+    let dir = folder("");
+    let hub = FakeHub::default()
+        .check_replies([Ok(())])
+        .create_replies([Err(duplicate("same_as_current_version", None, Some(WORK)))])
+        .work_replies([Ok(work(Some(sha(&dir))))]);
+
+    let outcome = run(&hub, &dir, &Script::default()).await.unwrap();
+
+    assert!(matches!(outcome, Outcome::Unchanged { .. }), "{outcome:?}");
+    assert_eq!(
+        pointer(&dir),
+        HubPointer {
+            submission: None,
+            work: Some(WORK.0)
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_duplicate_of_an_older_version_or_someone_elses_work_stops() {
+    let dir = folder("");
+    let hub = FakeHub::default()
+        .check_replies([Ok(())])
+        .create_replies([Err(duplicate("own_work", None, Some(WORK)))]);
+
+    let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
+
+    assert_eq!(err.code(), "duplicate_file");
+    assert_eq!(
+        pointer(&dir),
+        HubPointer {
+            submission: None,
+            work: Some(WORK.0)
+        }
+    );
+
+    let dir = folder("");
+    let hub = FakeHub::default()
+        .check_replies([Ok(())])
+        .create_replies([Err(duplicate("other_work", None, Some(WORK)))]);
+
+    let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
+
+    assert_eq!(err.code(), "duplicate_file");
+    assert_eq!(pointer(&dir), HubPointer::default());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_duplicate_in_one_run_stops() {
+    let dir = folder("");
+    let hub = FakeHub::default()
+        .check_replies([Ok(())])
+        .create_replies([Err(duplicate(
+            "own_submission",
+            Some((OTHER, "awaiting_upload")),
+            None,
+        ))])
+        .discard_replies([Ok(())])
+        .submission_replies(states([AwaitingUpload]));
+
+    let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
+
+    assert_eq!(err.code(), "duplicate_file");
+    assert_eq!(
+        calls_named(&hub, |c| matches!(c, Call::Create { .. })).len(),
+        2
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_detailed_parse_failure_during_the_save_is_reported() {
+    let dir = folder("");
+    let mut failed = status(Failed);
+    failed.failure = Some(Failure {
+        code: "parser_failed".into(),
+        disposition: Disposition::FixAndResubmit,
+    });
+    let hub = creates(FakeHub::default())
+        .metadata_replies([Ok(metadata("Parsed title"))])
+        .save_metadata_replies([Err(fake::api_error(409, "wrong_status"))])
+        .submission_replies([
+            Ok(status(AwaitingUpload)),
+            Ok(status(ReadyToFinalize)),
+            Ok(failed.clone()),
+        ]);
+
+    let outcome = run(&hub, &dir, &Script::default()).await.unwrap();
+
+    assert_eq!(
+        outcome,
+        Outcome::Failed {
+            failure: failed.failure,
+            review_url: failed.review_url.clone(),
+            during_review: true
+        }
+    );
+    assert!(outcome.lines()[0].starts_with(
+        "Hub's detailed parse failed while the submission was in review (parser_failed)"
+    ));
+    assert_eq!(pointer(&dir), HubPointer::default());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_finish_that_loses_to_the_wizard_says_what_was_applied() {
+    let dir = folder("");
+    let hub = creates(FakeHub::default())
+        .metadata_replies([Ok(metadata("Parsed title"))])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Err(fake::api_error(409, "wrong_status"))])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize, Finalized]));
+
+    let outcome = run(&hub, &dir, &Script::default()).await.unwrap();
+
+    assert_eq!(outcome, finalized(FinalizedBy::WizardAfterSave));
+    assert_eq!(outcome.json()["finalized_by"], "wizard_after_save");
+    assert!(
+        outcome.lines()[0]
+            .starts_with("Your answers were saved, but it was finalized in the Hub wizard"),
+        "{:?}",
+        outcome.lines()
+    );
+
+    let dir = folder("");
+    let hub = creates(FakeHub::default())
+        .metadata_replies([Ok(metadata("Parsed title"))])
+        .save_metadata_replies([Err(fake::api_error(409, "wrong_status"))])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize, Finalized]));
+
+    let outcome = run(&hub, &dir, &Script::default()).await.unwrap();
+
+    assert_eq!(outcome, finalized(FinalizedBy::Wizard));
+    assert!(
+        outcome.lines()[0].contains("answers in valency.toml weren't applied"),
+        "{:?}",
+        outcome.lines()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_conflict_in_one_run_is_an_error() {
+    let dir = folder(&submission_pointer());
+    let hub = FakeHub::default()
+        .metadata_replies([Ok(metadata("Parsed title"))])
+        .save_metadata_replies([Err(fake::api_error(409, "etag_stale"))])
+        .submission_replies(states([ReadyToFinalize]));
+
+    let err = run(&hub, &dir, &Script::answering([true]))
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.code(), "etag_stale");
+    assert_eq!(
+        calls_named(&hub, |c| matches!(c, Call::SaveMetadata { .. })).len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn hub_refusing_the_answers_stops_before_any_upload() {
+    for (status, code) in [(422, "answers_invalid"), (426, "cli_upgrade_required")] {
+        let dir = folder("");
+        let hub = FakeHub::default().check_replies([Err(fake::api_error(status, code))]);
+
+        let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
+
+        assert_eq!(err.code(), code);
+        assert_eq!(Exit::from(&err), Exit::Error);
+        assert_eq!(hub.calls(), [Call::Check(None)]);
+        assert_eq!(pointer(&dir), HubPointer::default());
+    }
+}
+
+#[tokio::test]
+async fn storage_refusing_the_upload_names_the_link_and_the_fix() {
+    let dir = folder("");
+    let hub = FakeHub::default()
+        .check_replies([Ok(())])
+        .create_replies([Ok(created())])
+        .submission_replies(states([AwaitingUpload]))
+        .upload_replies([Err(UploadError::Rejected {
+            status: 403,
+            detail: "Policy expired".into(),
+        })]);
+
+    let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
+
+    assert_eq!(err.code(), "upload_failed");
+    assert_eq!(Exit::from(&err), Exit::Error);
+    let text = err.to_string();
+    assert!(text.contains("Policy expired"), "{text}");
+    assert!(text.contains("Run `valency submit` again"), "{text}");
+    assert!(text.ends_with(&status(AwaitingUpload).review_url), "{text}");
+    assert_eq!(pointer(&dir).submission, Some(SUBMISSION.0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rate_limit_that_outlasts_the_client_stops_the_run() {
+    let dir = folder(&submission_pointer());
+    let hub = FakeHub::default().submission_replies([
+        Ok(status(Processing)),
+        Err(HubError::RateLimited { retry_after: None }),
+    ]);
+    let ui = Script::default();
+
+    let outcome = run(&hub, &dir, &ui).await.unwrap();
+
+    let url = status(Processing).review_url;
+    assert_eq!(
+        outcome,
+        Outcome::Stopped {
+            review_url: Some(url.clone()),
+            why: Stop::RateLimited
+        }
+    );
+    assert_eq!(Exit::from(&outcome), Exit::Incomplete);
+    assert_eq!(
+        outcome.json(),
+        json!({ "status": "incomplete", "review_url": url, "next": "run `valency submit` again", "reason": "rate_limited" })
+    );
+    assert_eq!(
+        outcome.lines()[0],
+        "Hub is rate limiting requests; run it again"
+    );
+}
+
+#[tokio::test]
+async fn a_state_newer_than_this_cli_prints_it_with_the_link() {
+    let dir = folder(&submission_pointer());
+    let hub = FakeHub::default().submission_replies(states([Unknown]));
+
+    let outcome = run(&hub, &dir, &Script::default()).await.unwrap();
+
+    let url = status(Unknown).review_url;
+    assert_eq!(
+        outcome,
+        Outcome::UnknownState {
+            review_url: url.clone()
+        }
+    );
+    assert_eq!(Exit::from(&outcome), Exit::Error);
+    assert_eq!(outcome.json()["error"]["code"], "submission_state_unknown");
+    assert!(outcome.lines()[0].ends_with(&url));
+}
+
+#[tokio::test]
+async fn the_folder_must_have_a_valid_valency_toml() {
+    let hub = FakeHub::default();
+    let dir = folder("");
+    fs::remove_file(dir.path().join("valency.toml")).unwrap();
+    let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
+    assert_eq!(err.code(), "valency_toml_missing");
+    assert!(err.to_string().contains("Run `valency init`"), "{err}");
+
+    let dir = folder("[hub]\nsubmission = \"7c1e\"\n");
+    let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
+    assert_eq!(err.code(), "valency_toml_invalid");
+    assert!(hub.calls().is_empty());
+}
+
+#[test]
+fn a_pdf_finalized_on_its_seed_parse_says_the_render_is_still_running() {
+    let outcome = Outcome::Finalized {
+        work: Some(WORK),
+        review_url: "https://hub.valency.io/submit/x".into(),
+        document: Some(DocumentState::Processing),
+        by: FinalizedBy::ThisRun,
+    };
+
+    assert_eq!(
+        outcome.lines(),
+        [
+            "Finalized. Preview and publish it on Hub: https://hub.valency.io/submit/x",
+            "The full render is still running; the preview appears at the same link when it's done.",
+        ]
+    );
+    assert_eq!(
+        outcome.json(),
+        json!({ "status": "finalized", "review_url": "https://hub.valency.io/submit/x",
+                "work_id": WORK.to_string(), "document": "processing", "finalized_by": "this_run" })
+    );
+}
+
+#[test]
+fn report_prints_the_lines_and_with_json_one_object() {
+    let ui = Script::default();
+    let outcome = finalized(FinalizedBy::Earlier);
+
+    assert_eq!(report(&outcome, &ui, false), Exit::Ok);
+    assert_eq!(*ui.lines.borrow(), outcome.lines());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_version_doesnt_adopt_a_matching_submission_past_its_upload() {
+    let dir = folder(&work_pointer());
+    let hub = FakeHub::default()
+        .work_replies([Ok(work(None))])
+        .check_replies([Ok(())])
+        .create_replies([Err(duplicate(
+            "own_submission",
+            Some((OTHER, "ready_to_finalize")),
+            None,
+        ))]);
+
+    let err = run(&hub, &dir, &Script::answering([true]))
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.code(), "duplicate_file");
+    assert_eq!(
+        pointer(&dir),
+        HubPointer {
+            submission: None,
+            work: Some(WORK.0)
+        }
+    );
+    assert!(calls_named(&hub, |c| matches!(c, Call::Submission(_))).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_pointer_lets_go_before_the_delete() {
+    let dir = folder(&format!(
+        "[hub]\nsubmission = \"{SUBMISSION}\"\nwork = \"{WORK}\"\n"
+    ));
+    let hub = FakeHub::default()
+        .discard_replies([Err(HubError::Network("connection reset".into()))])
+        .submission_replies(states([AwaitingUpload]));
+
+    let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
+
+    assert_eq!(err.code(), "hub_unreachable");
+    assert_eq!(
+        pointer(&dir),
+        HubPointer {
+            submission: None,
+            work: Some(WORK.0)
+        }
+    );
+}
+
+#[tokio::test]
+async fn an_unsafe_archive_names_each_path_and_why() {
+    let dir = folder("");
+    let refusal = fake::api_error_body(
+        422,
+        json!({ "error": {
+            "code": "archive_unsafe",
+            "message": "Hub can't take some files in this archive.",
+            "reason": "duplicate_path",
+            "paths": ["figs/a.png", "Figs/a.png"],
+        }}),
+    );
+    let hub = FakeHub::default()
+        .check_replies([Ok(())])
+        .create_replies([Err(refusal)]);
+
+    let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
+
+    assert_eq!(err.code(), "archive_unsafe");
+    assert_eq!(
+        err.to_string(),
+        "Hub can't take some files in this archive. (archive_unsafe)\n  \
+         reason: duplicate_path\n  figs/a.png\n  Figs/a.png"
+    );
+    assert_eq!(
+        err.json()["error"]["paths"],
+        json!(["figs/a.png", "Figs/a.png"])
+    );
+}
+
+#[test]
+fn a_question_reaches_the_agent_as_the_whole_message() {
+    let question = "Submission 7c1e2f4a is waiting in review on Hub. Finish it with the answers in \
+                    valency.toml? Edits made in the Hub wizard will be replaced.";
+    let err = CliError::ConfirmationNeeded(question.into());
+
+    assert_eq!(
+        err.json(),
+        json!({ "error": { "code": "confirmation_needed", "message": question } })
+    );
+    assert!(err.to_string().starts_with(question));
+    assert!(err.to_string().ends_with("pass --yes to answer yes."));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_short_wait_still_gets_past_an_upload_an_earlier_run_left() {
+    let dir = folder(&submission_pointer());
+    let hub = creates(FakeHub::default())
+        .discard_replies([Ok(())])
+        .submission_replies(states([AwaitingUpload]));
+    let deadline = Instant::now() + Duration::from_secs(5);
+
+    let outcome = submit(
+        &hub,
+        dir.path(),
+        &Script::default(),
+        std::future::pending(),
+        Some(deadline),
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        matches!(
+            outcome,
+            Outcome::Stopped {
+                why: Stop::WaitExpired,
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        calls_named(&hub, |c| matches!(c, Call::Discard(_))).len(),
+        1
+    );
+    assert_eq!(
+        calls_named(&hub, |c| matches!(c, Call::Upload { .. })).len(),
+        1
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_version_is_asked_once_per_run() {
+    let dir = folder(&work_pointer());
+    let hub = finishes(FakeHub::default())
+        .check_replies([Ok(())])
+        .upload_replies([Ok(())])
+        .work_replies([Ok(work(None))])
+        .create_replies([
+            Err(duplicate(
+                "own_submission",
+                Some((OTHER, "awaiting_upload")),
+                None,
+            )),
+            Ok(created()),
+        ])
+        .discard_replies([Ok(())])
+        .submission_replies(states(
+            std::iter::repeat_n(AwaitingUpload, 10).chain([ReadyToFinalize]),
+        ));
+    let ui = Script::answering([true]);
+
+    let outcome = run(&hub, &dir, &ui).await.unwrap();
+
+    assert_eq!(outcome, finalized(FinalizedBy::ThisRun));
+    assert_eq!(ui.asked.borrow().len(), 1);
+    assert_eq!(
+        calls_named(&hub, |c| matches!(
+            c,
+            Call::Create {
+                target: Some(_),
+                ..
+            }
+        ))
+        .len(),
+        2
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_wait_limit_returns_once_an_earlier_upload_arrives() {
+    let dir = folder(&submission_pointer());
+    let hub =
+        FakeHub::default().submission_replies(states([AwaitingUpload, AwaitingUpload, Processing]));
+    let ui = Script::default();
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(10);
+
+    let outcome = submit(
+        &hub,
+        dir.path(),
+        &ui,
+        std::future::pending(),
+        Some(deadline),
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        matches!(
+            outcome,
+            Outcome::Stopped {
+                why: Stop::WaitExpired,
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(start.elapsed(), Duration::from_secs(10));
+    assert!(calls_named(&hub, |c| matches!(c, Call::Discard(_))).is_empty());
+    assert_eq!(
+        ui.lines
+            .borrow()
+            .iter()
+            .filter(|l| *l == CHECKING_UPLOAD)
+            .count(),
+        1,
+        "{:?}",
+        ui.lines.borrow()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn declining_after_a_discard_shows_no_dead_link() {
+    let dir = folder(&format!(
+        "[hub]\nsubmission = \"{SUBMISSION}\"\nwork = \"{WORK}\"\n"
+    ));
+    let hub = FakeHub::default()
+        .discard_replies([Ok(())])
+        .submission_replies(states([AwaitingUpload]))
+        .work_replies([Ok(work(None))]);
+
+    let outcome = run(&hub, &dir, &Script::answering([false])).await.unwrap();
+
+    assert_eq!(outcome, Outcome::Declined { review_url: None });
+}

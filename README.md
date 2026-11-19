@@ -10,7 +10,8 @@ valency submit    submit the folder; run it again to finish a stopped submit
 
 The CLI is not usable yet. `valency check` lists the files `submit` will send and the archive's
 SHA-256, then asks Hub whether it accepts `valency.toml`; it exits 1 and names each field Hub
-refuses. `valency reference` lists what Hub accepts. Every other command answers
+refuses. `valency reference` lists what Hub accepts. `valency submit` works with a `valency.toml`
+written by hand (`tests/fixtures/answers/example.toml` shows one). Every other command answers
 `not implemented yet` and exits 1.
 
 `submit` sends the folder as a tar.gz. It leaves out hidden files (`.git/`, `.env`), anything
@@ -79,8 +80,14 @@ gh attestation verify valency-x86_64-pc-windows-msvc.zip --repo valency-oss/vale
 cd path/to/your-paper
 valency init      # answer the questions; writes valency.toml
 valency check     # see which files go in, and whether Hub accepts the answers
-valency submit    # upload; Hub emails you a link to review and approve the paper
+valency submit    # upload, wait for Hub's parse, save the answers; prints the link to publish
 ```
+
+`valency submit` ends with a finalized draft on Hub; you preview and publish it at the link it
+prints. If a run stops (Ctrl-C, `--wait`, a closed laptop), run `valency submit` again: it asks
+Hub where the submission stands and does only what is missing. It keeps its place in the `[hub]`
+table of `valency.toml`. Delete that table to submit the folder as a new paper. When the folder
+changes after a submission, the next run asks to submit it as a new version; `--yes` answers yes.
 
 ## Configuration
 
@@ -95,8 +102,8 @@ valency submit    # upload; Hub emails you a link to review and approve the pape
 | ---- | ------------------------------------------------------------------------- |
 | 0    | Done: finalized, nothing changed, or the check passed.                    |
 | 1    | Failed. With `--json`, `error.code` on stdout says why.                   |
-| 2    | Bad flags, or no terminal and no `--answers`.                             |
-| 75   | Stopped before the submission was finalized. Run the same command again. |
+| 2    | Bad flags, or a question with no terminal to ask it on: pass `--answers` or `--yes`. |
+| 75   | Stopped before the submission was finalized, by Ctrl-C, `--wait` or Hub's rate limit. Run the same command again. |
 | 141  | The program reading the output closed it early, as `head` does.           |
 
 ## Development

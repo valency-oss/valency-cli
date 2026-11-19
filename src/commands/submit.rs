@@ -1,0 +1,817 @@
+use std::cell::RefCell;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::time::Instant;
+use uuid::Uuid;
+
+use crate::answers::{Answers, HubPointer};
+use crate::archive::{self, Packed, Sha256};
+use crate::cli::CliError;
+use crate::commands::check::decimal_size;
+use crate::exit::Exit;
+use crate::hub::error::{ApiError, MatchRelationship};
+use crate::hub::{
+    DocumentState, Failure, HubApi, HubError, SubmissionId, SubmissionState, SubmissionStatus,
+    Work, WorkId,
+};
+use crate::output::outln;
+use crate::ui::Ui;
+use crate::valency_toml;
+
+const PARSING: &str = "Hub is parsing your paper (usually 30 to 90 seconds)…";
+const CHECKING_UPLOAD: &str = "Checking whether Hub got the upload an earlier run started…";
+const AGAIN: &str = "run `valency submit` again";
+const FIRST_POLL: Duration = Duration::from_secs(2);
+const LAST_POLL: Duration = Duration::from_secs(5);
+const UPLOAD_GRACE: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Remote {
+    Nothing,
+    Submission(SubmissionStatus),
+    Work(Work),
+    Gone(Gone),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gone {
+    Submission(SubmissionId),
+    Work(WorkId),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    Create { target: Option<WorkId> },
+    Discard(SubmissionId),
+    Wait(SubmissionId),
+    Finish(SubmissionId),
+    ConfirmThenFinish(SubmissionId),
+    ConfirmNewVersion { target: WorkId, title: String },
+    ConfirmNewPaper { title: String },
+    Done(Outcome),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    Finalized {
+        work: Option<WorkId>,
+        review_url: String,
+        document: Option<DocumentState>,
+        by: FinalizedBy,
+    },
+    Unchanged {
+        work: WorkId,
+        title: String,
+    },
+    Failed {
+        failure: Option<Failure>,
+        review_url: String,
+        during_review: bool,
+    },
+    Gone(Gone),
+    UnknownState {
+        review_url: String,
+    },
+    Stopped {
+        review_url: Option<String>,
+        why: Stop,
+    },
+    Declined {
+        review_url: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FinalizedBy {
+    ThisRun,
+    Earlier,
+    Wizard,
+    /// The answers were saved, then the wizard finalized before this run did.
+    WizardAfterSave,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stop {
+    Interrupted,
+    WaitExpired,
+    RateLimited,
+}
+
+pub fn next_step(remote: &Remote, archive_sha: &Sha256, ours: bool) -> Step {
+    use SubmissionState::*;
+    match remote {
+        Remote::Nothing => Step::Create { target: None },
+        Remote::Submission(s) => match s.state {
+            AwaitingUpload if ours => Step::Wait(s.id),
+            AwaitingUpload => Step::Discard(s.id),
+            Uploaded | Processing => Step::Wait(s.id),
+            ReadyToFinalize if ours => Step::Finish(s.id),
+            ReadyToFinalize => Step::ConfirmThenFinish(s.id),
+            Finalized => Step::Done(Outcome::Finalized {
+                work: s.work,
+                review_url: s.review_url.clone(),
+                document: s.document,
+                by: FinalizedBy::Earlier,
+            }),
+            Failed => Step::Done(Outcome::Failed {
+                failure: s.failure.clone(),
+                review_url: s.review_url.clone(),
+                during_review: false,
+            }),
+            Unknown => Step::Done(Outcome::UnknownState {
+                review_url: s.review_url.clone(),
+            }),
+        },
+        Remote::Work(w) if w.removed => Step::ConfirmNewPaper {
+            title: w.title.clone(),
+        },
+        Remote::Work(w) if w.raw_sha256.as_ref() == Some(archive_sha) => {
+            Step::Done(Outcome::Unchanged {
+                work: w.id,
+                title: w.title.clone(),
+            })
+        }
+        Remote::Work(w) => Step::ConfirmNewVersion {
+            target: w.id,
+            title: w.title.clone(),
+        },
+        Remote::Gone(gone) => Step::Done(Outcome::Gone(*gone)),
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Pointer {
+    submission: Option<SubmissionId>,
+    work: Option<WorkId>,
+}
+
+impl Pointer {
+    fn from_toml(hub: Option<&HubPointer>) -> Pointer {
+        hub.map_or_else(Pointer::default, |hub| Pointer {
+            submission: hub.submission.map(SubmissionId),
+            work: hub.work.map(WorkId),
+        })
+    }
+
+    fn to_toml(self) -> HubPointer {
+        HubPointer {
+            submission: self.submission.map(|s| s.0),
+            work: self.work.map(|w| w.0),
+        }
+    }
+}
+
+pub async fn submit(
+    hub: &impl HubApi,
+    root: &Path,
+    ui: &impl Ui,
+    interrupt: impl Future<Output = ()>,
+    wait_deadline: Option<Instant>,
+) -> Result<Outcome, CliError> {
+    let toml = root.join("valency.toml");
+    let answers = valency_toml::read(&toml)?;
+    let pointer = Pointer::from_toml(answers.hub.as_ref());
+    tokio::pin!(interrupt);
+    let folder = root.to_owned();
+    let packed = tokio::select! {
+        packed = tokio::task::spawn_blocking(move || archive::pack(&folder)) => {
+            packed.unwrap_or_else(|panic| std::panic::resume_unwind(panic.into_panic()))?
+        }
+        () = &mut interrupt => {
+            return Ok(Outcome::Stopped { review_url: None, why: Stop::Interrupted });
+        }
+    };
+    let run = Run {
+        hub,
+        ui,
+        toml,
+        answers: &answers,
+        packed: &packed,
+        pointer: RefCell::new(pointer),
+        review_url: RefCell::new(None),
+        wait_deadline,
+    };
+    let result = tokio::select! {
+        outcome = run.drive() => outcome,
+        () = &mut interrupt => Ok(run.stopped(Stop::Interrupted)),
+    };
+    ui.done_waiting();
+    match result {
+        Err(CliError::Hub(HubError::RateLimited { .. })) => Ok(run.stopped(Stop::RateLimited)),
+        result => result,
+    }
+}
+
+struct Run<'a, H, U> {
+    hub: &'a H,
+    ui: &'a U,
+    toml: PathBuf,
+    answers: &'a Answers,
+    packed: &'a Packed,
+    pointer: RefCell<Pointer>,
+    review_url: RefCell<Option<String>>,
+    wait_deadline: Option<Instant>,
+}
+
+#[derive(Default)]
+struct Turns {
+    ours: bool,
+    conflict_retried: bool,
+    duplicates: u8,
+    finish_conflicted: bool,
+    saved: bool,
+    finalized_here: bool,
+    /// Finalize's own answer, read in place of the next GET.
+    finalized: Option<SubmissionStatus>,
+    polls: u32,
+    uploaded_at: Option<Instant>,
+    stale_seen_at: Option<Instant>,
+    confirmed_version: Option<WorkId>,
+    continuing_shown: bool,
+}
+
+impl<H: HubApi, U: Ui> Run<'_, H, U> {
+    async fn drive(&self) -> Result<Outcome, CliError> {
+        let mut turns = Turns::default();
+        loop {
+            let remote = match turns.finalized.take() {
+                Some(status) => Remote::Submission(status),
+                None => match self.wait_deadline(&turns) {
+                    Some(at) => match tokio::time::timeout_at(at, self.read()).await {
+                        Ok(remote) => remote?,
+                        Err(_) => return Ok(self.stopped(Stop::WaitExpired)),
+                    },
+                    None => self.read().await?,
+                },
+            };
+            let step = next_step(&remote, &self.packed.sha256, turns.ours);
+            if !matches!(step, Step::Wait(_) | Step::Discard(_)) {
+                self.ui.done_waiting();
+            }
+            if !matches!(step, Step::Discard(_)) {
+                turns.stale_seen_at = None;
+            }
+            if matches!(&remote, Remote::Submission(s) if s.state != SubmissionState::AwaitingUpload)
+            {
+                turns.uploaded_at = None;
+            }
+            if let Remote::Submission(s) = &remote
+                && !turns.ours
+                && !turns.continuing_shown
+                && matches!(
+                    s.state,
+                    SubmissionState::Uploaded
+                        | SubmissionState::Processing
+                        | SubmissionState::ReadyToFinalize
+                )
+            {
+                turns.continuing_shown = true;
+                self.ui.say(&format!(
+                    "Continuing submission {} — {}",
+                    short(s.id.0),
+                    s.review_url
+                ));
+            }
+            match step {
+                Step::Done(outcome) => return self.settle(outcome, &turns),
+                Step::Create { target } => self.create(target, &mut turns).await?,
+                Step::Discard(id) => {
+                    let give_up_at =
+                        *turns.stale_seen_at.get_or_insert_with(Instant::now) + UPLOAD_GRACE;
+                    if Instant::now() >= give_up_at {
+                        self.discard(id, &mut turns).await?;
+                    } else {
+                        self.ui.waiting(CHECKING_UPLOAD);
+                        tokio::time::sleep_until(self.next_poll(&mut turns).min(give_up_at)).await;
+                    }
+                }
+                Step::Wait(_) => {
+                    if let Some(stopped) = self.pause(&mut turns, PARSING).await {
+                        return Ok(stopped);
+                    }
+                }
+                Step::Finish(id) => self.finish(id, &mut turns).await?,
+                Step::ConfirmThenFinish(id) => {
+                    let question = format!(
+                        "Submission {} is waiting in review on Hub. Finish it with the answers \
+                         in valency.toml? Edits made in the Hub wizard will be replaced.",
+                        short(id.0)
+                    );
+                    if !self.ui.confirm(&question).await? {
+                        return Ok(self.declined());
+                    }
+                    turns.ours = true;
+                    self.finish(id, &mut turns).await?;
+                }
+                Step::ConfirmNewVersion { target, .. }
+                    if turns.confirmed_version == Some(target) =>
+                {
+                    self.create(Some(target), &mut turns).await?;
+                }
+                Step::ConfirmNewVersion { target, title } => {
+                    let question = format!(
+                        "This folder changed since \"{title}\" was last submitted. \
+                         Submit it as a new version of \"{title}\"?"
+                    );
+                    if !self.ui.confirm(&question).await? {
+                        return Ok(self.declined());
+                    }
+                    turns.confirmed_version = Some(target);
+                    self.create(Some(target), &mut turns).await?;
+                }
+                Step::ConfirmNewPaper { title } => {
+                    let question = format!(
+                        "\"{title}\" was removed from Hub. Submit this folder again as a new paper?"
+                    );
+                    if !self.ui.confirm(&question).await? {
+                        return Ok(self.declined());
+                    }
+                    self.set_pointer(Pointer::default())?;
+                    self.create(None, &mut turns).await?;
+                }
+            }
+        }
+    }
+
+    async fn read(&self) -> Result<Remote, CliError> {
+        let pointer = *self.pointer.borrow();
+        if let Some(id) = pointer.submission {
+            return match self.hub.submission(id).await {
+                Ok(status) => {
+                    *self.review_url.borrow_mut() = Some(status.review_url.clone());
+                    Ok(Remote::Submission(status))
+                }
+                Err(err) if not_found(&err) => Ok(Remote::Gone(Gone::Submission(id))),
+                Err(err) => Err(err.into()),
+            };
+        }
+        if let Some(id) = pointer.work {
+            return match self.hub.work(id).await {
+                Ok(work) => Ok(Remote::Work(work)),
+                Err(err) if not_found(&err) => Ok(Remote::Gone(Gone::Work(id))),
+                Err(err) => Err(err.into()),
+            };
+        }
+        Ok(Remote::Nothing)
+    }
+
+    async fn create(&self, target: Option<WorkId>, turns: &mut Turns) -> Result<(), CliError> {
+        self.hub.check(self.answers, target).await?;
+        let created = match self.hub.create_submission(self.packed, target).await {
+            Ok(created) => created,
+            Err(HubError::Api(err)) if err.code == "duplicate_file" => {
+                turns.duplicates += 1;
+                return self.adopt_duplicate(err, target, turns.duplicates);
+            }
+            Err(err) => return Err(err.into()),
+        };
+        self.set_pointer(Pointer {
+            submission: Some(created.id),
+            work: target,
+        })?;
+        let status = self.hub.submission(created.id).await?;
+        *self.review_url.borrow_mut() = Some(status.review_url.clone());
+        self.ui.say(&format!(
+            "Created submission {} — {}",
+            short(created.id.0),
+            status.review_url
+        ));
+        self.ui.say(&format!(
+            "Uploading {}",
+            decimal_size(self.packed.bytes.len() as u64)
+        ));
+        self.hub
+            .upload(&created.upload, self.packed)
+            .await
+            .map_err(|err| CliError::Upload {
+                err,
+                review_url: status.review_url,
+            })?;
+        turns.ours = true;
+        turns.uploaded_at = Some(Instant::now());
+        Ok(())
+    }
+
+    /// A targeted create adopts only a submission still waiting for its upload, which the
+    /// next turns discard: the match doesn't say which work a later one is a version of.
+    fn adopt_duplicate(
+        &self,
+        err: Box<ApiError>,
+        target: Option<WorkId>,
+        seen: u8,
+    ) -> Result<(), CliError> {
+        let refused = |err| Err(CliError::Hub(HubError::Api(err)));
+        let Some(found) = err.duplicate.clone() else {
+            return refused(err);
+        };
+        let current = *self.pointer.borrow();
+        match (found.relationship, found.submission, found.work) {
+            (MatchRelationship::OwnSubmission, Some((id, state)), _)
+                if seen == 1 && (target.is_none() || state == SubmissionState::AwaitingUpload) =>
+            {
+                self.ui.say(&format!(
+                    "Hub already has this archive as your submission {}.",
+                    short(id.0)
+                ));
+                self.set_pointer(Pointer {
+                    submission: Some(id),
+                    ..current
+                })
+            }
+            (MatchRelationship::SameAsCurrentVersion, _, Some((work, _))) if seen == 1 => self
+                .set_pointer(Pointer {
+                    submission: None,
+                    work: Some(work),
+                }),
+            (MatchRelationship::OwnWork, _, Some((work, _))) => {
+                if current.work.is_none() {
+                    self.set_pointer(Pointer {
+                        submission: None,
+                        work: Some(work),
+                    })?;
+                }
+                refused(err)
+            }
+            _ => refused(err),
+        }
+    }
+
+    /// `[hub]` lets go of the submission before the DELETE, so a run stopped in between leaves
+    /// an orphan that `duplicate_file` hands back, not a pointer to a discarded submission.
+    async fn discard(&self, id: SubmissionId, turns: &mut Turns) -> Result<(), CliError> {
+        let work = self.pointer.borrow().work;
+        self.set_pointer(Pointer {
+            submission: None,
+            work,
+        })?;
+        turns.stale_seen_at = None;
+        let review_url = self.review_url.borrow_mut().take();
+        match self.hub.discard(id).await {
+            Ok(()) => {}
+            Err(err) if not_found(&err) => {}
+            Err(err) if moved_on(&err) && !turns.conflict_retried => {
+                turns.conflict_retried = true;
+                *self.review_url.borrow_mut() = review_url;
+                return self.set_pointer(Pointer {
+                    submission: Some(id),
+                    work,
+                });
+            }
+            Err(err) => return Err(err.into()),
+        }
+        self.ui.say(&format!(
+            "Discarded submission {}, which an earlier run left waiting for its upload.",
+            short(id.0)
+        ));
+        Ok(())
+    }
+
+    /// Sleeps one poll interval, or until `--wait` ends, whichever comes first.
+    async fn pause(&self, turns: &mut Turns, line: &str) -> Option<Outcome> {
+        let next = self.next_poll(turns);
+        match self.wait_deadline(turns) {
+            Some(at) if at <= next => {
+                tokio::time::sleep_until(at).await;
+                Some(self.stopped(Stop::WaitExpired))
+            }
+            _ => {
+                self.ui.waiting(line);
+                tokio::time::sleep_until(next).await;
+                None
+            }
+        }
+    }
+
+    fn next_poll(&self, turns: &mut Turns) -> Instant {
+        let poll = (FIRST_POLL + Duration::from_secs(turns.polls.into())).min(LAST_POLL);
+        turns.polls += 1;
+        Instant::now() + poll
+    }
+
+    /// `--wait`, held open up to 30 s after this run's upload until Hub has it. Stopping
+    /// sooner would leave an `AWAITING_UPLOAD` that the next run waits out and discards. While
+    /// an earlier run's upload is checked, there is none: that check ends on its own after 30 s,
+    /// and a shorter `--wait` would stop every run before it.
+    fn wait_deadline(&self, turns: &Turns) -> Option<Instant> {
+        if turns.stale_seen_at.is_some() {
+            return None;
+        }
+        match (self.wait_deadline, turns.uploaded_at) {
+            (Some(at), Some(uploaded)) => Some(at.max(uploaded + UPLOAD_GRACE)),
+            (at, _) => at,
+        }
+    }
+
+    async fn finish(&self, id: SubmissionId, turns: &mut Turns) -> Result<(), CliError> {
+        let finalized = async {
+            let (metadata, etag) = self.hub.metadata(id).await?;
+            self.hub
+                .save_metadata(id, &metadata.with_answers(self.answers), &etag)
+                .await?;
+            self.ui.say("Saved your answers");
+            turns.saved = true;
+            self.hub.finalize(id, self.answers).await
+        }
+        .await;
+        match finalized {
+            Ok(status) => {
+                turns.finalized_here = true;
+                turns.finalized = Some(status);
+            }
+            Err(err) if moved_on(&err) && !turns.conflict_retried => {
+                turns.conflict_retried = true;
+                turns.finish_conflicted = true;
+            }
+            Err(err) => return Err(err.into()),
+        }
+        Ok(())
+    }
+
+    fn settle(&self, outcome: Outcome, turns: &Turns) -> Result<Outcome, CliError> {
+        let pointer = *self.pointer.borrow();
+        let outcome = match outcome {
+            Outcome::Finalized {
+                work,
+                review_url,
+                document,
+                ..
+            } => {
+                if work.is_some() {
+                    self.set_pointer(Pointer {
+                        submission: None,
+                        work,
+                    })?;
+                }
+                let by = match (turns.finalized_here, turns.finish_conflicted, turns.saved) {
+                    (true, _, _) => FinalizedBy::ThisRun,
+                    (false, true, true) => FinalizedBy::WizardAfterSave,
+                    (false, true, false) => FinalizedBy::Wizard,
+                    (false, false, _) => FinalizedBy::Earlier,
+                };
+                Outcome::Finalized {
+                    work,
+                    review_url,
+                    document,
+                    by,
+                }
+            }
+            Outcome::Failed {
+                failure,
+                review_url,
+                ..
+            } => {
+                self.set_pointer(Pointer {
+                    submission: None,
+                    ..pointer
+                })?;
+                Outcome::Failed {
+                    failure,
+                    review_url,
+                    during_review: turns.finish_conflicted,
+                }
+            }
+            other => other,
+        };
+        Ok(outcome)
+    }
+
+    fn set_pointer(&self, pointer: Pointer) -> Result<(), CliError> {
+        if *self.pointer.borrow() == pointer {
+            return Ok(());
+        }
+        valency_toml::set_hub(&self.toml, &pointer.to_toml()).map_err(|source| {
+            CliError::TomlWrite {
+                path: self.toml.clone(),
+                source,
+            }
+        })?;
+        *self.pointer.borrow_mut() = pointer;
+        Ok(())
+    }
+
+    fn stopped(&self, why: Stop) -> Outcome {
+        self.ui.done_waiting();
+        Outcome::Stopped {
+            review_url: self.review_url.borrow().clone(),
+            why,
+        }
+    }
+
+    fn declined(&self) -> Outcome {
+        Outcome::Declined {
+            review_url: self.review_url.borrow().clone(),
+        }
+    }
+}
+
+fn not_found(err: &HubError) -> bool {
+    matches!(err, HubError::Api(api) if api.status == 404 && api.code == "not_found")
+}
+
+fn moved_on(err: &HubError) -> bool {
+    matches!(err, HubError::Api(api)
+        if api.status == 409 && matches!(api.code.as_str(), "wrong_status" | "etag_stale" | "conflict"))
+}
+
+fn short(id: Uuid) -> String {
+    id.simple().to_string()[..8].to_owned()
+}
+
+impl Outcome {
+    fn lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        match self {
+            Outcome::Finalized {
+                review_url,
+                document,
+                by,
+                ..
+            } => {
+                lines.push(match by {
+                    FinalizedBy::ThisRun => {
+                        format!("Finalized. Preview and publish it on Hub: {review_url}")
+                    }
+                    FinalizedBy::Earlier => {
+                        format!("Already finalized. Preview and publish it on Hub: {review_url}")
+                    }
+                    FinalizedBy::Wizard => format!(
+                        "It was finalized in the Hub wizard while this run was saving, so the \
+                         answers in valency.toml weren't applied. Preview and publish it on \
+                         Hub: {review_url}"
+                    ),
+                    FinalizedBy::WizardAfterSave => format!(
+                        "Your answers were saved, but it was finalized in the Hub wizard before \
+                         this run could finalize it, so the AI use and ancillary answers in \
+                         valency.toml weren't sent. Preview and publish it on Hub: {review_url}"
+                    ),
+                });
+                if *document == Some(DocumentState::Processing) {
+                    lines.push(
+                        "The full render is still running; the preview appears at the same link \
+                         when it's done."
+                            .into(),
+                    );
+                }
+            }
+            Outcome::Unchanged { title, .. } => {
+                lines.push(format!(
+                    "Nothing changed since the version of \"{title}\" on Hub."
+                ));
+            }
+            Outcome::Failed {
+                failure,
+                review_url,
+                during_review,
+            } => {
+                let code = failure.as_ref().map_or("unknown", |f| f.code.as_str());
+                let when = if *during_review {
+                    "Hub's detailed parse failed while the submission was in review"
+                } else {
+                    "Hub couldn't process the submission"
+                };
+                lines.push(format!("{when} ({code}): {review_url}"));
+                lines.push(match failure.as_ref().map(|f| f.disposition) {
+                    Some(crate::hub::Disposition::Retry) => {
+                        format!("Hub's side failed. To try again, {AGAIN}.")
+                    }
+                    Some(crate::hub::Disposition::Rejected) => {
+                        "Hub refused this paper. The link above says why.".into()
+                    }
+                    _ => format!("Fix the paper, then {AGAIN}."),
+                });
+            }
+            Outcome::Gone(gone) => {
+                let (what, fix) = match gone {
+                    Gone::Submission(id) => (
+                        format!("submission {id}"),
+                        "To submit this folder again, delete `submission` from [hub] in valency.toml.",
+                    ),
+                    Gone::Work(id) => (
+                        format!("work {id}"),
+                        "To submit this folder as a new paper, delete [hub] from valency.toml.",
+                    ),
+                };
+                lines.push(format!(
+                    "Hub has no {what} for this token. It was discarded, or [hub] in \
+                     valency.toml is from another Hub or account (check VALENCY_HUB_URL and \
+                     VALENCY_TOKEN)."
+                ));
+                lines.push(fix.into());
+            }
+            Outcome::UnknownState { review_url } => lines.push(format!(
+                "Hub reports a state this version of the CLI doesn't know. \
+                 See it on Hub: {review_url}"
+            )),
+            Outcome::Stopped { review_url, why } => {
+                lines.push(match why {
+                    Stop::Interrupted => format!("Stopped. To finish, {AGAIN}."),
+                    Stop::WaitExpired => {
+                        format!(
+                            "Stopped at the --wait limit; Hub is still working. To finish, {AGAIN}."
+                        )
+                    }
+                    Stop::RateLimited => "Hub is rate limiting requests; run it again".into(),
+                });
+                if let Some(url) = review_url {
+                    lines.push(format!("The submission: {url}"));
+                }
+            }
+            Outcome::Declined { review_url } => {
+                lines.push("Left it as it is on Hub.".into());
+                if let Some(url) = review_url {
+                    lines.push(format!("The submission: {url}"));
+                }
+            }
+        }
+        lines
+    }
+
+    pub fn json(&self) -> Value {
+        match self {
+            Outcome::Finalized {
+                work,
+                review_url,
+                document,
+                by,
+            } => json!({
+                "status": "finalized",
+                "review_url": review_url,
+                "work_id": work.map(|w| w.to_string()),
+                "finalized_by": match by {
+                    FinalizedBy::ThisRun => "this_run",
+                    FinalizedBy::Earlier => "earlier",
+                    FinalizedBy::Wizard => "wizard",
+                    FinalizedBy::WizardAfterSave => "wizard_after_save",
+                },
+                "document": document.map(|d| match d {
+                    DocumentState::Processing => "processing",
+                    DocumentState::Ready => "ready",
+                    DocumentState::Failed => "failed",
+                    DocumentState::Unknown => "unknown",
+                }),
+            }),
+            Outcome::Unchanged { work, title } => json!({
+                "status": "unchanged",
+                "work_id": work.to_string(),
+                "title": title,
+            }),
+            Outcome::Failed {
+                failure,
+                review_url,
+                ..
+            } => json!({
+                "status": "failed",
+                "review_url": review_url,
+                "failure": failure.as_ref().map(|f| json!({
+                    "code": f.code,
+                    "disposition": match f.disposition {
+                        crate::hub::Disposition::Retry => "retry",
+                        crate::hub::Disposition::FixAndResubmit => "fix_and_resubmit",
+                        crate::hub::Disposition::Rejected => "rejected",
+                        crate::hub::Disposition::Unknown => "unknown",
+                    },
+                })),
+            }),
+            Outcome::Gone(_) => json!({ "error": {
+                "code": "hub_pointer_not_found",
+                "message": self.lines().join(" "),
+            }}),
+            Outcome::Stopped { review_url, why } => json!({
+                "status": "incomplete",
+                "review_url": review_url,
+                "next": AGAIN,
+                "reason": match why {
+                    Stop::Interrupted => "interrupted",
+                    Stop::WaitExpired => "wait_expired",
+                    Stop::RateLimited => "rate_limited",
+                },
+            }),
+            Outcome::UnknownState { review_url } => json!({ "error": {
+                "code": "submission_state_unknown",
+                "message": self.lines().join(" "),
+                "review_url": review_url,
+            }}),
+            Outcome::Declined { review_url } => json!({ "error": {
+                "code": "declined",
+                "message": self.lines().join(" "),
+                "review_url": review_url,
+            }}),
+        }
+    }
+}
+
+pub fn report(outcome: &Outcome, ui: &impl Ui, json: bool) -> Exit {
+    for line in outcome.lines() {
+        ui.say(&line);
+    }
+    if json {
+        outln!("{}", outcome.json());
+    }
+    Exit::from(outcome)
+}
+
+#[cfg(test)]
+mod tests;

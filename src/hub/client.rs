@@ -1,11 +1,13 @@
 use std::fmt;
 use std::time::Duration;
 
-use reqwest::header::IF_MATCH;
+use reqwest::header::{HeaderMap, IF_MATCH, RETRY_AFTER};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Method, RequestBuilder, Response};
 use serde::de::DeserializeOwned;
 use url::Url;
+
+use tokio::time::Instant;
 
 use super::error::{chain, snippet};
 use super::{convert, wire, *};
@@ -18,6 +20,24 @@ pub struct Hub {
     http: reqwest::Client,
     base: Url,
     token: Token,
+    rate_limit: RateLimitWait,
+}
+
+/// Cloudflare limits `/api/*` per IP over 10 s windows, so a minute is several windows.
+struct RateLimitWait {
+    budget: Duration,
+    first_backoff: Duration,
+    max_backoff: Duration,
+}
+
+impl Default for RateLimitWait {
+    fn default() -> Self {
+        RateLimitWait {
+            budget: Duration::from_secs(60),
+            first_backoff: Duration::from_secs(1),
+            max_backoff: Duration::from_secs(10),
+        }
+    }
 }
 
 pub struct Token(String);
@@ -74,7 +94,12 @@ impl Hub {
             }))
             .build()
             .map_err(|e| CliError::Hub(HubError::Network(chain(&e))))?;
-        Ok(Hub { http, base, token })
+        Ok(Hub {
+            http,
+            base,
+            token,
+            rate_limit: RateLimitWait::default(),
+        })
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
@@ -85,7 +110,36 @@ impl Hub {
         self.http.request(method, url).bearer_auth(&self.token.0)
     }
 
-    async fn send(&self, request: RequestBuilder) -> Result<Response, HubError> {
+    /// A 429 is refused before Hub acts on the request, so sending it again is safe for every
+    /// method.
+    async fn send(&self, mut request: RequestBuilder) -> Result<Response, HubError> {
+        let limits = &self.rate_limit;
+        let mut first_refused = None;
+        let mut backoff = limits.first_backoff;
+        loop {
+            let again = request.try_clone();
+            let result = self.send_once(request).await;
+            let Err(HubError::RateLimited { retry_after }) = &result else {
+                return result;
+            };
+            let pause = retry_after.map_or(backoff, |after| after.max(backoff));
+            let (Some(next), true) = (
+                again,
+                in_budget(
+                    *first_refused.get_or_insert_with(Instant::now),
+                    pause,
+                    limits.budget,
+                ),
+            ) else {
+                return result;
+            };
+            tokio::time::sleep(pause).await;
+            backoff = (backoff * 2).min(limits.max_backoff);
+            request = next;
+        }
+    }
+
+    async fn send_once(&self, request: RequestBuilder) -> Result<Response, HubError> {
         let response = request
             .send()
             .await
@@ -94,11 +148,12 @@ impl Hub {
         if status.is_success() {
             return Ok(response);
         }
+        let retry_after = retry_after(response.headers(), jiff::Timestamp::now());
         let body = response
             .bytes()
             .await
             .map_err(|e| HubError::Network(chain(&e)))?;
-        Err(HubError::from_response(status.as_u16(), &body))
+        Err(HubError::from_response(status.as_u16(), &body, retry_after))
     }
 
     async fn read<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T, HubError> {
@@ -113,6 +168,22 @@ impl Hub {
             detail: format!("{e}, in {}", snippet(&body)),
         })
     }
+}
+
+/// The budget runs on the clock from the first 429, so slow answers spend it as well as waits.
+fn in_budget(first_refused: Instant, pause: Duration, budget: Duration) -> bool {
+    first_refused.elapsed().saturating_add(pause) <= budget
+}
+
+fn retry_after(headers: &HeaderMap, now: jiff::Timestamp) -> Option<Duration> {
+    let value = headers.get(RETRY_AFTER)?.to_str().ok()?.trim();
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let at = jiff::fmt::rfc2822::DateTimeParser::new()
+        .parse_timestamp(value)
+        .ok()?;
+    Some(Duration::try_from(at.duration_since(now)).unwrap_or(Duration::ZERO))
 }
 
 fn may_carry_token(url: &Url) -> bool {
@@ -659,6 +730,162 @@ mod tests {
             .await;
 
         hub(&server).check(&answers(), None).await.unwrap();
+    }
+
+    fn limited(retry_after: Option<&str>) -> ResponseTemplate {
+        let reply = ResponseTemplate::new(429).set_body_json(json!({ "error": "rate limited" }));
+        match retry_after {
+            Some(value) => reply.insert_header("retry-after", value),
+            None => reply,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rate_limited_request_is_sent_again_after_retry_after() {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/cli/v1/check"))
+            .respond_with(limited(Some("0")))
+            .up_to_n_times(2)
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/cli/v1/check"))
+            .and(body_partial_json(
+                json!({ "answers": { "license": "CC-BY-4.0" } }),
+            ))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let mut hub = hub(&server);
+        hub.rate_limit.first_backoff = Duration::from_millis(1);
+
+        hub.check(&answers(), None).await.unwrap();
+
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn without_retry_after_the_wait_backs_off_until_the_budget_runs_out() {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/cli/v1/whoami"))
+            .respond_with(limited(None))
+            .mount(&server)
+            .await;
+        let mut hub = hub(&server);
+        hub.rate_limit.first_backoff = Duration::from_millis(10);
+        hub.rate_limit.budget = Duration::from_millis(110);
+
+        let err = hub.whoami().await.unwrap_err();
+
+        assert!(
+            matches!(err, HubError::RateLimited { retry_after: None }),
+            "{err:?}"
+        );
+        assert!(server.received_requests().await.unwrap().len() > 1);
+        assert_eq!(err.code(), "rate_limited");
+        assert_eq!(
+            err.to_string(),
+            "Hub is rate limiting requests; run it again"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_retry_after_of_zero_still_spends_the_budget() {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/cli/v1/whoami"))
+            .respond_with(limited(Some("0")))
+            .mount(&server)
+            .await;
+        let mut hub = hub(&server);
+        hub.rate_limit.first_backoff = Duration::from_millis(10);
+        hub.rate_limit.budget = Duration::from_millis(110);
+
+        let err = hub.whoami().await.unwrap_err();
+
+        assert!(matches!(err, HubError::RateLimited { .. }), "{err:?}");
+        assert!(server.received_requests().await.unwrap().len() > 1);
+    }
+
+    #[tokio::test]
+    async fn hubs_own_rate_limited_code_reads_the_same_way() {
+        let server = MockServer::start().await;
+        let body = json!({ "error": { "code": "rate_limited", "message": "Slow down." } });
+        Mock::given(path("/api/cli/v1/reference"))
+            .respond_with(
+                ResponseTemplate::new(429)
+                    .set_body_json(&body)
+                    .insert_header("retry-after", "3600"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/cli/v1/whoami"))
+            .respond_with(ResponseTemplate::new(503).set_body_json(&body))
+            .mount(&server)
+            .await;
+        let mut hub = hub(&server);
+        hub.rate_limit.budget = Duration::ZERO;
+
+        for err in [
+            hub.reference().await.unwrap_err(),
+            hub.whoami().await.unwrap_err(),
+        ] {
+            assert!(matches!(err, HubError::RateLimited { .. }), "{err:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_error_whose_error_is_a_string_shows_the_string() {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/cli/v1/whoami"))
+            .respond_with(
+                ResponseTemplate::new(403).set_body_json(json!({ "error": "forbidden by policy" })),
+            )
+            .mount(&server)
+            .await;
+
+        let err = hub(&server).whoami().await.unwrap_err();
+
+        assert_eq!(err.code(), "hub_response_invalid");
+        assert_eq!(
+            err.to_string(),
+            "Hub answered HTTP 403, and this CLI couldn't read the answer: forbidden by policy"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_budget_counts_time_since_the_first_429() {
+        let budget = Duration::from_secs(60);
+        let first = Instant::now();
+        assert!(in_budget(first, Duration::from_secs(60), budget));
+        tokio::time::advance(Duration::from_secs(50)).await;
+        assert!(in_budget(first, Duration::from_secs(10), budget));
+        assert!(!in_budget(first, Duration::from_secs(11), budget));
+    }
+
+    #[test]
+    fn retry_after_is_seconds_or_an_http_date() {
+        let now: jiff::Timestamp = "2026-11-19T12:00:00Z".parse().unwrap();
+        let headers = |value: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(RETRY_AFTER, value.parse().unwrap());
+            headers
+        };
+
+        assert_eq!(
+            retry_after(&headers("7"), now),
+            Some(Duration::from_secs(7))
+        );
+        assert_eq!(
+            retry_after(&headers("Thu, 19 Nov 2026 12:00:09 GMT"), now),
+            Some(Duration::from_secs(9))
+        );
+        assert_eq!(
+            retry_after(&headers("Thu, 19 Nov 2026 11:59:00 GMT"), now),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(retry_after(&headers("soon"), now), None);
+        assert_eq!(retry_after(&HeaderMap::new(), now), None);
     }
 
     #[test]

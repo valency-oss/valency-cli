@@ -56,8 +56,14 @@ impl Metadata {
                 answers.authors.iter().map(author).collect();
             set("authors", to_json(&authors));
         }
-        let mut fields = match self.json.get("fields") {
-            Some(Value::Object(fields)) => fields.clone(),
+        // Hub sends `fields_without_primary` instead of `fields` when it holds secondary
+        // fields or topics but no primary. The answers always have a primary, so the PATCH
+        // sends `fields`, which wins over `fields_without_primary`, and keeps those lists.
+        let mut fields = match (
+            self.json.get("fields"),
+            self.json.get("fields_without_primary"),
+        ) {
+            (Some(Value::Object(fields)), _) | (_, Some(Value::Object(fields))) => fields.clone(),
             _ => Map::new(),
         };
         fields.insert("primary".into(), answers.fields.primary.as_str().into());
@@ -569,6 +575,34 @@ mod tests {
         );
         assert_eq!(patched["added_by_a_newer_hub"], json!({ "kept": true }));
         assert_eq!(patched["license"], "CC-BY-4.0");
+    }
+
+    #[test]
+    fn fields_saved_without_a_primary_keep_their_lists() {
+        let read = json!({
+            "metadata": {
+                "title": "Parsed title",
+                "authors": [],
+                "fields": null,
+                "fields_without_primary": { "secondary": ["climatology"], "topics": ["ocean-heat-content"] },
+            },
+            "etag": "\"e1\"",
+            "authors_read_only": false,
+        });
+        let mut answers = answers();
+        answers.fields.secondary.clear();
+        answers.fields.topics.clear();
+
+        let patched = Metadata::from_read(read)
+            .unwrap()
+            .0
+            .with_answers(&answers)
+            .json();
+
+        assert_eq!(
+            patched["fields"],
+            json!({ "primary": "oceanography", "secondary": ["climatology"], "topics": ["ocean-heat-content"] })
+        );
     }
 
     #[test]

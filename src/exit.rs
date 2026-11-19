@@ -1,6 +1,8 @@
 use std::process::ExitCode;
 
 use crate::cli::CliError;
+use crate::commands::submit::Outcome;
+use crate::hub::HubError;
 
 /// The process exit code. Only `Incomplete` means "run the same command again"; every other
 /// failure exits `Error` and names its reason in the error code.
@@ -26,6 +28,8 @@ impl From<Exit> for ExitCode {
 impl From<&CliError> for Exit {
     fn from(err: &CliError) -> Self {
         match err {
+            CliError::Hub(HubError::RateLimited { .. }) => Exit::Incomplete,
+            CliError::ConfirmationNeeded(_) => Exit::Usage,
             CliError::NotImplemented(_)
             | CliError::Pack(_)
             | CliError::TokenMissing
@@ -33,7 +37,22 @@ impl From<&CliError> for Exit {
             | CliError::HubUrlInvalid(_)
             | CliError::Hub(_)
             | CliError::ValencyTomlMissing
-            | CliError::ValencyToml(_) => Exit::Error,
+            | CliError::ValencyToml(_)
+            | CliError::TomlWrite { .. }
+            | CliError::Upload { .. } => Exit::Error,
+        }
+    }
+}
+
+impl From<&Outcome> for Exit {
+    fn from(outcome: &Outcome) -> Self {
+        match outcome {
+            Outcome::Finalized { .. } | Outcome::Unchanged { .. } => Exit::Ok,
+            Outcome::Stopped { .. } => Exit::Incomplete,
+            Outcome::Failed { .. }
+            | Outcome::Gone(_)
+            | Outcome::UnknownState { .. }
+            | Outcome::Declined { .. } => Exit::Error,
         }
     }
 }
