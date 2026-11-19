@@ -135,7 +135,6 @@ fn install_again_replaces_the_installed_skill() {
     assert_eq!(fs::read_to_string(other).unwrap(), "another skill");
 }
 
-#[cfg(unix)]
 #[test]
 fn install_replaces_a_symlinked_skill_folder_without_emptying_its_target() {
     let project = tempfile::tempdir().unwrap();
@@ -147,7 +146,10 @@ fn install_replaces_a_symlinked_skill_folder_without_emptying_its_target() {
     .unwrap();
     let skills = project.path().join(".claude/skills");
     fs::create_dir_all(&skills).unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(elsewhere.path(), skills.join("valency")).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(elsewhere.path(), skills.join("valency")).unwrap();
 
     valency(project.path(), project.path())
         .args(["skill", "install"])

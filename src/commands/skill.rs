@@ -93,7 +93,7 @@ pub fn install(scope: Scope, json: bool) -> Result<(), CliError> {
 fn replace_with_skill(target: &Path) -> io::Result<()> {
     match fs::symlink_metadata(target) {
         Ok(meta) if meta.is_dir() => fs::remove_dir_all(target)?,
-        Ok(_) => fs::remove_file(target)?,
+        Ok(_) => fs::remove_file(target).or_else(|_| fs::remove_dir(target))?,
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
         Err(err) => return Err(err),
     }

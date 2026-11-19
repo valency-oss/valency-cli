@@ -20,10 +20,12 @@ draft on Hub. Nothing you run publishes it.
   that print the environment (`env`, `printenv`, `set`, `echo $VALENCY_TOKEN`), and don't read
   shell profiles. If a command reports `cli_token_missing` or `cli_token_invalid`, tell the
   researcher the fix from [references/errors.md](references/errors.md) and wait for them.
-- **Ask before anything writes.** `valency init`, `valency submit` and `valency skill install`
-  write files or send the paper to Hub. Run them only after the researcher has told you, in this
-  conversation, the license, the authors and how AI was used, and has confirmed the attestation.
-  Never choose an answer for them. `valency reference`, `valency authors draft` and
+- **Ask before anything writes.** `valency init` and `valency submit` write `valency.toml` or
+  send the paper to Hub. Run them only after the researcher has told you, in this conversation,
+  the license, the authors and how AI was used, and has confirmed the attestation. When
+  `valency.toml` already exists, the researcher's confirmation that its answers still hold is
+  enough. Never choose an answer for them. Run `valency skill install` only when the researcher
+  agrees to add the skill's folders. `valency reference`, `valency authors draft` and
   `valency check` only read, so you can run them first.
 - **Only `valency init` writes `valency.toml`.** Don't edit it yourself. To change an answer, run
   `valency init` again with new answers. Never delete its `[hub]` table: that table links the
