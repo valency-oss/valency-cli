@@ -78,6 +78,9 @@ Every command exits with one of four codes:
    3. The primary field, any secondary fields, up to five topics, and keywords.
    4. How AI contributed: which tools, and in which credit roles. "None" is a valid answer. If you
       helped with this paper earlier, say so, and let the researcher decide how to record it.
+      Each tool is one of the templates in `reference`. When the researcher names a tool without
+      its model, such as "Claude", ask which model it was. Use the template named "Other" only
+      when they don't know.
    5. Code, data or formal proofs that go with the paper: their links.
    6. For a new version only: notes on what changed.
    7. The attestation, word for word: "I am an author of this work or am authorized to submit it
