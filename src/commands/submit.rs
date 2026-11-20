@@ -747,7 +747,7 @@ impl Outcome {
                 Some(error) => error,
                 None => &mut json,
             };
-            next.fill_missing(object.as_object_mut().expect("an outcome is an object"));
+            next.add_to(object.as_object_mut().expect("an outcome is an object"));
         }
         json
     }

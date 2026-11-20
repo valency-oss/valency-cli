@@ -100,7 +100,7 @@ impl HubError {
     pub fn json(&self) -> Value {
         let mut json = self.bare_json();
         if let Some(error) = json["error"].as_object_mut() {
-            self.next().fill_missing(error);
+            self.next().add_to(error);
         }
         json
     }

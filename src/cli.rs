@@ -22,7 +22,7 @@ Exit codes:
   1    Failed. The error's code says why.
   2    A usage error: a bad flag, or a question valency can't ask without a terminal
        (not_a_terminal, valency_toml_exists, confirmation_needed).
-  75   Not finished. Run the same command again; it continues where it stopped.
+  75   Not finished. Run the same command again; submit picks up where it stopped.
   141  The program reading the output closed the pipe early, as head does. The command
        stopped there.
 
@@ -49,13 +49,14 @@ fn with_rate_limit_exit(what: &str, exit_2: Option<&str>) -> String {
 fn init_help() -> String {
     with_rate_limit_exit(
         "Writes valency.toml, and adds its authors to your author book.\n\
-         Sends the answers to Hub, which checks them before valency.toml is written. At a terminal,\n\
-         it also sends the start of each .tex file to Hub to draft the author list. When Hub refuses\n\
-         answers given at a terminal, it saves them in .valency-answers.json in this folder; init\n\
-         --answers on that file removes it once valency.toml is written.",
+         Sends the answers to Hub, which checks them before valency.toml is written.\n\
+         Without --answers, it asks the questions at a terminal. It first sends Hub the start of each\n\
+         .tex file (the first 64 KiB of up to 16 files) to draft the author list. When Hub refuses\n\
+         those answers, it saves them in .valency-answers.json in this folder; init --answers on\n\
+         that file removes it once valency.toml is written.",
         Some(
-            "Exit 2: no terminal and no --answers (not_a_terminal), or valency.toml exists and \
-             --yes\nis missing (valency_toml_exists).",
+            "Exit 2: no terminal and no --answers (not_a_terminal), or valency.toml exists with no \
+             --yes\nand no terminal to ask on (valency_toml_exists).",
         ),
     )
 }
@@ -78,8 +79,8 @@ results carry next, retry and who beside status.
 Exit 2: submit needs a yes, with no terminal and no --yes (confirmation_needed). The question
 is the error's message.
 Exit 75: stopped before it finished, at the --wait limit, on Ctrl-C, or because Hub is rate
-limiting requests. Run the same command again; it continues where it stopped and never sends
-the paper twice.";
+limiting requests. Run the same command again: it asks Hub where the submission stands and
+does only what is left.";
 
 fn reference_help() -> String {
     with_rate_limit_exit("Writes nothing. Reads the lists from Hub.", None)
@@ -277,6 +278,7 @@ impl CliError {
         match self {
             CliError::Hub(err) => err.next(),
             CliError::NotImplemented(_) => next::NOT_BUILT,
+            CliError::Answers(err) if err.is_attestation() => next::ATTEST,
             CliError::Pack(PackError::ChangedWhilePacked { .. }) => next::FILE_CHANGED,
             _ => next::for_code(self.code(), None),
         }
@@ -291,7 +293,7 @@ impl CliError {
         let mut error = serde_json::Map::new();
         error.insert("code".into(), self.code().into());
         error.insert("message".into(), message.into());
-        self.next().fill_missing(&mut error);
+        self.next().add_to(&mut error);
         serde_json::json!({ "error": error })
     }
 }

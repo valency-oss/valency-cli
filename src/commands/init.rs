@@ -63,6 +63,12 @@ pub struct AnswersError {
 }
 
 impl AnswersError {
+    pub fn is_attestation(&self) -> bool {
+        !self.unreadable
+            && (self.problem.contains(crate::answers::NOT_ATTESTED)
+                || self.problem.contains("missing field `attested`"))
+    }
+
     pub fn code(&self) -> &'static str {
         if self.unreadable {
             "answers_unreadable"
@@ -461,6 +467,23 @@ mod tests {
             format.join(" ").contains(crate::prompts::ATTESTATION),
             "the attestation init asks"
         );
+    }
+
+    #[test]
+    fn answers_without_the_attestation_are_the_researchers_to_fix() {
+        let example: serde_json::Value = serde_json::from_str(crate::answers::EXAMPLE).unwrap();
+        let mut refused = example.clone();
+        refused["attested"] = json!(false);
+        let mut missing = example;
+        missing.as_object_mut().unwrap().remove("attested");
+        for answers in [refused, missing] {
+            let bytes = answers.to_string();
+            let err = CliError::Answers(AnswersSource::Stdin.read(bytes.as_bytes()).unwrap_err());
+            assert_eq!(err.code(), "answers_invalid");
+            assert_eq!(err.next(), crate::next::ATTEST, "{err}");
+        }
+        let other = AnswersSource::Stdin.read(&b"{}"[..]).unwrap_err();
+        assert_ne!(CliError::Answers(other).next(), crate::next::ATTEST);
     }
 
     #[tokio::test]

@@ -13,7 +13,8 @@ const MOVED_ON: &str = "Run the same command again; it reads where the submissio
 const ANSWERS: &str = "Fix each answer that errors[].path names, or the line and column the \
                        message names, then run the same command again.";
 const NEW_PAPER: &str = "To send this folder as a separate new paper, delete the [hub] table \
-                         from valency.toml, then run the same command again.";
+                         from valency.toml, or from the answers when they carry one, then run the \
+                         same command again.";
 const WHICH_HUB: &str = "Check that VALENCY_HUB_URL is unset or names the Hub you meant, and that \
                          VALENCY_TOKEN is a token for the account you meant.";
 const NEW_TOKEN: &str = if cfg!(windows) {
@@ -68,6 +69,11 @@ pub const FILE_CHANGED: Next = agent(
      command again.",
     true,
 );
+pub const ATTEST: Next = researcher(
+    "Ask the researcher to confirm the attestation that valency init --help gives. Set \
+     attested to true only if they do, then run the same command again.",
+    false,
+);
 pub const RATE_LIMITED: Next = agent(
     "Wait a minute or two, then run the same command again.",
     true,
@@ -78,7 +84,7 @@ pub const STOPPED: Next = agent(
 );
 
 impl Next {
-    pub fn fill_missing(self, object: &mut Map<String, Value>) {
+    pub fn add_to(self, object: &mut Map<String, Value>) {
         let who = match self.who {
             Who::Agent => "agent",
             Who::Researcher => "researcher",
@@ -88,7 +94,7 @@ impl Next {
             ("retry", json!(self.retry)),
             ("who", json!(who)),
         ] {
-            object.entry(key).or_insert(value);
+            object.insert(key.to_owned(), value);
         }
     }
 }
@@ -279,12 +285,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hub_wins_where_its_body_has_the_field() {
+    fn the_step_stderr_prints_replaces_any_in_hubs_body() {
         let mut body = json!({ "code": "x", "message": "m", "next": "Hub's" });
-        RATE_LIMITED.fill_missing(body.as_object_mut().unwrap());
+        RATE_LIMITED.add_to(body.as_object_mut().unwrap());
         assert_eq!(
             body,
-            json!({ "code": "x", "message": "m", "next": "Hub's", "retry": true, "who": "agent" })
+            json!({ "code": "x", "message": "m", "next": RATE_LIMITED.step, "retry": true, "who": "agent" })
         );
     }
 

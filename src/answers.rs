@@ -42,6 +42,9 @@ pub const FORMAT: &str = r#"The answers file (--answers) is one JSON object. Loo
                       authorized to submit it on behalf of an organization on its byline."
 "#;
 
+pub const NOT_ATTESTED: &str = "set `attested = true` to confirm you are an author of this work \
+                                and have the right to submit it";
+
 pub const EXAMPLE: &str = include_str!("answers.example.json");
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -625,10 +628,7 @@ impl<'de> Deserialize<'de> for Attested {
         if bool::deserialize(deserializer)? {
             Ok(Attested)
         } else {
-            Err(serde::de::Error::custom(
-                "set `attested = true` to confirm you are an author of this work \
-                 and have the right to submit it",
-            ))
+            Err(serde::de::Error::custom(NOT_ATTESTED))
         }
     }
 }
