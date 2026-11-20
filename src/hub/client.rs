@@ -613,6 +613,8 @@ mod tests {
             "{gateway}"
         );
         assert!(garbled.to_string().contains("missing field"), "{garbled}");
+        assert!(gateway.next().retry, "a gateway page is waited out");
+        assert!(!garbled.next().retry);
     }
 
     #[tokio::test]

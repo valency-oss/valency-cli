@@ -51,7 +51,7 @@ const fn researcher(step: &'static str, retry: bool) -> Next {
     }
 }
 
-const UNKNOWN: Next = researcher(
+pub const UNKNOWN: Next = researcher(
     "Follow the message. A newer valency may know a more specific next step.",
     false,
 );
@@ -109,6 +109,8 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
             true,
         ),
         "hub_unavailable" | "identity_unavailable" | "upload_unavailable" => agent(WAIT, true),
+        // A gateway's error page during a deploy or an outage.
+        "hub_response_invalid" if matches!(status, Some(500..)) => agent(WAIT, true),
         "hub_response_invalid" => researcher(
             "Check that VALENCY_HUB_URL is unset or names the Hub you meant, and that no proxy or \
              sign-in page is in the way.",

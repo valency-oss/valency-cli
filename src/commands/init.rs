@@ -31,7 +31,7 @@ impl AnswersSource {
         }
     }
 
-    fn read(&self, stdin: impl Read) -> Result<Answers, AnswersError> {
+    pub(crate) fn read(&self, stdin: impl Read) -> Result<Answers, AnswersError> {
         let (from, bytes) = match self {
             AnswersSource::Stdin => ("stdin".to_owned(), read_all(stdin)),
             AnswersSource::File(path) => (path.display().to_string(), fs::read(path)),
@@ -260,8 +260,9 @@ fn save_interview(ui: &impl Ui, root: &Path, answers: &Answers) {
             Ok(mut file) => {
                 match file.write_all(&json) {
                     Ok(()) => ui.say(&format!(
-                        "Saved your answers in {name}. Fix what Hub names there, then run: \
-                         valency init --answers {name}"
+                        "Saved your answers in {name}. To fix what Hub names without answering \
+                         every question again, edit that file, then run: valency init --answers \
+                         {name}"
                     )),
                     Err(err) => ui.say(&format!("Couldn't save your answers in {name}: {err}")),
                 }
@@ -820,11 +821,14 @@ mod tests {
 
         assert!(!folder.toml().exists());
         let saved = folder.root().join(".valency-answers.json");
-        assert!(ui.transcript().contains(
-            &"Saved your answers in .valency-answers.json. Fix what Hub names there, then run: \
+        assert!(
+            ui.transcript().contains(
+                &"Saved your answers in .valency-answers.json. To fix what Hub names without \
+              answering every question again, edit that file, then run: \
               valency init --answers .valency-answers.json"
-                .to_owned()
-        ));
+                    .to_owned()
+            )
+        );
         folder
             .init(
                 &hub,

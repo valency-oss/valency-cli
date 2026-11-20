@@ -83,16 +83,14 @@ impl HubError {
         }
     }
 
-    /// Hub's HTTP status, when Hub answered with its error envelope.
+    /// The HTTP status of Hub's answer, or of whatever answered in its place.
     pub fn status(&self) -> Option<u16> {
         match self {
             HubError::Api(err) | HubError::Unauthorized(err) | HubError::UpgradeRequired(err) => {
                 Some(err.status)
             }
-            HubError::RateLimited { .. }
-            | HubError::Network(_)
-            | HubError::Unexpected { .. }
-            | HubError::Unsendable(_) => None,
+            HubError::Unexpected { status, .. } => Some(*status),
+            HubError::RateLimited { .. } | HubError::Network(_) | HubError::Unsendable(_) => None,
         }
     }
 

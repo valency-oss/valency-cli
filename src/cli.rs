@@ -34,6 +34,7 @@ prints only its reason, on stderr.
   retry    true when running the same command again, unchanged, can succeed.
   who      \"researcher\" when only the researcher can do the next step: a token, their
            account, permissions, their files, or a yes only they can give. Otherwise \"agent\".
+submit's failed and incomplete results put next, retry and who beside status instead.
 
 Using an agent? `valency skill` prints its instructions; `valency skill install` adds them for your agents.";
 
@@ -49,8 +50,10 @@ fn writes(what: &str, exit_2: Option<&str>) -> String {
 fn init_help() -> String {
     writes(
         "Writes valency.toml, and adds its authors to your author book.\n\
-         Sends the answers to Hub, which checks them before anything is written. At a terminal, it\n\
-         also sends the start of each .tex file to Hub to draft the author list.",
+         Sends the answers to Hub, which checks them before valency.toml is written. At a terminal,\n\
+         it also sends the start of each .tex file to Hub to draft the author list. When Hub refuses\n\
+         answers given at a terminal, it saves them in .valency-answers.json in this folder; init\n\
+         --answers on that file removes it once valency.toml is written.",
         Some(
             "Exit 2: no terminal and no --answers (not_a_terminal), or valency.toml exists and \
              --yes\nis missing (valency_toml_exists).",
@@ -69,6 +72,9 @@ const SUBMIT_HELP: &str = "\
 Writes valency.toml's [hub] table, which links this folder to its submission and paper on Hub.
 Sends Hub the files `valency check` lists, as one archive, and valency.toml's answers. Hub makes
 an unpublished draft; you preview and publish it on Hub.
+
+With --json, status is finalized, unchanged, failed or incomplete. Failed and incomplete
+results carry next, retry and who beside status.
 
 Exit 2: submit needs a yes, with no terminal and no --yes (confirmation_needed). The question
 is the error's message.
@@ -429,5 +435,83 @@ mod tests {
     #[test]
     fn command_tree_is_valid() {
         Cli::command().debug_assert();
+    }
+
+    /// Hub's codes are checked against the contract in `next`; these are the CLI's own.
+    #[test]
+    fn every_error_the_cli_makes_has_a_next_step() {
+        use crate::archive::PackError;
+        use crate::valency_toml::FileError;
+
+        let io = || io::Error::other("x");
+        let path = PathBuf::from("x");
+        let answers =
+            |source: AnswersSource| CliError::Answers(source.read(&b"{"[..]).unwrap_err());
+        let errors = [
+            CliError::NotImplemented("skill"),
+            CliError::Pack(PackError::IgnoreFile {
+                message: "x".into(),
+            }),
+            CliError::Pack(PackError::FileTooLarge {
+                path: path.clone(),
+                size: 2,
+                limit: 1,
+            }),
+            CliError::Pack(PackError::ArchiveTooLarge { limit: 1 }),
+            CliError::Pack(PackError::TooManyFiles {
+                kind: "files",
+                limit: 1,
+            }),
+            CliError::Pack(PackError::Read {
+                path: path.clone(),
+                source: io(),
+            }),
+            CliError::Pack(PackError::NonUtf8 { path: path.clone() }),
+            CliError::TokenMissing,
+            CliError::TokenMalformed,
+            CliError::HubUrlInvalid("x".into()),
+            CliError::Hub(HubError::Network("x".into())),
+            CliError::Hub(HubError::RateLimited { retry_after: None }),
+            CliError::Hub(HubError::Unexpected {
+                status: 200,
+                detail: "x".into(),
+            }),
+            CliError::Hub(HubError::Unsendable(vec![])),
+            CliError::ValencyTomlMissing,
+            CliError::ValencyToml(FileError::Io {
+                path: path.clone(),
+                source: io(),
+            }),
+            CliError::ValencyToml(FileError::Parse {
+                path: path.clone(),
+                line: 1,
+                column: 1,
+                message: "x".into(),
+            }),
+            CliError::TomlWrite { path, source: io() },
+            CliError::Upload {
+                err: UploadError::Network("x".into()),
+                review_url: "u".into(),
+            },
+            CliError::ConfirmationNeeded("?".into()),
+            CliError::NotATerminal,
+            CliError::ValencyTomlExists,
+            CliError::TokenCannotSubmit,
+            CliError::NotAttested,
+            answers(AnswersSource::Stdin),
+            answers(AnswersSource::File("/nonexistent/answers.json".into())),
+            CliError::Prompt(PromptError::Cancelled),
+            CliError::Prompt(PromptError::Io(io())),
+        ];
+        for err in errors {
+            assert_ne!(err.next(), next::UNKNOWN, "{}", err.code());
+        }
+        for code in [
+            "hub_pointer_not_found",
+            "submission_state_unknown",
+            "declined",
+        ] {
+            assert_ne!(next::for_code(code, None), next::UNKNOWN, "{code}");
+        }
     }
 }
