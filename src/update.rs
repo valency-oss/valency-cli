@@ -382,13 +382,13 @@ impl Receipt {
             (Ok(a), Ok(b)) => a == b,
             _ => false,
         };
-        let named = |name: Option<&std::ffi::OsStr>| {
-            name.is_some_and(|name| self.binaries.iter().any(|b| name == b.as_str()))
-        };
         let in_prefix = exe.parent().is_some_and(|dir| {
             same(dir, &self.install_prefix) || same(dir, &self.install_prefix.join("bin"))
         });
-        in_prefix && (named(exe.file_name()) || named(exe.file_stem()))
+        let named = exe
+            .file_name()
+            .is_some_and(|name| self.binaries.iter().any(|b| name == b.as_str()));
+        in_prefix && named
     }
 }
 

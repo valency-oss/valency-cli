@@ -30,7 +30,7 @@ fn installed_home() -> TempDir {
     let receipt = json!({
         "install_prefix": bin.parent().unwrap(),
         "install_layout": "flat",
-        "binaries": ["valency"],
+        "binaries": [bin.file_name().unwrap().to_str().unwrap()],
     });
     fs::write(config.join("valency-receipt.json"), receipt.to_string()).unwrap();
     let cache = home.path().join(".config/valency");

@@ -237,7 +237,8 @@ fn self_update_needs_a_receipt_for_this_copy() {
     let bin = dir.path().join("bin");
     fs::create_dir(&bin).unwrap();
     let receipt = dir.path().join("valency-receipt.json");
-    let exe = bin.join("valency");
+    let name = format!("valency{}", std::env::consts::EXE_SUFFIX);
+    let exe = bin.join(&name);
 
     let missing = Updater::new(&receipt, exe.clone()).err().unwrap();
     assert_eq!(missing.code(), "self_update_unavailable");
@@ -250,7 +251,7 @@ fn self_update_needs_a_receipt_for_this_copy() {
     fs::create_dir(&elsewhere).unwrap();
     let receipt_for = |prefix: &Path| {
         let body =
-            json!({ "install_prefix": prefix, "install_layout": "flat", "binaries": ["valency"] });
+            json!({ "install_prefix": prefix, "install_layout": "flat", "binaries": [&name] });
         fs::write(&receipt, body.to_string()).unwrap();
     };
     receipt_for(&elsewhere);
@@ -259,10 +260,10 @@ fn self_update_needs_a_receipt_for_this_copy() {
 
     receipt_for(&bin);
     assert!(Updater::new(&receipt, exe.clone()).is_ok());
-    let renamed = Updater::new(&receipt, bin.join("valency-old"))
-        .err()
-        .unwrap();
-    assert_eq!(renamed.code(), "self_update_unavailable", "a renamed copy");
+    for renamed in ["valency-old", "valency.bak"] {
+        let err = Updater::new(&receipt, bin.join(renamed)).err().unwrap();
+        assert_eq!(err.code(), "self_update_unavailable", "{renamed}");
+    }
     receipt_for(dir.path());
     assert!(Updater::new(&receipt, exe).is_ok(), "the prefix's bin");
 }
