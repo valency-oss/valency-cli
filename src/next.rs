@@ -55,6 +55,10 @@ pub const UNKNOWN: Next = researcher(
     "Follow the message. A newer valency may know a more specific next step.",
     false,
 );
+pub const NOT_BUILT: Next = researcher(
+    "This command isn't built in this version. Update valency to get it.",
+    false,
+);
 pub const RATE_LIMITED: Next = agent(
     "Wait a minute or two, then run the same command again.",
     true,
@@ -226,8 +230,9 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
             false,
         ),
         "duplicate_file" => researcher(
-            "Look at what Hub already has (`match` names it) before sending this folder again; \
-             Hub refuses the same archive the same way.",
+            "Look at the submission or paper on Hub that already has this archive (--json names \
+             it in `match`) before sending this folder again; Hub refuses the same archive the \
+             same way.",
             false,
         ),
         "wrong_status" | "etag_stale" | "conflict" => agent(MOVED_ON, true),

@@ -277,6 +277,8 @@ impl CliError {
     pub(crate) fn next(&self) -> Next {
         match self {
             CliError::Hub(err) => err.next(),
+            // Hub's not_implemented is a Hub without the CLI routes; this one is the CLI's.
+            CliError::NotImplemented(_) => next::NOT_BUILT,
             _ => next::for_code(self.code(), None),
         }
     }
