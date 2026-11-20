@@ -1,0 +1,1018 @@
+use std::fmt;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+use serde_json::json;
+
+use crate::answers::{Answers, HubPointer};
+use crate::archive::{self, Limits};
+use crate::authors_book::AuthorsBook;
+use crate::cli::CliError;
+use crate::commands::authors;
+use crate::hub::{HubApi, WhoAmI, WorkId};
+use crate::output::outln;
+use crate::prompts;
+use crate::ui::Ui;
+use crate::valency_toml;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AnswersSource {
+    File(PathBuf),
+    Stdin,
+}
+
+impl AnswersSource {
+    pub fn from_arg(arg: PathBuf) -> Self {
+        if arg.as_os_str() == "-" {
+            AnswersSource::Stdin
+        } else {
+            AnswersSource::File(arg)
+        }
+    }
+
+    fn read(&self, stdin: impl Read) -> Result<Answers, AnswersError> {
+        let (from, bytes) = match self {
+            AnswersSource::Stdin => ("stdin".to_owned(), read_all(stdin)),
+            AnswersSource::File(path) => (path.display().to_string(), fs::read(path)),
+        };
+        let bytes = bytes.map_err(|err| AnswersError {
+            from: from.clone(),
+            problem: err.to_string(),
+            unreadable: true,
+        })?;
+        serde_json::from_slice(&bytes).map_err(|err| AnswersError {
+            problem: err.to_string(),
+            from,
+            unreadable: false,
+        })
+    }
+}
+
+fn read_all(mut stdin: impl Read) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    stdin.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+#[derive(Debug)]
+pub struct AnswersError {
+    from: String,
+    problem: String,
+    unreadable: bool,
+}
+
+impl AnswersError {
+    pub fn code(&self) -> &'static str {
+        if self.unreadable {
+            "answers_unreadable"
+        } else {
+            "answers_invalid"
+        }
+    }
+}
+
+impl fmt::Display for AnswersError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "Couldn't read the answers from {} ({}): {}",
+            self.from,
+            self.code(),
+            self.problem
+        )
+    }
+}
+
+pub struct Options {
+    pub answers: Option<AnswersSource>,
+    pub yes: bool,
+    pub json: bool,
+}
+
+/// What `init` settles before it contacts Hub: where the answers come from, and that
+/// valency.toml may be written.
+pub struct Ready {
+    path: PathBuf,
+    given: Option<Answers>,
+    kept_hub: Option<HubPointer>,
+    target: Option<WorkId>,
+    saved_answers: Option<PathBuf>,
+}
+
+/// `Ok(None)` when the researcher keeps the valency.toml that is there.
+pub fn prepare(
+    root: &Path,
+    ui: &impl Ui,
+    options: &Options,
+    stdin: impl Read,
+) -> Result<Option<Ready>, CliError> {
+    let given = match &options.answers {
+        Some(source) => Some(source.read(stdin).map_err(CliError::Answers)?),
+        None if ui.is_terminal() => None,
+        None => return Err(CliError::NotATerminal),
+    };
+    let path = root.join("valency.toml");
+    let kept_hub = if path.exists() {
+        if !options.yes {
+            if !ui.is_terminal() {
+                return Err(CliError::ValencyTomlExists);
+            }
+            if !ui.yes_no(
+                "valency.toml already exists. Replace it?",
+                "Its [hub] table is kept, so the paper stays linked to Hub.",
+                false,
+            )? {
+                ui.say("Kept valency.toml as it was.");
+                print_json(options.json, &path, false);
+                return Ok(None);
+            }
+        }
+        valency_toml::read_hub(&path).map_err(CliError::ValencyToml)?
+    } else {
+        None
+    };
+    let kept_hub = kept_hub.or_else(|| given.as_ref().and_then(|answers| answers.hub.clone()));
+    let target = kept_hub.as_ref().and_then(|hub| hub.work).map(WorkId);
+    let mut saved_answers = None;
+    if let Some(AnswersSource::File(file)) = &options.answers {
+        if packed_with_the_paper(root, file) {
+            ui.say(&format!(
+                "{} is in the paper's folder, so valency submit would send it with the paper. \
+                 Move it out of the folder or add it to .hubignore.",
+                file.display()
+            ));
+        }
+        if is_saved_answers(root, file) {
+            saved_answers = Some(file.clone());
+        }
+    }
+    Ok(Some(Ready {
+        path,
+        given,
+        kept_hub,
+        target,
+        saved_answers,
+    }))
+}
+
+pub async fn init(
+    hub: &impl HubApi,
+    root: &Path,
+    ui: &impl Ui,
+    book: io::Result<AuthorsBook>,
+    ready: Ready,
+    json: bool,
+    install_skill: Option<&dyn Fn() -> Result<(), CliError>>,
+) -> Result<(), CliError> {
+    let Ready {
+        path,
+        given,
+        kept_hub,
+        target,
+        saved_answers,
+    } = ready;
+    let me = hub.whoami().await?;
+    if !me.can_submit {
+        return Err(CliError::TokenCannotSubmit);
+    }
+    ui.say(&connected(&me));
+
+    let mut book = authors::book_or_warn(book, |line| ui.say(&line));
+    let interviewed = given.is_none();
+    let mut answers = match given {
+        Some(answers) => answers,
+        None => {
+            let reference = hub.reference().await?;
+            let entries = book.as_ref().map_or(&[][..], AuthorsBook::entries);
+            let draft = authors::draft(hub, root, &me.user, entries).await?;
+            ui.say(&authors::found_line(&draft));
+            prompts::ask_all(ui, &reference, draft, &me.user)?
+        }
+    };
+    answers.hub = kept_hub;
+
+    if let Err(err) = hub.check(&answers, target).await {
+        if interviewed {
+            save_interview(ui, root, &answers);
+        }
+        return Err(err.into());
+    }
+    valency_toml::write_new(&path, &answers).map_err(|source| CliError::TomlWrite {
+        path: path.clone(),
+        source,
+    })?;
+    if let Some(Err(err)) = book
+        .as_mut()
+        .map(|book| book.add_confirmed(&answers.authors))
+    {
+        ui.say(&format!(
+            "Couldn't add these authors to your author book (authors_book_failed): {err}"
+        ));
+    }
+    if let Some(saved) = saved_answers {
+        forget_saved_interview(ui, &saved);
+    }
+    ui.say("Wrote valency.toml. Check it, then run valency submit.");
+    if let (true, Some(install), Some(book)) = (interviewed, install_skill, &book) {
+        offer_skill(ui, root, book, install);
+    }
+    print_json(json, &path, true);
+    Ok(())
+}
+
+/// The archive's own file list decides, so `.hubignore`, `.gitignore` and hidden names count.
+fn packed_with_the_paper(root: &Path, file: &Path) -> bool {
+    let (Ok(root), Ok(file)) = (root.canonicalize(), file.canonicalize()) else {
+        return false;
+    };
+    let Ok(rel) = file.strip_prefix(&root) else {
+        return false;
+    };
+    archive::list(&root, Limits::HUB).is_ok_and(|listing| listing.files().any(|(_, f)| f == rel))
+}
+
+const SAVED_ANSWERS: &str = ".valency-answers";
+
+fn is_saved_answers(root: &Path, file: &Path) -> bool {
+    let dir = file
+        .canonicalize()
+        .ok()
+        .and_then(|f| f.parent().map(Path::to_owned));
+    let in_root = dir.is_some() && dir == root.canonicalize().ok();
+    let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    in_root && name.starts_with(SAVED_ANSWERS) && name.ends_with(".json")
+}
+
+/// A new file each time, never one that is there already, so a refusal can't overwrite
+/// anything.
+fn save_interview(ui: &impl Ui, root: &Path, answers: &Answers) {
+    let mut json = serde_json::to_vec_pretty(answers).expect("answers serialize");
+    json.push(b'\n');
+    let names = std::iter::once(format!("{SAVED_ANSWERS}.json"))
+        .chain((2..100).map(|n| format!("{SAVED_ANSWERS}-{n}.json")));
+    for name in names {
+        let created = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(root.join(&name));
+        match created {
+            Ok(mut file) => {
+                match file.write_all(&json) {
+                    Ok(()) => ui.say(&format!(
+                        "Saved your answers in {name}. Fix what Hub names there, then run: \
+                         valency init --answers {name}"
+                    )),
+                    Err(err) => ui.say(&format!("Couldn't save your answers in {name}: {err}")),
+                }
+                return;
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                ui.say(&format!("Couldn't save your answers in {name}: {err}"));
+                return;
+            }
+        }
+    }
+}
+
+/// Its answers are in valency.toml now, and it holds every co-author's email.
+fn forget_saved_interview(ui: &impl Ui, saved: &Path) {
+    if let Err(err) = fs::remove_file(saved) {
+        ui.say(&format!("Couldn't remove {}: {err}", saved.display()));
+    }
+}
+
+/// Asked once per researcher, beside the author book, and never in a folder that has it.
+fn offer_skill(
+    ui: &impl Ui,
+    root: &Path,
+    book: &AuthorsBook,
+    install: &dyn Fn() -> Result<(), CliError>,
+) {
+    let asked = book.path().with_file_name("skill-offered");
+    let installed = [".agents", ".claude"]
+        .iter()
+        .any(|agent| root.join(agent).join("skills").join("valency").exists());
+    if asked.exists() || installed {
+        return;
+    }
+    // valency.toml is written by now, so stopping here asks again next time instead of failing.
+    let Ok(yes) = ui.yes_no(
+        "Install the Valency skill for the agents in this folder?",
+        "It writes .agents/skills/valency and .claude/skills/valency, so Claude Code, Codex and \
+         other agents can run valency for you. Only asked once; valency skill install does it \
+         later.",
+        false,
+    ) else {
+        return;
+    };
+    if let Err(err) = fs::write(&asked, if yes { "yes\n" } else { "no\n" }) {
+        ui.say(&format!(
+            "Couldn't remember the answer in {}: {err}",
+            asked.display()
+        ));
+    }
+    if let Err(err) = if yes { install() } else { Ok(()) } {
+        ui.say(&err.to_string());
+    }
+}
+
+fn connected(me: &WhoAmI) -> String {
+    let user = &me.user;
+    match user.name.as_deref().filter(|n| !n.trim().is_empty()) {
+        Some(name) => format!(
+            "Connected to Hub as {name} ({}). This token can submit papers.",
+            user.email
+        ),
+        None => format!(
+            "Connected to Hub as {}. This token can submit papers.",
+            user.email
+        ),
+    }
+}
+
+fn print_json(json: bool, path: &Path, written: bool) {
+    if json {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        let path = path.to_string_lossy();
+        outln!(
+            "{}",
+            json!({ "valency_toml": { "path": path, "written": written } })
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::hub::fake::{self, Call, FakeHub};
+    use crate::hub::{AuthorDraft, DraftAuthor};
+    use crate::ui::fake::{Reply::*, Script};
+
+    const ANSWERS: &str = r#"{
+        "schema_version": 1,
+        "license": "CC-BY-4.0",
+        "fields": { "primary": "oceanography" },
+        "authors": [
+            { "given_names": "Ada", "family_name": "Lovelace", "email": "ada@example.edu", "me": true },
+            { "given_names": "Charles", "family_name": "Babbage", "email": "cb@example.org" }
+        ],
+        "ai": { "none": true },
+        "ancillary": { "answer": "no" },
+        "attested": true
+    }"#;
+
+    struct Folder {
+        dir: tempfile::TempDir,
+        book: PathBuf,
+    }
+
+    impl Folder {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            fs::create_dir(dir.path().join("paper")).unwrap();
+            let book = dir.path().join("authors.json");
+            Folder { dir, book }
+        }
+
+        fn root(&self) -> PathBuf {
+            self.dir.path().join("paper")
+        }
+
+        fn toml(&self) -> PathBuf {
+            self.root().join("valency.toml")
+        }
+
+        fn book_names(&self) -> Vec<String> {
+            AuthorsBook::open_at(self.book.clone())
+                .unwrap()
+                .entries()
+                .iter()
+                .map(|e| e.given_names.clone())
+                .collect()
+        }
+
+        async fn init(
+            &mut self,
+            hub: &FakeHub,
+            ui: &Script,
+            answers: Option<AnswersSource>,
+            yes: bool,
+            stdin: &str,
+        ) -> Result<(), CliError> {
+            let options = Options {
+                answers,
+                yes,
+                json: false,
+            };
+            let root = self.root();
+            let Some(ready) = prepare(&root, ui, &options, stdin.as_bytes())? else {
+                return Ok(());
+            };
+            let book = AuthorsBook::open_at(self.book.clone());
+            init(hub, &root, ui, book, ready, options.json, None).await
+        }
+    }
+
+    fn hub() -> FakeHub {
+        FakeHub::default()
+            .whoami_replies([Ok(fake::whoami(true))])
+            .check_replies([Ok(())])
+    }
+
+    #[tokio::test]
+    async fn answers_from_a_file_are_checked_written_and_booked() {
+        let mut folder = Folder::new();
+        let file = folder.dir.path().join("answers.json");
+        fs::write(&file, ANSWERS).unwrap();
+        let hub = hub();
+        let ui = Script::without_terminal();
+
+        folder
+            .init(&hub, &ui, Some(AnswersSource::File(file)), false, "")
+            .await
+            .unwrap();
+
+        assert_eq!(hub.calls(), [Call::WhoAmI, Call::Check(None)]);
+        let written = valency_toml::read(&folder.toml()).unwrap();
+        assert_eq!(written, serde_json::from_str::<Answers>(ANSWERS).unwrap());
+        assert_eq!(folder.book_names(), ["Ada", "Charles"]);
+        assert_eq!(
+            ui.transcript(),
+            [
+                "Connected to Hub as Ada Lovelace (ada@example.edu). This token can submit papers.",
+                "Wrote valency.toml. Check it, then run valency submit.",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn answers_come_from_stdin_with_a_dash() {
+        let mut folder = Folder::new();
+        let hub = hub();
+        let source = AnswersSource::from_arg("-".into());
+
+        folder
+            .init(
+                &hub,
+                &Script::without_terminal(),
+                Some(source),
+                false,
+                ANSWERS,
+            )
+            .await
+            .unwrap();
+
+        assert!(folder.toml().exists());
+    }
+
+    #[tokio::test]
+    async fn bad_answers_name_the_line_and_write_nothing() {
+        let mut folder = Folder::new();
+        let hub = hub();
+        let bad = ANSWERS.replace("\"license\"", "\"licence\"");
+
+        let err = folder
+            .init(
+                &hub,
+                &Script::without_terminal(),
+                Some(AnswersSource::Stdin),
+                false,
+                &bad,
+            )
+            .await
+            .unwrap_err();
+
+        let CliError::Answers(err) = &err else {
+            panic!("{err:?}");
+        };
+        assert_eq!(err.code(), "answers_invalid");
+        let message = err.to_string();
+        assert!(message.contains("unknown field `licence`"), "{message}");
+        assert!(message.contains("line 3"), "{message}");
+        assert!(hub.calls().is_empty());
+        assert!(!folder.toml().exists());
+    }
+
+    #[tokio::test]
+    async fn without_a_terminal_or_answers_it_stops_before_hub() {
+        let mut folder = Folder::new();
+        let hub = FakeHub::default();
+
+        let err = folder
+            .init(&hub, &Script::without_terminal(), None, false, "")
+            .await
+            .unwrap_err();
+
+        assert!(matches!(err, CliError::NotATerminal), "{err:?}");
+        assert_eq!(
+            err.to_string(),
+            "not a terminal; pass --answers (see valency skill)"
+        );
+        assert!(hub.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_token_that_cant_submit_stops_with_the_fix() {
+        let mut folder = Folder::new();
+        let hub = FakeHub::default().whoami_replies([Ok(fake::whoami(false))]);
+
+        let err = folder
+            .init(
+                &hub,
+                &Script::without_terminal(),
+                Some(AnswersSource::Stdin),
+                false,
+                ANSWERS,
+            )
+            .await
+            .unwrap_err();
+
+        assert!(matches!(err, CliError::TokenCannotSubmit), "{err:?}");
+        assert!(
+            err.to_string().contains("Turn on \"Submit papers\""),
+            "{err}"
+        );
+        assert_eq!(hub.calls(), [Call::WhoAmI]);
+    }
+
+    #[tokio::test]
+    async fn hubs_field_errors_print_and_nothing_is_written() {
+        let mut folder = Folder::new();
+        let body = json!({ "error": {
+            "code": "answers_invalid",
+            "message": "Some answers need fixing. Each error names the field.",
+            "errors": [{ "path": "authors[1].email", "code": "missing",
+                         "message": "Co-authors need an email." }],
+        }});
+        let refused = fake::api_error_body(422, body);
+        let hub = FakeHub::default()
+            .whoami_replies([Ok(fake::whoami(true))])
+            .check_replies([Err(refused)]);
+
+        let err = folder
+            .init(
+                &hub,
+                &Script::without_terminal(),
+                Some(AnswersSource::Stdin),
+                false,
+                ANSWERS,
+            )
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            "Some answers need fixing. Each error names the field. (answers_invalid)\n  \
+             authors[1].email: Co-authors need an email. (missing)"
+        );
+        assert!(!folder.toml().exists());
+        assert!(folder.book_names().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_book_that_cant_be_written_doesnt_undo_valency_toml() {
+        let mut folder = Folder::new();
+        let blocked = folder.dir.path().join("blocked");
+        folder.book = blocked.join("authors.json");
+        let book = AuthorsBook::open_at(folder.book.clone());
+        fs::write(&blocked, "a file where the book's folder goes").unwrap();
+        let ui = Script::without_terminal();
+
+        let options = Options {
+            answers: Some(AnswersSource::Stdin),
+            yes: false,
+            json: false,
+        };
+        let ready = prepare(&folder.root(), &ui, &options, ANSWERS.as_bytes())
+            .unwrap()
+            .unwrap();
+        init(&hub(), &folder.root(), &ui, book, ready, false, None)
+            .await
+            .unwrap();
+
+        assert!(folder.toml().exists());
+        let transcript = ui.transcript();
+        assert!(
+            transcript[1].starts_with(
+                "Couldn't add these authors to your author book (authors_book_failed): "
+            ),
+            "{transcript:?}"
+        );
+        assert_eq!(
+            transcript[2],
+            "Wrote valency.toml. Check it, then run valency submit."
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_book_is_skipped_and_left_alone() {
+        let mut folder = Folder::new();
+        fs::write(&folder.book, "{not json").unwrap();
+        let ui = Script::without_terminal();
+
+        folder
+            .init(&hub(), &ui, Some(AnswersSource::Stdin), false, ANSWERS)
+            .await
+            .unwrap();
+
+        assert!(folder.toml().exists());
+        assert_eq!(fs::read_to_string(&folder.book).unwrap(), "{not json");
+        assert!(
+            ui.transcript()[1].starts_with("Couldn't read your author book (authors_book_failed)"),
+            "{:?}",
+            ui.transcript()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_hub_table_in_the_answers_is_kept_when_there_is_no_file() {
+        let mut folder = Folder::new();
+        let hub = hub();
+        let answers = ANSWERS.replace(
+            "\"attested\": true",
+            "\"attested\": true, \"hub\": { \"work\": \"00000000-0000-0000-0000-000000000b6f\" }",
+        );
+
+        folder
+            .init(
+                &hub,
+                &Script::without_terminal(),
+                Some(AnswersSource::Stdin),
+                false,
+                &answers,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(hub.calls()[1], Call::Check(Some(fake::WORK)));
+        let written = valency_toml::read(&folder.toml()).unwrap();
+        assert!(written.hub.unwrap().work.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_hub_work_that_isnt_an_id_stops_before_the_check() {
+        let mut folder = Folder::new();
+        fs::write(folder.toml(), "[hub]\nwork = \"0b6f\"\n").unwrap();
+        let hub = hub();
+
+        let err = folder
+            .init(
+                &hub,
+                &Script::without_terminal(),
+                Some(AnswersSource::Stdin),
+                true,
+                ANSWERS,
+            )
+            .await
+            .unwrap_err();
+
+        assert!(matches!(err, CliError::ValencyToml(_)), "{err:?}");
+        assert!(err.to_string().ends_with("(valency_toml_invalid)"), "{err}");
+        assert!(hub.calls().is_empty());
+    }
+
+    const EXISTING: &str = "license = \"MIT\"\n\n[hub]\nsubmission = \"00000000-0000-0000-0000-000000007c1e\"\n\
+                            work = \"00000000-0000-0000-0000-000000000b6f\"\n";
+
+    #[tokio::test]
+    async fn an_existing_file_is_kept_without_yes() {
+        let mut folder = Folder::new();
+        fs::write(folder.toml(), EXISTING).unwrap();
+        let hub = FakeHub::default();
+
+        let err = folder
+            .init(
+                &hub,
+                &Script::without_terminal(),
+                Some(AnswersSource::Stdin),
+                false,
+                ANSWERS,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CliError::ValencyTomlExists), "{err:?}");
+
+        let ui = Script::new([("valency.toml already exists", No)]);
+        folder
+            .init(&hub, &ui, Some(AnswersSource::Stdin), false, ANSWERS)
+            .await
+            .unwrap();
+
+        assert_eq!(fs::read_to_string(folder.toml()).unwrap(), EXISTING);
+        assert!(hub.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn replacing_the_file_keeps_its_hub_table_and_checks_as_a_new_version() {
+        let mut folder = Folder::new();
+        fs::write(folder.toml(), EXISTING).unwrap();
+        let hub = hub();
+
+        folder
+            .init(
+                &hub,
+                &Script::without_terminal(),
+                Some(AnswersSource::Stdin),
+                true,
+                ANSWERS,
+            )
+            .await
+            .unwrap();
+
+        let written = valency_toml::read(&folder.toml()).unwrap();
+        let hub_table = written.hub.unwrap();
+        assert_eq!(hub_table.submission, Some(fake::SUBMISSION.0));
+        assert_eq!(hub.calls()[1], Call::Check(Some(fake::WORK)));
+    }
+
+    fn terminal_hub() -> FakeHub {
+        FakeHub::default()
+            .whoami_replies([Ok(fake::whoami(true))])
+            .reference_replies([Ok(fake::reference())])
+            .draft_authors_replies([Ok(AuthorDraft {
+                main_file: Some("main.tex".into()),
+                authors: vec![DraftAuthor {
+                    name: "Ada Lovelace".into(),
+                    email: None,
+                    orcid: None,
+                    affiliations: vec!["University of London".into()],
+                }],
+            })])
+    }
+
+    fn interview_replies() -> Vec<(&'static str, crate::ui::fake::Reply)> {
+        vec![
+            ("License", Pick("CC BY")),
+            ("Has this paper", No),
+            ("Primary field", Pick("Oceanography")),
+            ("Topics", Picks(vec![])),
+            ("Tags", Type("")),
+            ("AI contributors", Pick("None")),
+            ("Do you have code", Pick("No")),
+            ("Author 1 of 1", Pick("Keep")),
+            ("Add another author?", Pick("No")),
+            ("Version notes", Type("")),
+            ("I am an author", Yes),
+        ]
+    }
+
+    fn interview() -> Script {
+        Script::new(interview_replies())
+    }
+
+    #[tokio::test]
+    async fn on_a_terminal_it_drafts_authors_and_asks_the_questions() {
+        let mut folder = Folder::new();
+        fs::write(folder.root().join("main.tex"), "\\author{Ada Lovelace}").unwrap();
+        let hub = terminal_hub().check_replies([Ok(())]);
+        let ui = interview();
+
+        folder.init(&hub, &ui, None, false, "").await.unwrap();
+
+        let transcript = ui.transcript();
+        assert_eq!(
+            transcript[..2],
+            [
+                "Connected to Hub as Ada Lovelace (ada@example.edu). This token can submit papers.",
+                "Found 1 author in main.tex.",
+            ]
+        );
+        assert_eq!(
+            transcript.last().unwrap(),
+            "Wrote valency.toml. Check it, then run valency submit."
+        );
+        let written = valency_toml::read(&folder.toml()).unwrap();
+        assert_eq!(written.license.0, "CC-BY-4.0");
+        assert_eq!(folder.book_names(), ["Ada"]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_interview_is_saved_for_answers() {
+        let mut folder = Folder::new();
+        fs::write(folder.root().join("main.tex"), "\\author{Ada Lovelace}").unwrap();
+        let refused = fake::api_error_body(
+            422,
+            json!({ "error": { "code": "answers_invalid", "message": "Some answers need fixing." } }),
+        );
+        let hub = terminal_hub().check_replies([Err(refused), Ok(())]);
+        let ui = interview();
+
+        assert!(folder.init(&hub, &ui, None, false, "").await.is_err());
+
+        assert!(!folder.toml().exists());
+        let saved = folder.root().join(".valency-answers.json");
+        assert!(ui.transcript().contains(
+            &"Saved your answers in .valency-answers.json. Fix what Hub names there, then run: \
+              valency init --answers .valency-answers.json"
+                .to_owned()
+        ));
+        folder
+            .init(
+                &hub,
+                &Script::without_terminal(),
+                Some(AnswersSource::File(saved)),
+                false,
+                "",
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            valency_toml::read(&folder.toml()).unwrap().license.0,
+            "CC-BY-4.0"
+        );
+        assert!(!folder.root().join(".valency-answers.json").exists());
+    }
+
+    #[tokio::test]
+    async fn a_second_refusal_saves_beside_the_first_and_neither_is_packed() {
+        let mut folder = Folder::new();
+        fs::write(folder.root().join("main.tex"), "\\author{Ada Lovelace}").unwrap();
+        fs::write(folder.root().join(".valency-answers.json"), "kept").unwrap();
+        let refused = fake::api_error(422, "answers_invalid");
+        let hub = terminal_hub().check_replies([Err(refused)]);
+
+        assert!(
+            folder
+                .init(&hub, &interview(), None, false, "")
+                .await
+                .is_err()
+        );
+
+        let root = folder.root();
+        assert_eq!(
+            fs::read_to_string(root.join(".valency-answers.json")).unwrap(),
+            "kept"
+        );
+        assert!(root.join(".valency-answers-2.json").exists());
+        let listing = archive::list(&root, Limits::HUB).unwrap();
+        let packed: Vec<_> = listing.files().map(|(name, _)| name.to_owned()).collect();
+        assert_eq!(packed, ["main.tex"]);
+    }
+
+    #[tokio::test]
+    async fn answers_from_elsewhere_leave_a_saved_interview_alone() {
+        let mut folder = Folder::new();
+        let saved = folder.root().join(".valency-answers.json");
+        fs::write(&saved, "{}").unwrap();
+
+        folder
+            .init(
+                &hub(),
+                &Script::without_terminal(),
+                Some(AnswersSource::Stdin),
+                false,
+                ANSWERS,
+            )
+            .await
+            .unwrap();
+
+        assert!(saved.exists());
+    }
+
+    #[tokio::test]
+    async fn an_answers_file_inside_the_paper_is_named_as_one_submit_would_send() {
+        let mut folder = Folder::new();
+        let file = folder.root().join("answers.json");
+        fs::write(&file, ANSWERS).unwrap();
+        let ui = Script::without_terminal();
+
+        folder
+            .init(
+                &hub(),
+                &ui,
+                Some(AnswersSource::File(file.clone())),
+                false,
+                "",
+            )
+            .await
+            .unwrap();
+
+        assert!(
+            ui.transcript()[0].ends_with(
+                "answers.json is in the paper's folder, so valency submit would send it with \
+                 the paper. Move it out of the folder or add it to .hubignore."
+            ),
+            "{:?}",
+            ui.transcript()
+        );
+    }
+
+    async fn offered(folder: &mut Folder, ui: &Script, installs: &std::cell::Cell<u32>) {
+        let options = Options {
+            answers: None,
+            yes: true,
+            json: false,
+        };
+        let ready = prepare(&folder.root(), ui, &options, "".as_bytes())
+            .unwrap()
+            .unwrap();
+        let book = AuthorsBook::open_at(folder.book.clone());
+        let install = || {
+            installs.set(installs.get() + 1);
+            Ok(())
+        };
+        let hub = terminal_hub().check_replies([Ok(())]);
+        init(&hub, &folder.root(), ui, book, ready, false, Some(&install))
+            .await
+            .unwrap();
+    }
+
+    fn interview_then(last: (&'static str, crate::ui::fake::Reply)) -> Script {
+        let mut replies = interview_replies();
+        replies.push(last);
+        Script::new(replies)
+    }
+
+    #[tokio::test]
+    async fn the_skill_install_is_offered_once() {
+        let mut folder = Folder::new();
+        let installs = std::cell::Cell::new(0);
+
+        offered(
+            &mut folder,
+            &interview_then(("Install the Valency skill", Yes)),
+            &installs,
+        )
+        .await;
+        assert_eq!(installs.get(), 1);
+        assert_eq!(
+            fs::read_to_string(folder.dir.path().join("skill-offered")).unwrap(),
+            "yes\n"
+        );
+
+        offered(&mut folder, &interview(), &installs).await;
+        assert_eq!(installs.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn no_to_the_skill_is_remembered_and_answers_never_ask() {
+        let mut folder = Folder::new();
+        let installs = std::cell::Cell::new(0);
+
+        offered(
+            &mut folder,
+            &interview_then(("Install the Valency skill", No)),
+            &installs,
+        )
+        .await;
+        offered(&mut folder, &interview(), &installs).await;
+        assert_eq!(installs.get(), 0);
+
+        let fresh = Folder::new();
+        let options = Options {
+            answers: Some(AnswersSource::Stdin),
+            yes: false,
+            json: false,
+        };
+        let ui = Script::new([]);
+        let ready = prepare(&fresh.root(), &ui, &options, ANSWERS.as_bytes())
+            .unwrap()
+            .unwrap();
+        let book = AuthorsBook::open_at(fresh.book.clone());
+        let install = || -> Result<(), CliError> { panic!("never offered with --answers") };
+        init(
+            &hub(),
+            &fresh.root(),
+            &ui,
+            book,
+            ready,
+            false,
+            Some(&install),
+        )
+        .await
+        .unwrap();
+        assert!(!fresh.dir.path().join("skill-offered").exists());
+    }
+
+    #[tokio::test]
+    async fn stopping_at_the_skill_offer_keeps_valency_toml_and_asks_next_time() {
+        let mut folder = Folder::new();
+        let installs = std::cell::Cell::new(0);
+
+        offered(
+            &mut folder,
+            &interview_then(("Install the Valency skill", Cancel)),
+            &installs,
+        )
+        .await;
+
+        assert!(folder.toml().exists());
+        assert!(!folder.dir.path().join("skill-offered").exists());
+    }
+
+    #[tokio::test]
+    async fn a_folder_with_the_skill_isnt_offered_it() {
+        let mut folder = Folder::new();
+        fs::create_dir_all(folder.root().join(".claude/skills/valency")).unwrap();
+        let installs = std::cell::Cell::new(0);
+
+        offered(&mut folder, &interview(), &installs).await;
+
+        assert_eq!(installs.get(), 0);
+        assert!(!folder.dir.path().join("skill-offered").exists());
+    }
+}
