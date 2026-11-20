@@ -238,7 +238,6 @@ pub enum SkillCommand {
 
 #[derive(Debug)]
 pub enum CliError {
-    NotImplemented(&'static str),
     Pack(PackError),
     TokenMissing,
     TokenMalformed,
@@ -303,7 +302,6 @@ impl From<HubError> for CliError {
 impl CliError {
     pub(crate) fn code(&self) -> &str {
         match self {
-            CliError::NotImplemented(_) => "not_implemented",
             CliError::Pack(err) => err.code(),
             CliError::TokenMissing => "cli_token_missing",
             CliError::TokenMalformed => "cli_token_invalid",
@@ -354,9 +352,6 @@ impl CliError {
 impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CliError::NotImplemented(command) => {
-                write!(f, "valency {command}: not implemented yet")
-            }
             CliError::Pack(err) => err.fmt(f),
             CliError::TokenMissing => write!(f, "VALENCY_TOKEN isn't set (cli_token_missing)."),
             CliError::TokenMalformed => write!(
@@ -486,7 +481,8 @@ async fn init(answers: Option<PathBuf>, yes: bool, json: bool) -> Result<(), Cli
     };
     let hub = Hub::from_env()?;
     let book = AuthorsBook::open();
-    commands::init::init(&hub, root, &ui, book, ready, json, None).await
+    let install_skill = || commands::skill::install(commands::skill::Scope::Project, false);
+    commands::init::init(&hub, root, &ui, book, ready, json, Some(&install_skill)).await
 }
 
 async fn authors_draft(json: bool) -> Result<(), CliError> {

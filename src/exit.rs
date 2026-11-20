@@ -30,8 +30,7 @@ impl From<&CliError> for Exit {
         match err {
             CliError::Hub(HubError::RateLimited { .. }) => Exit::Incomplete,
             CliError::ConfirmationNeeded(_) => Exit::Usage,
-            CliError::NotImplemented(_)
-            | CliError::Pack(_)
+            CliError::Pack(_)
             | CliError::TokenMissing
             | CliError::TokenMalformed
             | CliError::HubUrlInvalid(_)
