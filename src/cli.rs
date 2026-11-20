@@ -328,7 +328,6 @@ impl CliError {
     pub(crate) fn next(&self) -> Next {
         match self {
             CliError::Hub(err) => err.next(),
-            CliError::NotImplemented(_) => next::NOT_BUILT,
             CliError::Answers(err) if err.is_attestation() => next::ATTEST,
             CliError::Pack(PackError::ChangedWhilePacked { .. }) => next::FILE_CHANGED,
             _ => next::for_code(self.code(), None),
@@ -528,7 +527,6 @@ mod tests {
         let answers =
             |source: AnswersSource| CliError::Answers(source.read(&b"{"[..]).unwrap_err());
         let errors = [
-            CliError::NotImplemented("skill"),
             CliError::Pack(PackError::IgnoreFile {
                 message: "x".into(),
             }),
@@ -569,7 +567,10 @@ mod tests {
                 column: 1,
                 message: "x".into(),
             }),
-            CliError::TomlWrite { path, source: io() },
+            CliError::TomlWrite {
+                path: path.clone(),
+                source: io(),
+            },
             CliError::Upload {
                 err: UploadError::Network("x".into()),
                 review_url: "u".into(),
@@ -586,6 +587,10 @@ mod tests {
             CliError::Update(UpdateError::Unavailable("x".into())),
             CliError::Update(UpdateError::Check("x".into())),
             CliError::Update(UpdateError::Install("x".into())),
+            CliError::SkillInstall {
+                path: path.clone(),
+                source: io(),
+            },
         ];
         for err in errors {
             assert_ne!(err.next(), next::UNKNOWN, "{}", err.code());
