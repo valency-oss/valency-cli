@@ -4,7 +4,6 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// `valency init --answers` reads this format. The test below parses `EXAMPLE` as init does.
 pub const FORMAT: &str = r#"The answers file (--answers) is one JSON object. Look up each id and slug with
 `valency reference --json`, except an organization's id, which the researcher gives. Keys marked
 * are required.

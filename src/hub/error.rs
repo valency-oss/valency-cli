@@ -83,7 +83,6 @@ impl HubError {
         }
     }
 
-    /// The HTTP status of Hub's answer, or of whatever answered in its place.
     pub fn status(&self) -> Option<u16> {
         match self {
             HubError::Api(err) | HubError::Unauthorized(err) | HubError::UpgradeRequired(err) => {
@@ -101,7 +100,7 @@ impl HubError {
     pub fn json(&self) -> Value {
         let mut json = self.bare_json();
         if let Some(error) = json["error"].as_object_mut() {
-            self.next().add_to(error);
+            self.next().fill_missing(error);
         }
         json
     }

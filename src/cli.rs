@@ -38,8 +38,7 @@ submit's failed and incomplete results put next, retry and who beside status ins
 
 Using an agent? `valency skill` prints its instructions; `valency skill install` adds them for your agents.";
 
-/// For a command whose only exit 75 is Hub's rate limit.
-fn writes(what: &str, exit_2: Option<&str>) -> String {
+fn with_rate_limit_exit(what: &str, exit_2: Option<&str>) -> String {
     let exit_2 = exit_2.map(|line| format!("{line}\n")).unwrap_or_default();
     format!(
         "{what}\n\n{exit_2}Exit 75: Hub is rate limiting requests. {}",
@@ -48,7 +47,7 @@ fn writes(what: &str, exit_2: Option<&str>) -> String {
 }
 
 fn init_help() -> String {
-    writes(
+    with_rate_limit_exit(
         "Writes valency.toml, and adds its authors to your author book.\n\
          Sends the answers to Hub, which checks them before valency.toml is written. At a terminal,\n\
          it also sends the start of each .tex file to Hub to draft the author list. When Hub refuses\n\
@@ -62,7 +61,7 @@ fn init_help() -> String {
 }
 
 fn check_help() -> String {
-    writes(
+    with_rate_limit_exit(
         "Writes nothing. Sends valency.toml's answers to Hub to check them; the files stay here.",
         None,
     )
@@ -83,11 +82,11 @@ limiting requests. Run the same command again; it continues where it stopped and
 the paper twice.";
 
 fn reference_help() -> String {
-    writes("Writes nothing. Reads the lists from Hub.", None)
+    with_rate_limit_exit("Writes nothing. Reads the lists from Hub.", None)
 }
 
 fn authors_draft_help() -> String {
-    writes(
+    with_rate_limit_exit(
         "Writes nothing. Sends Hub the start of each .tex file (the first 64 KiB of up to 16\n\
          files), and Hub reads the author list from it.",
         None,
@@ -277,9 +276,8 @@ impl CliError {
     pub(crate) fn next(&self) -> Next {
         match self {
             CliError::Hub(err) => err.next(),
-            // Hub's not_implemented is a Hub without the CLI routes; this one is the CLI's.
             CliError::NotImplemented(_) => next::NOT_BUILT,
-            CliError::Pack(PackError::Changed { .. }) => next::FILE_CHANGED,
+            CliError::Pack(PackError::ChangedWhilePacked { .. }) => next::FILE_CHANGED,
             _ => next::for_code(self.code(), None),
         }
     }
@@ -287,14 +285,13 @@ impl CliError {
     pub(crate) fn json(&self) -> serde_json::Value {
         let message = match self {
             CliError::Hub(err) => return err.json(),
-            // The question to ask the researcher.
             CliError::ConfirmationNeeded(question) => question.clone(),
             _ => self.to_string(),
         };
         let mut error = serde_json::Map::new();
         error.insert("code".into(), self.code().into());
         error.insert("message".into(), message.into());
-        self.next().add_to(&mut error);
+        self.next().fill_missing(&mut error);
         serde_json::json!({ "error": error })
     }
 }
@@ -440,7 +437,6 @@ mod tests {
         Cli::command().debug_assert();
     }
 
-    /// Hub's codes are checked against the contract in `next`; these are the CLI's own.
     #[test]
     fn every_error_the_cli_makes_has_a_next_step() {
         use crate::archive::PackError;
@@ -470,7 +466,7 @@ mod tests {
                 source: io(),
             }),
             CliError::Pack(PackError::NonUtf8 { path: path.clone() }),
-            CliError::Pack(PackError::Changed { path: path.clone() }),
+            CliError::Pack(PackError::ChangedWhilePacked { path: path.clone() }),
             CliError::TokenMissing,
             CliError::TokenMalformed,
             CliError::HubUrlInvalid("x".into()),
@@ -510,7 +506,7 @@ mod tests {
         for err in errors {
             assert_ne!(err.next(), next::UNKNOWN, "{}", err.code());
         }
-        let changed = CliError::Pack(PackError::Changed { path: "x".into() }).json();
+        let changed = CliError::Pack(PackError::ChangedWhilePacked { path: "x".into() }).json();
         assert_eq!(
             (
                 &changed["error"]["code"],

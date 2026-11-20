@@ -450,7 +450,6 @@ mod tests {
         );
     }
 
-    /// `valency init --help` prints this example and format.
     #[test]
     fn the_example_in_the_help_is_answers_init_takes() {
         let answers = AnswersSource::Stdin.read(crate::answers::EXAMPLE.as_bytes());

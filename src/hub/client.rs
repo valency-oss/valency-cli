@@ -540,7 +540,7 @@ mod tests {
         assert_eq!(api.errors[0].path, "authors[1].email");
         let mut with_next = body.clone();
         err.next()
-            .add_to(with_next["error"].as_object_mut().unwrap());
+            .fill_missing(with_next["error"].as_object_mut().unwrap());
         assert_eq!(err.json(), with_next);
         assert_eq!(err.json()["error"]["who"], "agent");
         assert_eq!(

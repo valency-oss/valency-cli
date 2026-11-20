@@ -349,11 +349,11 @@ fn a_file_that_grows_or_shrinks_after_the_walk_stops_the_pack() {
         let listing = archive::list(dir.path(), Limits::HUB).unwrap();
         write(dir.path(), "z.txt", contents);
         match archive::write_archive(dir.path(), listing, Limits::HUB) {
-            Err(err @ PackError::Changed { .. }) => {
+            Err(err @ PackError::ChangedWhilePacked { .. }) => {
                 assert!(err.to_string().contains("z.txt"), "{err}");
                 assert!(err.to_string().contains("changed while"), "{err}");
             }
-            Err(other) => panic!("{change}: expected Changed, got {other:?}"),
+            Err(other) => panic!("{change}: expected ChangedWhilePacked, got {other:?}"),
             Ok(packed) => panic!("{change}: packed {} bytes", packed.manifest[0].size),
         }
     }

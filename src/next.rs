@@ -1,6 +1,3 @@
-//! What to do after each failure, in one place: the last line a person reads on stderr is the
-//! `next` an agent reads in `--json`, beside `retry` and `who`.
-
 use serde_json::{Map, Value, json};
 
 const UPDATE: &str = if cfg!(windows) {
@@ -32,15 +29,12 @@ const REPORT: &str = "Update valency; if it still fails, send Valency the messag
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Who {
     Agent,
-    /// A token, an account, permissions, the researcher's files, or a yes only they can give.
     Researcher,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Next {
-    /// One sentence or two, said to whoever does it.
     pub step: &'static str,
-    /// Running the same command again, with nothing changed, can succeed.
     pub retry: bool,
     pub who: Who,
 }
@@ -84,8 +78,7 @@ pub const STOPPED: Next = agent(
 );
 
 impl Next {
-    /// Leaves a field Hub's own error body already has.
-    pub fn add_to(self, object: &mut Map<String, Value>) {
+    pub fn fill_missing(self, object: &mut Map<String, Value>) {
         let who = match self.who {
             Who::Agent => "agent",
             Who::Researcher => "researcher",
@@ -100,7 +93,6 @@ impl Next {
     }
 }
 
-/// `status` is Hub's HTTP status, for a code this CLI doesn't know.
 pub fn for_code(code: &str, status: Option<u16>) -> Next {
     match code {
         "cli_token_missing" | "cli_token_invalid" => researcher(NEW_TOKEN, false),
@@ -128,7 +120,6 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
             true,
         ),
         "hub_unavailable" | "identity_unavailable" | "upload_unavailable" => agent(WAIT, true),
-        // A gateway's error page during a deploy or an outage.
         "hub_response_invalid" if matches!(status, Some(500..)) => agent(WAIT, true),
         "hub_response_invalid" => researcher(
             "Check that VALENCY_HUB_URL is unset or names the Hub you meant, and that no proxy or \
@@ -264,7 +255,6 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
     }
 }
 
-/// For `"status": "failed"`, by `failure.disposition`.
 pub fn for_failure(disposition: crate::hub::Disposition) -> Next {
     use crate::hub::Disposition;
     match disposition {
@@ -291,15 +281,13 @@ mod tests {
     #[test]
     fn hub_wins_where_its_body_has_the_field() {
         let mut body = json!({ "code": "x", "message": "m", "next": "Hub's" });
-        RATE_LIMITED.add_to(body.as_object_mut().unwrap());
+        RATE_LIMITED.fill_missing(body.as_object_mut().unwrap());
         assert_eq!(
             body,
             json!({ "code": "x", "message": "m", "next": "Hub's", "retry": true, "who": "agent" })
         );
     }
 
-    /// A code the contract adds gets its own next step here before the re-vendored contract
-    /// passes.
     #[test]
     fn every_error_code_in_the_contract_has_a_next_step() {
         let contract: Value =
