@@ -148,9 +148,9 @@ checks it. To take a newer contract, copy the file, update both lines, and run
 the contract.
 
 `skills/valency/` is the agent skill. The binary embeds it, so `valency skill install` writes the
-copy that matches its commands. Tests check that every `valency` command and flag the skill names
-exists, that every error code it lists is one Hub or the CLI sends, and that the answers example
-parses. CI also runs the Agent Skills validator (`skills-ref`).
+copy that matches its commands. The skill leaves command facts to `--help`. Tests check that every
+`valency` command and flag it names exists, and that every code and JSON field it names is one Hub
+or the CLI sends. CI also runs the Agent Skills validator (`skills-ref`).
 
 ## License
 

@@ -7,17 +7,7 @@ use serde_json::json;
 use crate::cli::CliError;
 use crate::output::{self, errln, outln};
 
-const FILES: &[(&str, &str)] = &[
-    ("SKILL.md", include_str!("../../skills/valency/SKILL.md")),
-    (
-        "references/answers.md",
-        include_str!("../../skills/valency/references/answers.md"),
-    ),
-    (
-        "references/errors.md",
-        include_str!("../../skills/valency/references/errors.md"),
-    ),
-];
+const FILES: &[(&str, &str)] = &[("SKILL.md", include_str!("../../skills/valency/SKILL.md"))];
 
 const VERSION_STAMP: &str = "{{CLI_VERSION}}";
 
@@ -162,8 +152,8 @@ mod tests {
         assert!(!description.is_empty() && description.chars().count() <= 1024);
         assert!(front.contains(&format!("  cli_version: \"{VERSION_STAMP}\"")));
         assert!(
-            body.lines().count() < 500,
-            "SKILL.md's body is over 500 lines"
+            body.lines().count() < 150,
+            "SKILL.md's body is over 150 lines; push what only some branches need into the CLI's help"
         );
     }
 
@@ -178,48 +168,6 @@ mod tests {
         for (path, text) in &stamped {
             assert!(!text.contains(VERSION_STAMP), "{path}");
         }
-    }
-
-    #[test]
-    fn every_relative_link_resolves_to_an_embedded_file() {
-        let embedded: BTreeSet<&str> = FILES.iter().map(|(p, _)| *p).collect();
-        let mut links = 0;
-        for (path, text) in FILES {
-            let dir = Path::new(path).parent().unwrap();
-            for target in text.split("](").skip(1).filter_map(|s| s.split(')').next()) {
-                if target.contains("://") {
-                    continue;
-                }
-                let resolved = dir.join(target);
-                let parts: Vec<_> = resolved.iter().map(|p| p.to_str().unwrap()).collect();
-                assert!(
-                    embedded.contains(parts.join("/").as_str()),
-                    "{path} links to {target}"
-                );
-                links += 1;
-            }
-        }
-        assert!(links > 0);
-    }
-
-    #[test]
-    fn the_answers_example_is_an_answers_file_init_accepts() {
-        let answers_md = FILES
-            .iter()
-            .find(|(p, _)| *p == "references/answers.md")
-            .unwrap()
-            .1;
-        let example = answers_md
-            .split_once("```json\n")
-            .and_then(|(_, rest)| rest.split_once("```"))
-            .expect("a json example")
-            .0;
-        let answers: crate::answers::Answers = serde_json::from_str(example).unwrap();
-        assert!(answers.hub.is_none());
-        assert!(matches!(
-            answers.ai,
-            crate::answers::AiUse::Contributors(ref c) if c.len() == 1
-        ));
     }
 
     fn invocations(text: &str) -> Vec<String> {
@@ -263,6 +211,7 @@ mod tests {
                 {
                     return Err(format!("`{line}`: --{long} needs a value"));
                 }
+            } else if word.starts_with('<') {
             } else if let Some(sub) = command.find_subcommand(word) {
                 command = sub;
             } else if command.get_positionals().next().is_none() {
@@ -280,7 +229,7 @@ mod tests {
         let mut root = Cli::command();
         root.build();
         let lines: Vec<String> = FILES.iter().flat_map(|(_, t)| invocations(t)).collect();
-        assert!(lines.contains(&"valency submit --yes --json --wait 90s".to_owned()));
+        assert!(lines.contains(&"valency submit --json --wait 90s".to_owned()));
         let errors: Vec<String> = lines
             .iter()
             .filter_map(|line| check_invocation(&root, line).err())
@@ -312,7 +261,7 @@ mod tests {
             .filter_map(|flag| flag.split(' ').next())
             .collect();
         assert!(
-            named.contains(&"answers") && named.contains(&"yes"),
+            named.contains(&"yes") && named.contains(&"json"),
             "{named:?}"
         );
         let missing: Vec<_> = named.iter().filter(|f| !known.contains(**f)).collect();
@@ -341,21 +290,24 @@ mod tests {
         }
     }
 
-    fn documented_codes(text: &str) -> Vec<&str> {
-        text.lines()
-            .filter_map(|line| line.strip_prefix("| `")?.split_once("` |"))
-            .map(|(code, _)| code)
-            .filter(|code| {
-                code.chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    fn names(text: &str) -> Vec<&str> {
+        text.split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|span| {
+                span.contains('_')
+                    && span
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
             })
             .collect()
     }
 
-    fn sent_by_hub_or_cli(code: &str, contract: &str, source: &str) -> bool {
-        contract.contains(&format!("`{code}`"))
-            || source.contains(&format!("\"{code}\""))
-            || source.contains(&format!("({code})"))
+    fn sent_by_hub_or_cli(name: &str, contract: &str, source: &str) -> bool {
+        contract.contains(&format!("`{name}`"))
+            || contract.contains(&format!("\"{name}\""))
+            || source.contains(&format!("\"{name}\""))
+            || source.contains(&format!("({name})"))
     }
 
     fn cli_source() -> String {
@@ -381,19 +333,16 @@ mod tests {
     }
 
     #[test]
-    fn every_error_code_in_the_skill_is_one_hub_or_the_cli_sends() {
+    fn every_code_and_field_the_skill_names_is_one_hub_or_the_cli_sends() {
         let contract = include_str!("../../contract/cli_v1.openapi.json");
         let source = cli_source();
-        let errors_md = FILES
-            .iter()
-            .find(|(p, _)| *p == "references/errors.md")
-            .unwrap()
-            .1;
-        let codes = documented_codes(errors_md);
-        assert!(codes.contains(&"cli_token_missing") && codes.contains(&"file_too_large"));
-        let unknown: Vec<_> = codes
+        let named = names(skill_md());
+        for expected in ["confirmation_needed", "review_url", "finalized_by"] {
+            assert!(named.contains(&expected), "{expected}: {named:?}");
+        }
+        let unknown: Vec<_> = named
             .into_iter()
-            .filter(|code| !sent_by_hub_or_cli(code, contract, &source))
+            .filter(|name| !sent_by_hub_or_cli(name, contract, &source))
             .collect();
         assert!(
             unknown.is_empty(),

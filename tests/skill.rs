@@ -4,7 +4,6 @@ use std::path::Path;
 use assert_cmd::Command;
 
 const SKILL_MD: &str = include_str!("../skills/valency/SKILL.md");
-const ERRORS_MD: &str = include_str!("../skills/valency/references/errors.md");
 
 fn stamped_skill_md() -> String {
     SKILL_MD.replace("{{CLI_VERSION}}", env!("CARGO_PKG_VERSION"))
@@ -23,15 +22,11 @@ fn assert_installed(dir: &Path) {
         fs::read_to_string(dir.join("SKILL.md")).unwrap(),
         stamped_skill_md()
     );
-    assert_eq!(
-        fs::read_to_string(dir.join("references/errors.md")).unwrap(),
-        ERRORS_MD
-    );
-    assert!(dir.join("references/answers.md").is_file());
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 1, "only SKILL.md");
 }
 
 #[test]
-fn skill_prints_skill_md_with_the_version_then_its_references() {
+fn skill_prints_skill_md_with_the_version() {
     let tmp = tempfile::tempdir().unwrap();
     let out = valency(tmp.path(), tmp.path())
         .arg("skill")
@@ -39,9 +34,7 @@ fn skill_prints_skill_md_with_the_version_then_its_references() {
         .code(0);
     let stdout = String::from_utf8(out.get_output().stdout.clone()).unwrap();
 
-    assert!(stdout.starts_with(&stamped_skill_md()), "{stdout}");
-    assert!(stdout.contains(&format!("\n<!-- references/errors.md -->\n\n{ERRORS_MD}")));
-    assert!(stdout.contains("\n<!-- references/answers.md -->\n\n# The answers file\n"));
+    assert_eq!(stdout, stamped_skill_md());
     assert!(!stdout.contains("{{CLI_VERSION}}"));
     assert!(
         fs::read_dir(tmp.path()).unwrap().next().is_none(),
@@ -50,7 +43,7 @@ fn skill_prints_skill_md_with_the_version_then_its_references() {
 }
 
 #[test]
-fn skill_json_is_one_object_with_every_file() {
+fn skill_json_is_one_object_with_the_skill() {
     let tmp = tempfile::tempdir().unwrap();
     let out = valency(tmp.path(), tmp.path())
         .args(["skill", "--json"])
@@ -58,9 +51,10 @@ fn skill_json_is_one_object_with_every_file() {
         .code(0);
     let body: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
 
-    assert_eq!(body["files"]["SKILL.md"], stamped_skill_md());
-    assert_eq!(body["files"]["references/errors.md"], ERRORS_MD);
-    assert!(body["files"]["references/answers.md"].is_string());
+    assert_eq!(
+        body,
+        serde_json::json!({ "files": { "SKILL.md": stamped_skill_md() } })
+    );
 }
 
 #[test]
