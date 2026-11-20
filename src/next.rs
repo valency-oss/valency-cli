@@ -112,7 +112,7 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
         "cli_upgrade_required" | "etag_required" => researcher(UPDATE, false),
         "self_update_unavailable" => researcher("Update valency the way you installed it.", false),
         "update_check_failed" => agent(
-            "Wait a minute, then run the same command again. If it keeps failing, check that \
+            "Wait a minute, then run valency self update. If it keeps failing, check that \
              github.com is reachable through the network and any proxy.",
             true,
         ),
