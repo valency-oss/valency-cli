@@ -346,18 +346,10 @@ mod tests {
             .collect()
     }
 
-    const LANDING_IN_OPEN_PRS: &[&str] = &[
-        "not_a_terminal",
-        "valency_toml_exists",
-        "not_attested",
-        "cancelled",
-        "prompt_failed",
-        "answers_unreadable",
-        "authors_book_failed",
-    ];
-
     fn sent_by_hub_or_cli(code: &str, contract: &str, source: &str) -> bool {
-        contract.contains(&format!("`{code}`")) || source.contains(&format!("\"{code}\""))
+        contract.contains(&format!("`{code}`"))
+            || source.contains(&format!("\"{code}\""))
+            || source.contains(&format!("({code})"))
     }
 
     fn cli_source() -> String {
@@ -395,28 +387,12 @@ mod tests {
         assert!(codes.contains(&"cli_token_missing") && codes.contains(&"file_too_large"));
         let unknown: Vec<_> = codes
             .into_iter()
-            .filter(|code| {
-                !sent_by_hub_or_cli(code, contract, &source) && !LANDING_IN_OPEN_PRS.contains(code)
-            })
+            .filter(|code| !sent_by_hub_or_cli(code, contract, &source))
             .collect();
         assert!(
             unknown.is_empty(),
             "not sent by Hub or the CLI: {unknown:?}"
         );
         assert!(!sent_by_hub_or_cli("skill_typo_code", contract, &source));
-    }
-
-    #[test]
-    fn codes_still_landing_are_not_in_the_cli_yet() {
-        let contract = include_str!("../../contract/cli_v1.openapi.json");
-        let source = cli_source();
-        let landed: Vec<_> = LANDING_IN_OPEN_PRS
-            .iter()
-            .filter(|code| sent_by_hub_or_cli(code, contract, &source))
-            .collect();
-        assert!(
-            landed.is_empty(),
-            "remove these from LANDING_IN_OPEN_PRS now that the CLI sends them: {landed:?}"
-        );
     }
 }
