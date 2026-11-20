@@ -4,9 +4,11 @@ const UPDATE: &str = "Update valency with valency self update. If it says it can
                       itself, update it the way you installed it.";
 const REINSTALL: &str = if cfg!(windows) {
     "Run valency self update again. If it fails the same way, run the install command again in \
-     PowerShell: powershell -ExecutionPolicy ByPass -c \"irm https://hub.valency.io/install.ps1 | iex\""
+     PowerShell, with the same VALENCY_INSTALL_DIR if you set one when you installed it: \
+     powershell -ExecutionPolicy ByPass -c \"irm https://hub.valency.io/install.ps1 | iex\""
 } else {
-    "Run valency self update again. If it fails the same way, run the install command again: \
+    "Run valency self update again. If it fails the same way, run the install command again, \
+     with the same VALENCY_INSTALL_DIR if you set one when you installed it: \
      curl -fsSL https://hub.valency.io/install.sh | sh"
 };
 const AGAIN: &str = "Run the same command again.";
