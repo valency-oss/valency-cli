@@ -4,6 +4,46 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// `valency init --answers` reads this format. The test below parses `EXAMPLE` as init does.
+pub const FORMAT: &str = r#"The answers file (--answers) is one JSON object. Look up each id and slug with
+`valency reference --json`. Keys marked * are required.
+
+  schema_version *    1
+  license *           A license id from licenses.
+  related             Where else the paper appears: a list of {scheme: "doi" or "url", value,
+                      attested_relation}. attested_relation is optional: "isPreprintOf",
+                      "isVersionOf" or "isIdenticalTo", as the researcher states it.
+  fields.primary *    A field slug from domains[].fields.
+  fields.secondary    Up to 10 more field slugs.
+  fields.topics       Up to 10 topic slugs from topics.
+  keywords            Short phrases.
+  authors *           The byline, in order. Each entry is a person or an organization.
+                      A person: given_names *, family_name, appears_as (the name as printed,
+                      when it isn't "given family"), email (required for each co-author), orcid,
+                      me, and affiliations: a list of {name *, country}.
+                      me: true marks the researcher, on one person. Leave it off everyone when
+                      the researcher submits for an organization on the byline.
+                      An organization: {organization: the id of one of the researcher's Hub
+                      organizations}, and no other key.
+  ai *                {"none": true} when no AI tool contributed. Otherwise {"contributors": [...]},
+                      one entry per tool: template_id * from machine_templates, component_ids
+                      from that template's components, credit_roles * (at least one key from
+                      credit_roles), attribution_level ("COLLABORATOR", the default, or
+                      "AUTHOR"), and display_name, required when the template's
+                      requires_display_name is true.
+  ancillary *         {"answer": "no"} when no code, data or proofs go with the paper. Otherwise
+                      {"answer": "yes", "items": [...]}, each item a role * and a url, or a
+                      sha256 for an artifact that isn't public yet. role: code, data,
+                      formal_proof (add proof_system: "lean4", the default, or "bend2"),
+                      formal_proof_registry, proof_link or astra.
+  version_notes       For a new version of a paper on Hub: what changed.
+  title, abstract     Only to replace what Hub reads from the paper.
+  attested *          true, once the researcher confirms: "I am an author of this work or am
+                      authorized to submit it on behalf of an organization on its byline."
+"#;
+
+pub const EXAMPLE: &str = include_str!("answers.example.json");
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Answers {

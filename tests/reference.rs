@@ -74,12 +74,19 @@ async fn a_refused_token_exits_1_with_hubs_error() {
     let out = reference(&server, Some("tok_revoked"), true).await;
 
     assert_eq!(out.status.code(), Some(1));
-    assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap(), error);
+    let body = serde_json::from_slice::<Value>(&out.stdout).unwrap();
+    assert_eq!(body["error"]["message"], error["error"]["message"]);
+    assert_eq!(body["error"]["who"], "researcher");
+    assert_eq!(body["error"]["retry"], false);
+    let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(
-        String::from_utf8(out.stderr).unwrap(),
-        "Hub didn't accept VALENCY_TOKEN (cli_token_invalid). \
-         Create a token in Hub settings and export it.\n"
+        stderr,
+        format!(
+            "Hub didn't accept VALENCY_TOKEN (cli_token_invalid).\n{}\n",
+            body["error"]["next"].as_str().unwrap()
+        )
     );
+    assert!(stderr.contains("Settings > Access tokens"), "{stderr}");
 }
 
 #[tokio::test]

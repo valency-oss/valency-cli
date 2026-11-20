@@ -11,23 +11,104 @@ use crate::commands;
 use crate::commands::init::{AnswersError, AnswersSource};
 use crate::exit::Exit;
 use crate::hub::{Hub, HubError, UploadError};
+use crate::next::{self, Next};
 use crate::output::{errln, outln};
 use crate::ui::{PromptError, Terminal};
 use crate::valency_toml::FileError;
 
-const AGENT_FOOTER: &str = "Using an agent? `valency skill` prints its instructions; \
-                            `valency skill install` adds them for your agents.";
+const MAIN_HELP: &str = "\
+Exit codes:
+  0    Done.
+  1    Failed. The error's code says why.
+  2    A usage error: a bad flag, or a question valency can't ask without a terminal
+       (not_a_terminal, valency_toml_exists, confirmation_needed).
+  75   Not finished. Run the same command again; it continues where it stopped.
+  141  The program reading the output closed the pipe early, as head does. The command
+       stopped there.
+
+With --json, a failure prints {\"error\": {...}} on stdout, with the fields below. A bad flag
+prints only its reason, on stderr.
+  code     Names the failure. Stable.
+  message  What went wrong.
+  next     What to do next.
+  retry    true when running the same command again, unchanged, can succeed.
+  who      \"researcher\" when only the researcher can do the next step: a token, their
+           account, permissions, their files, or a yes only they can give. Otherwise \"agent\".
+
+Using an agent? `valency skill` prints its instructions; `valency skill install` adds them for your agents.";
+
+/// For a command whose only exit 75 is Hub's rate limit.
+fn writes(what: &str, exit_2: Option<&str>) -> String {
+    let exit_2 = exit_2.map(|line| format!("{line}\n")).unwrap_or_default();
+    format!(
+        "{what}\n\n{exit_2}Exit 75: Hub is rate limiting requests. {}",
+        next::RATE_LIMITED.step
+    )
+}
+
+fn init_help() -> String {
+    writes(
+        "Writes valency.toml, and adds its authors to your author book.\n\
+         Sends the answers to Hub, which checks them before anything is written. At a terminal, it\n\
+         also sends the start of each .tex file to Hub to draft the author list.",
+        Some(
+            "Exit 2: no terminal and no --answers (not_a_terminal), or valency.toml exists and \
+             --yes\nis missing (valency_toml_exists).",
+        ),
+    )
+}
+
+fn check_help() -> String {
+    writes(
+        "Writes nothing. Sends valency.toml's answers to Hub to check them; the files stay here.",
+        None,
+    )
+}
+
+const SUBMIT_HELP: &str = "\
+Writes valency.toml's [hub] table, which links this folder to its submission and paper on Hub.
+Sends Hub the files `valency check` lists, as one archive, and valency.toml's answers. Hub makes
+an unpublished draft; you preview and publish it on Hub.
+
+Exit 2: submit needs a yes, with no terminal and no --yes (confirmation_needed). The question
+is the error's message.
+Exit 75: stopped before it finished, at the --wait limit, on Ctrl-C, or because Hub is rate
+limiting requests. Run the same command again; it continues where it stopped and never sends
+the paper twice.";
+
+fn reference_help() -> String {
+    writes("Writes nothing. Reads the lists from Hub.", None)
+}
+
+fn authors_draft_help() -> String {
+    writes(
+        "Writes nothing. Sends Hub the start of each .tex file (the first 64 KiB of up to 16\n\
+         files), and Hub reads the author list from it.",
+        None,
+    )
+}
+
+const SKILL_HELP: &str = "Writes nothing. Sends nothing to Hub.";
+
+const SKILL_INSTALL_HELP: &str = "\
+Writes .agents/skills/valency and .claude/skills/valency in this folder, or in your home folder
+with --global. Sends nothing to Hub.";
+
+fn init_long_help() -> String {
+    format!(
+        "{}\n\n{}\nExample:\n{}",
+        init_help(),
+        crate::answers::FORMAT,
+        crate::answers::EXAMPLE
+    )
+}
 
 #[derive(Debug, Parser)]
-#[command(name = "valency", version, about = "Submit papers to Valency Hub", after_help = AGENT_FOOTER)]
+#[command(name = "valency", version, about = "Submit papers to Valency Hub", after_help = MAIN_HELP)]
 pub struct Cli {
     /// Print one JSON object on stdout; messages still go to stderr
     #[arg(long, global = true)]
     pub json: bool,
-
-    /// Answer yes to replacing valency.toml and to submit's questions; give init's answers with --answers
-    #[arg(long, global = true)]
-    pub yes: bool,
 
     #[command(subcommand)]
     pub command: Command,
@@ -36,23 +117,38 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Answer the submission questions and write valency.toml
+    #[command(after_help = init_help(), after_long_help = init_long_help())]
     Init {
-        /// Read the answers as JSON from FILE, or from stdin with -, instead of prompting
+        /// Read the answers as JSON from FILE, or from stdin with -, instead of asking.
+        /// `valency init --help` shows the format
         #[arg(long, value_name = "FILE|-")]
         answers: Option<PathBuf>,
+
+        /// Replace an existing valency.toml; its [hub] table is kept
+        #[arg(long)]
+        yes: bool,
     },
 
     /// Check this folder and valency.toml with Hub without submitting
+    #[command(after_help = check_help())]
     Check,
 
     /// Submit this folder to Hub, or finish a submission an earlier run started
+    #[command(after_help = SUBMIT_HELP)]
     Submit {
         /// Stop after this long, for example 90s or 10m, and exit 75; run it again to continue
         #[arg(long, value_name = "DURATION", value_parser = crate::duration::parse)]
         wait: Option<Duration>,
+
+        /// Answer yes to submit's question, which it asks before it sends a new version, finishes a
+        /// submission waiting in review on Hub (replacing edits made there), or sends a paper
+        /// removed from Hub again as a new paper
+        #[arg(long)]
+        yes: bool,
     },
 
     /// List the licenses, credit roles, fields, topics and AI templates Hub accepts
+    #[command(after_help = reference_help())]
     Reference,
 
     /// Work with the author list
@@ -62,6 +158,7 @@ pub enum Command {
     },
 
     /// Print the agent skill's instructions, or install the skill
+    #[command(after_help = SKILL_HELP)]
     Skill {
         #[command(subcommand)]
         command: Option<SkillCommand>,
@@ -71,12 +168,14 @@ pub enum Command {
 #[derive(Debug, Subcommand)]
 pub enum AuthorsCommand {
     /// Draft the author list from the paper, your Hub account and your author book
+    #[command(after_help = authors_draft_help())]
     Draft,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum SkillCommand {
     /// Install the agent skill for the agents in this folder, or for all your projects
+    #[command(after_help = SKILL_INSTALL_HELP)]
     Install {
         /// Install into .agents/skills and .claude/skills in this folder (the default)
         #[arg(long, conflicts_with = "global")]
@@ -169,17 +268,25 @@ impl CliError {
         }
     }
 
-    pub(crate) fn json(&self) -> serde_json::Value {
+    pub(crate) fn next(&self) -> Next {
         match self {
-            CliError::Hub(err) => err.json(),
-            // An agent asks the researcher this, then runs the command again with --yes.
-            CliError::ConfirmationNeeded(question) => {
-                serde_json::json!({ "error": { "code": self.code(), "message": question } })
-            }
-            _ => {
-                serde_json::json!({ "error": { "code": self.code(), "message": self.to_string() } })
-            }
+            CliError::Hub(err) => err.next(),
+            _ => next::for_code(self.code(), None),
         }
+    }
+
+    pub(crate) fn json(&self) -> serde_json::Value {
+        let message = match self {
+            CliError::Hub(err) => return err.json(),
+            // The question to ask the researcher.
+            CliError::ConfirmationNeeded(question) => question.clone(),
+            _ => self.to_string(),
+        };
+        let mut error = serde_json::Map::new();
+        error.insert("code".into(), self.code().into());
+        error.insert("message".into(), message.into());
+        self.next().add_to(&mut error);
+        serde_json::json!({ "error": error })
     }
 }
 
@@ -190,15 +297,11 @@ impl fmt::Display for CliError {
                 write!(f, "valency {command}: not implemented yet")
             }
             CliError::Pack(err) => err.fmt(f),
-            CliError::TokenMissing => write!(
-                f,
-                "VALENCY_TOKEN isn't set (cli_token_missing). \
-                 Create a token in Hub settings and export it."
-            ),
+            CliError::TokenMissing => write!(f, "VALENCY_TOKEN isn't set (cli_token_missing)."),
             CliError::TokenMalformed => write!(
                 f,
                 "VALENCY_TOKEN has spaces or other characters a token never has \
-                 (cli_token_invalid). Copy the token from Hub settings again and export it."
+                 (cli_token_invalid)."
             ),
             CliError::HubUrlInvalid(reason) => {
                 write!(
@@ -209,8 +312,7 @@ impl fmt::Display for CliError {
             CliError::Hub(err) => err.fmt(f),
             CliError::ValencyTomlMissing => write!(
                 f,
-                "There's no valency.toml in this folder (valency_toml_missing). \
-                 Run `valency init` in the paper's folder to write it."
+                "There's no valency.toml in this folder (valency_toml_missing)."
             ),
             CliError::ValencyToml(err) => write!(f, "{err} ({})", self.code()),
             CliError::TomlWrite { path, source } => write!(
@@ -218,29 +320,23 @@ impl fmt::Display for CliError {
                 "Couldn't update {} (valency_toml_unwritable): {source}",
                 path.display()
             ),
-            CliError::Upload { err, review_url } => write!(
-                f,
-                "{err} (upload_failed). Run `valency submit` again; it starts the upload over. \
-                 The submission: {review_url}"
-            ),
+            CliError::Upload { err, review_url } => {
+                write!(f, "{err} (upload_failed). The submission: {review_url}")
+            }
             CliError::ConfirmationNeeded(question) => write!(
                 f,
-                "{question}\nThere's no terminal to answer on (confirmation_needed). \
-                 Run it in a terminal, or pass --yes to answer yes."
+                "{question}\nThere's no terminal to answer on (confirmation_needed)."
             ),
-            CliError::NotATerminal => {
-                write!(f, "not a terminal; pass --answers (see valency skill)")
+            CliError::NotATerminal => write!(
+                f,
+                "There's no terminal to ask the questions on (not_a_terminal)."
+            ),
+            CliError::ValencyTomlExists => {
+                write!(f, "valency.toml already exists (valency_toml_exists).")
             }
-            CliError::ValencyTomlExists => write!(
-                f,
-                "valency.toml already exists (valency_toml_exists). Pass --yes to replace it; \
-                 its [hub] table is kept."
-            ),
-            CliError::TokenCannotSubmit => write!(
-                f,
-                "VALENCY_TOKEN can't submit papers (token_permission). \
-                 Turn on \"Submit papers\" for this token in Hub settings."
-            ),
+            CliError::TokenCannotSubmit => {
+                write!(f, "VALENCY_TOKEN can't submit papers (token_permission).")
+            }
             CliError::NotAttested => write!(
                 f,
                 "valency.toml needs the attestation (not_attested), so it wasn't written."
@@ -253,14 +349,14 @@ impl fmt::Display for CliError {
 
 pub async fn run(cli: Cli) -> Exit {
     let result = match cli.command {
-        Command::Init { answers } => init(answers, cli.yes, cli.json).await,
+        Command::Init { answers, yes } => init(answers, yes, cli.json).await,
         Command::Check => match Hub::from_env() {
             Ok(hub) => commands::check::check(&hub, Path::new("."), cli.json).await,
             Err(err) => Err(err),
         },
-        Command::Submit { wait } => {
+        Command::Submit { wait, yes } => {
             let deadline = wait.and_then(|wait| tokio::time::Instant::now().checked_add(wait));
-            let ui = Terminal::new(cli.yes);
+            let ui = Terminal::new(yes);
             let submitted = match Hub::from_env() {
                 Ok(hub) => {
                     let interrupt = async {
@@ -317,7 +413,7 @@ async fn authors_draft(json: bool) -> Result<(), CliError> {
 }
 
 fn report(err: &CliError, json: bool) -> Exit {
-    errln!("{err}");
+    errln!("{err}\n{}", err.next().step);
     if json {
         outln!("{}", err.json());
     }

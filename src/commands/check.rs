@@ -158,7 +158,7 @@ mod tests {
         let err = check(&hub, dir.path(), false).await.unwrap_err();
 
         assert_eq!(Exit::from(&err), Exit::Error);
-        assert!(err.to_string().contains("Run `valency init`"), "{err}");
+        assert!(err.next().step.starts_with("Run valency init"), "{err}");
         assert!(hub.calls().is_empty());
     }
 

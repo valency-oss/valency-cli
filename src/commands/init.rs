@@ -449,6 +449,20 @@ mod tests {
         );
     }
 
+    /// `valency init --help` prints this example and format.
+    #[test]
+    fn the_example_in_the_help_is_answers_init_takes() {
+        let answers = AnswersSource::Stdin.read(crate::answers::EXAMPLE.as_bytes());
+        assert!(answers.is_ok(), "{answers:?}");
+        let format = crate::answers::FORMAT
+            .split_whitespace()
+            .collect::<Vec<_>>();
+        assert!(
+            format.join(" ").contains(crate::prompts::ATTESTATION),
+            "the attestation init asks"
+        );
+    }
+
     #[tokio::test]
     async fn answers_come_from_stdin_with_a_dash() {
         let mut folder = Folder::new();
@@ -510,8 +524,9 @@ mod tests {
         assert!(matches!(err, CliError::NotATerminal), "{err:?}");
         assert_eq!(
             err.to_string(),
-            "not a terminal; pass --answers (see valency skill)"
+            "There's no terminal to ask the questions on (not_a_terminal)."
         );
+        assert!(err.next().step.contains("valency init --help"), "{err}");
         assert!(hub.calls().is_empty());
     }
 
@@ -533,7 +548,7 @@ mod tests {
 
         assert!(matches!(err, CliError::TokenCannotSubmit), "{err:?}");
         assert!(
-            err.to_string().contains("Turn on \"Submit papers\""),
+            err.next().step.starts_with("Turn on \"Submit papers\""),
             "{err}"
         );
         assert_eq!(hub.calls(), [Call::WhoAmI]);

@@ -148,25 +148,19 @@ impl fmt::Display for PackError {
             }
             PackError::FileTooLarge { path, size, limit } => write!(
                 f,
-                "{} is {size} bytes, over Hub's limit of {limit} bytes per file; \
-                 list it in .hubignore if the paper does not need it",
+                "{} is {size} bytes, over Hub's limit of {limit} bytes per file",
                 path.display()
             ),
-            PackError::ArchiveTooLarge { limit } => write!(
-                f,
-                "the archive is over Hub's limit of {limit} bytes; list large files the paper \
-                 does not need in .hubignore"
-            ),
+            PackError::ArchiveTooLarge { limit } => {
+                write!(f, "the archive is over Hub's limit of {limit} bytes")
+            }
             PackError::TooManyFiles { kind, limit } => write!(
                 f,
-                "the folder has more than {limit} {kind} to pack, Hub's limit; run valency in the \
-                 paper's folder, or list what the paper does not need in .hubignore"
+                "the folder has more than {limit} {kind} to pack, Hub's limit"
             ),
-            PackError::NonUtf8 { path } => write!(
-                f,
-                "{}: the file name is not valid UTF-8; rename it, or list it in .hubignore",
-                path.display()
-            ),
+            PackError::NonUtf8 { path } => {
+                write!(f, "{}: the file name is not valid UTF-8", path.display())
+            }
         }
     }
 }

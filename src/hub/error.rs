@@ -6,8 +6,7 @@ use serde_json::{Value, json};
 use super::wire;
 use super::{SubmissionId, SubmissionState, WorkId};
 
-const INSTALL: &str = "curl -fsSL https://hub.valency.io/install.sh | sh";
-const RATE_LIMITED: &str = "Hub is rate limiting requests; run it again";
+use crate::next::{self, Next};
 
 #[derive(Debug, Clone)]
 pub enum HubError {
@@ -84,7 +83,32 @@ impl HubError {
         }
     }
 
+    /// Hub's HTTP status, when Hub answered with its error envelope.
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            HubError::Api(err) | HubError::Unauthorized(err) | HubError::UpgradeRequired(err) => {
+                Some(err.status)
+            }
+            HubError::RateLimited { .. }
+            | HubError::Network(_)
+            | HubError::Unexpected { .. }
+            | HubError::Unsendable(_) => None,
+        }
+    }
+
+    pub fn next(&self) -> Next {
+        next::for_code(self.code(), self.status())
+    }
+
     pub fn json(&self) -> Value {
+        let mut json = self.bare_json();
+        if let Some(error) = json["error"].as_object_mut() {
+            self.next().add_to(error);
+        }
+        json
+    }
+
+    fn bare_json(&self) -> Value {
         match self {
             HubError::Api(err) | HubError::Unauthorized(err) | HubError::UpgradeRequired(err) => {
                 json!({ "error": err.body })
@@ -137,11 +161,7 @@ impl fmt::Display for HubError {
         match self {
             HubError::Api(err) => {
                 if err.code == "token_permission" {
-                    write!(
-                        f,
-                        "VALENCY_TOKEN can't do that (token_permission). \
-                         Turn on \"Submit papers\" for it in Hub settings."
-                    )?;
+                    write!(f, "VALENCY_TOKEN can't do that (token_permission).")?;
                 } else {
                     write!(f, "{} ({})", err.message, err.code)?;
                 }
@@ -153,20 +173,19 @@ impl fmt::Display for HubError {
                 }
                 write_field_errors(f, &err.errors)
             }
-            HubError::Unauthorized(err) => write!(
-                f,
-                "Hub didn't accept VALENCY_TOKEN ({}). \
-                 Create a token in Hub settings and export it.",
-                err.code
-            ),
+            HubError::Unauthorized(err) => {
+                write!(f, "Hub didn't accept VALENCY_TOKEN ({}).", err.code)
+            }
             HubError::UpgradeRequired(err) => {
                 write!(f, "This CLI is too old for Hub")?;
                 if let Some(min) = &err.min_version {
                     write!(f, ", which needs {min} or later")?;
                 }
-                write!(f, ". Update it: {INSTALL}")
+                write!(f, " ({}).", err.code)
             }
-            HubError::RateLimited { .. } => f.write_str(RATE_LIMITED),
+            HubError::RateLimited { .. } => {
+                write!(f, "Hub is rate limiting requests ({}).", self.code())
+            }
             HubError::Network(detail) => write!(f, "Couldn't reach Hub: {detail}"),
             HubError::Unexpected { status, detail } => write!(
                 f,

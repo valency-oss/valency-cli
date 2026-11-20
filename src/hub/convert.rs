@@ -539,6 +539,13 @@ mod tests {
         toml::from_str(include_str!("../../tests/fixtures/answers/example.toml")).unwrap()
     }
 
+    #[test]
+    fn the_answers_example_in_inits_help_is_one_hub_takes() {
+        let answers: Answers = serde_json::from_str(crate::answers::EXAMPLE).unwrap();
+        let wire = check(&answers, None).unwrap();
+        assert_eq!(wire.answers.authors.len(), 3);
+    }
+
     fn hub_metadata() -> Metadata {
         let read = json!({
             "metadata": {

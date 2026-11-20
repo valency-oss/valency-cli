@@ -1,0 +1,313 @@
+//! What to do after each failure, in one place: the last line a person reads on stderr is the
+//! `next` an agent reads in `--json`, beside `retry` and `who`.
+
+use serde_json::{Map, Value, json};
+
+const UPDATE: &str = "Update valency by running its install command again: \
+                          curl -fsSL https://hub.valency.io/install.sh | sh";
+const AGAIN: &str = "Run the same command again.";
+const WAIT: &str = "Wait a minute, then run the same command again.";
+const MOVED_ON: &str = "Run the same command again; it reads where the submission stands now.";
+const ANSWERS: &str = "Fix each answer that errors[].path names, or the line and column the \
+                       message names, then run the same command again.";
+const NEW_PAPER: &str = "To send this folder as a separate new paper, delete the [hub] table \
+                         from valency.toml, then run the same command again.";
+const WHICH_HUB: &str = "Check that VALENCY_HUB_URL is unset or names the Hub you meant, and that \
+                         VALENCY_TOKEN is the token this paper was submitted with.";
+const NEW_TOKEN: &str = "Create a token in Hub under Settings > Access tokens with \"Submit \
+                         papers\" on, set VALENCY_TOKEN to it in your shell profile, then open a \
+                         new terminal.";
+const REPORT: &str = "Update valency; if it still fails, send Valency the message.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Who {
+    Agent,
+    /// A token, an account, permissions, the researcher's files, or a yes only they can give.
+    Researcher,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Next {
+    /// One sentence or two, said to whoever does it.
+    pub step: &'static str,
+    /// Running the same command again, with nothing changed, can succeed.
+    pub retry: bool,
+    pub who: Who,
+}
+
+const fn agent(step: &'static str, retry: bool) -> Next {
+    Next {
+        step,
+        retry,
+        who: Who::Agent,
+    }
+}
+
+const fn researcher(step: &'static str, retry: bool) -> Next {
+    Next {
+        step,
+        retry,
+        who: Who::Researcher,
+    }
+}
+
+const UNKNOWN: Next = researcher(
+    "Follow the message. A newer valency may know a more specific next step.",
+    false,
+);
+pub const RATE_LIMITED: Next = agent(
+    "Wait a minute or two, then run the same command again.",
+    true,
+);
+pub const STOPPED: Next = agent(
+    "Run the same command again; it continues where this run stopped.",
+    true,
+);
+
+impl Next {
+    /// Leaves a field Hub's own error body already has.
+    pub fn add_to(self, object: &mut Map<String, Value>) {
+        let who = match self.who {
+            Who::Agent => "agent",
+            Who::Researcher => "researcher",
+        };
+        for (key, value) in [
+            ("next", json!(self.step)),
+            ("retry", json!(self.retry)),
+            ("who", json!(who)),
+        ] {
+            object.entry(key).or_insert(value);
+        }
+    }
+}
+
+/// `status` is Hub's HTTP status, for a code this CLI doesn't know.
+pub fn for_code(code: &str, status: Option<u16>) -> Next {
+    match code {
+        "cli_token_missing" | "cli_token_invalid" => researcher(NEW_TOKEN, false),
+        "token_permission" => researcher(
+            "Turn on \"Submit papers\" for this token in Hub under Settings > Access tokens.",
+            false,
+        ),
+        "not_entitled" => researcher("Contact Valency to get Hub access for this account.", false),
+        "cli_upgrade_required" | "etag_required" => researcher(UPDATE, false),
+        "not_implemented" => researcher(
+            "Update valency, and check that VALENCY_HUB_URL is unset or names the Hub you meant.",
+            false,
+        ),
+        "request_invalid" | "request_too_large" => researcher(REPORT, false),
+        "submission_state_unknown" => researcher(
+            "Update valency, then run the same command again. Until then, the submission's review \
+             link shows it on Hub.",
+            false,
+        ),
+
+        "rate_limited" => RATE_LIMITED,
+        "hub_unreachable" => agent(
+            "Wait a minute, then run the same command again. If it keeps failing, check the \
+             network and any proxy.",
+            true,
+        ),
+        "hub_unavailable" | "identity_unavailable" | "upload_unavailable" => agent(WAIT, true),
+        "hub_response_invalid" => researcher(
+            "Check that VALENCY_HUB_URL is unset or names the Hub you meant, and that no proxy or \
+             sign-in page is in the way.",
+            false,
+        ),
+        "hub_url_invalid" => researcher(
+            "Set VALENCY_HUB_URL to the Hub's https:// address, or unset it to use \
+             https://hub.valency.io.",
+            false,
+        ),
+        "not_found" => researcher(WHICH_HUB, false),
+
+        "answers_invalid" | "metadata_invalid" => agent(ANSWERS, false),
+        "answers_unreadable" => agent(
+            "Check the path given to --answers, then run the same command again.",
+            false,
+        ),
+        "title_invalid" => agent(
+            "Give `title` some text, or remove it to use the title Hub reads from the paper, then \
+             run the same command again.",
+            false,
+        ),
+        "identifier_on_valency" => agent(
+            "Remove the `related` entry that points at Valency, then run the same command again.",
+            false,
+        ),
+        "not_attested" => researcher(
+            "Run valency init again once you can confirm the attestation.",
+            false,
+        ),
+        "not_a_terminal" => agent(
+            "Give the answers with --answers FILE, or --answers - to read stdin. \
+             valency init --help shows the format.",
+            false,
+        ),
+        "cancelled" => researcher("Run the same command again when you're ready.", true),
+        "prompt_failed" => agent(
+            "Run the same command again, or give the answers with --answers.",
+            true,
+        ),
+
+        "valency_toml_missing" => {
+            agent("Run valency init in the paper's folder to write it.", false)
+        }
+        "valency_toml_invalid" => researcher(
+            "Fix valency.toml at the line and column the message names, then run the same \
+             command again.",
+            false,
+        ),
+        "valency_toml_unreadable" => researcher(
+            "Fix valency.toml's permissions, then run the same command again.",
+            false,
+        ),
+        "valency_toml_unwritable" => researcher(
+            "Fix the permissions of valency.toml and its folder, or free disk space, then run \
+             the same command again.",
+            false,
+        ),
+        "valency_toml_exists" => researcher(
+            "To replace it, run the same command at a terminal, or with --yes once the \
+             researcher agrees. Its [hub] table is kept.",
+            false,
+        ),
+
+        "file_too_large" => agent(
+            "List the file in .hubignore if the paper doesn't need it, then run the same command \
+             again.",
+            false,
+        ),
+        "archive_too_large" => agent(
+            "List large files the paper doesn't need in .hubignore, then run the same command \
+             again.",
+            false,
+        ),
+        "too_many_files" => agent(
+            "Run valency in the paper's folder, or list what the paper doesn't need in \
+             .hubignore.",
+            false,
+        ),
+        "archive_unsafe" => agent(
+            "Rename or remove the files that `paths` lists, or list them in .hubignore, then run \
+             the same command again.",
+            false,
+        ),
+        "path_not_utf8" => agent(
+            "Rename the file, or list it in .hubignore, then run the same command again.",
+            false,
+        ),
+        "ignore_file_invalid" => agent(
+            "Fix the ignore file the message names, then run the same command again.",
+            false,
+        ),
+        "folder_unreadable" => researcher(
+            "Fix the permissions of what the message names, or list it in .hubignore, then run \
+             the same command again.",
+            false,
+        ),
+
+        "confirmation_needed" => researcher(
+            "Ask the researcher the question in the message. To answer yes, run the same command \
+             at a terminal, or with --yes once the researcher says yes.",
+            false,
+        ),
+        "declined" => researcher("Run the same command again to be asked again.", true),
+        "upload_failed" => agent(
+            "Run the same command again; it starts the upload over.",
+            true,
+        ),
+        "hub_pointer_not_found" => researcher(
+            "Check that VALENCY_HUB_URL and VALENCY_TOKEN are the ones this paper was submitted \
+             with. If it was discarded on Hub, delete what the message names from valency.toml, \
+             then run the same command again.",
+            false,
+        ),
+        "duplicate_file" => researcher(
+            "Look at what Hub already has (`match` names it) before sending this folder again; \
+             Hub refuses the same archive the same way.",
+            false,
+        ),
+        "wrong_status" | "etag_stale" | "conflict" => agent(MOVED_ON, true),
+        "target_not_found" | "target_forbidden" | "target_invalid" => researcher(NEW_PAPER, false),
+        "finalize_refused" => researcher(
+            "Open the submission on Hub; `reason` says why Hub won't make the draft.",
+            false,
+        ),
+
+        _ => match status {
+            Some(500..) => agent(WAIT, true),
+            _ => UNKNOWN,
+        },
+    }
+}
+
+/// For `"status": "failed"`, by `failure.disposition`.
+pub fn for_failure(disposition: crate::hub::Disposition) -> Next {
+    use crate::hub::Disposition;
+    match disposition {
+        Disposition::Retry => agent(AGAIN, true),
+        Disposition::FixAndResubmit => agent(
+            "Fix the paper for what failure.code names, then run the same command again.",
+            false,
+        ),
+        Disposition::Rejected => researcher(
+            "Open the submission's review link; it says why Hub refused this paper.",
+            false,
+        ),
+        Disposition::Unknown => researcher(
+            "Open the submission's review link to see what happened.",
+            false,
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hub_wins_where_its_body_has_the_field() {
+        let mut body = json!({ "code": "x", "message": "m", "next": "Hub's" });
+        RATE_LIMITED.add_to(body.as_object_mut().unwrap());
+        assert_eq!(
+            body,
+            json!({ "code": "x", "message": "m", "next": "Hub's", "retry": true, "who": "agent" })
+        );
+    }
+
+    /// A code the contract adds gets its own next step here before the re-vendored contract
+    /// passes.
+    #[test]
+    fn every_error_code_in_the_contract_has_a_next_step() {
+        let contract: Value =
+            serde_json::from_str(include_str!("../contract/cli_v1.openapi.json")).unwrap();
+        let mut codes = Vec::new();
+        for op in contract["paths"].as_object().unwrap().values() {
+            for op in op.as_object().unwrap().values() {
+                for (status, response) in op["responses"].as_object().unwrap() {
+                    if !status.starts_with(['4', '5']) {
+                        continue;
+                    }
+                    let description = response["description"].as_str().unwrap_or("");
+                    codes.extend(description.split('`').skip(1).step_by(2).map(str::to_owned));
+                }
+            }
+        }
+        codes.sort();
+        codes.dedup();
+        assert!(codes.len() > 20, "{codes:?}");
+        let missing: Vec<_> = codes
+            .iter()
+            .filter(|code| for_code(code, None) == UNKNOWN)
+            .collect();
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+
+    #[test]
+    fn an_unknown_code_falls_back_on_hubs_status() {
+        assert_eq!(for_code("brand_new", Some(503)), agent(WAIT, true));
+        assert_eq!(for_code("brand_new", Some(422)).who, Who::Researcher);
+        assert!(!for_code("brand_new", None).retry);
+    }
+}
