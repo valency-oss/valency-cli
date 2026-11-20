@@ -23,6 +23,12 @@ const VERSION_STAMP: &str = "{{CLI_VERSION}}";
 
 const AGENT_SKILL_DIRS: [[&str; 2]; 2] = [[".agents", "skills"], [".claude", "skills"]];
 
+pub fn installed_in(root: &Path) -> bool {
+    AGENT_SKILL_DIRS
+        .iter()
+        .any(|[agent, skills]| root.join(agent).join(skills).join("valency").exists())
+}
+
 pub enum Scope {
     Project,
     Global,

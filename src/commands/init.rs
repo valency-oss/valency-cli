@@ -9,7 +9,7 @@ use crate::answers::{Answers, HubPointer};
 use crate::archive::{self, Limits};
 use crate::authors_book::AuthorsBook;
 use crate::cli::CliError;
-use crate::commands::authors;
+use crate::commands::{authors, skill};
 use crate::hub::{HubApi, WhoAmI, WorkId};
 use crate::output::outln;
 use crate::prompts;
@@ -298,19 +298,15 @@ fn offer_skill(
     install: &dyn Fn() -> Result<(), CliError>,
 ) {
     let asked = book.path().with_file_name("skill-offered");
-    let installed = [".agents", ".claude"]
-        .iter()
-        .any(|agent| root.join(agent).join("skills").join("valency").exists());
-    if asked.exists() || installed {
+    if asked.exists() || skill::installed_in(root) {
         return;
     }
     // valency.toml is written by now, so stopping here asks again next time instead of failing.
-    let Ok(yes) = ui.yes_no(
+    let Ok(yes) = ui.offer(
         "Install the Valency skill for the agents in this folder?",
         "It writes .agents/skills/valency and .claude/skills/valency, so Claude Code, Codex and \
          other agents can run valency for you. Only asked once; valency skill install does it \
          later.",
-        false,
     ) else {
         return;
     };

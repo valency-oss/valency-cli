@@ -46,6 +46,9 @@ pub trait Ui {
         C: Fn(&str) -> Result<(), String> + Clone + 'static;
     /// A yes or no that only the researcher answers, never `--yes`.
     fn yes_no(&self, message: &str, help: &str, default: bool) -> Result<bool, PromptError>;
+    /// A yes or no asked after `valency.toml` is written, defaulting to no: Esc is `Cancelled`,
+    /// not the interview's "Stop without writing valency.toml?".
+    fn offer(&self, message: &str, help: &str) -> Result<bool, PromptError>;
 }
 
 #[derive(Debug)]
@@ -246,6 +249,18 @@ impl Ui for Terminal {
             }
             prompt.prompt()
         })
+    }
+
+    fn offer(&self, message: &str, help: &str) -> Result<bool, PromptError> {
+        self.done_waiting();
+        match Confirm::new(message)
+            .with_default(false)
+            .with_help_message(help)
+            .prompt()
+        {
+            Err(InquireError::OperationCanceled) => Err(PromptError::Cancelled),
+            answered => answered.map_err(PromptError::from),
+        }
     }
 }
 
@@ -497,6 +512,10 @@ pub mod fake {
             };
             self.log(format!("> {}", if yes { "yes" } else { "no" }));
             Ok(yes)
+        }
+
+        fn offer(&self, message: &str, help: &str) -> Result<bool, PromptError> {
+            self.yes_no(message, help, false)
         }
     }
 }
