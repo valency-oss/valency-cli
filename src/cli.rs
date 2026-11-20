@@ -261,7 +261,10 @@ pub enum CliError {
     Answers(AnswersError),
     Prompt(PromptError),
     Update(UpdateError),
-    SkillInstall { path: PathBuf, source: io::Error },
+    SkillInstall {
+        path: PathBuf,
+        source: io::Error,
+    },
 }
 
 impl From<PromptError> for CliError {
