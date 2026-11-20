@@ -95,10 +95,16 @@ async fn self_update_without_a_receipt_refuses() {
 
     assert_eq!(output.status.code(), Some(1));
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(reply["error"]["code"], "self_update_unavailable");
+    let error = &reply["error"];
+    assert_eq!(error["code"], "self_update_unavailable");
+    assert_eq!(error["next"], "Update valency the way you installed it.");
+    assert_eq!(
+        (&error["retry"], &error["who"]),
+        (&false.into(), &"researcher".into())
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("Update it the way you installed it."),
+        stderr.ends_with("Update valency the way you installed it.\n"),
         "{stderr}"
     );
     assert_eq!(server.received_requests().await.unwrap().len(), 0);

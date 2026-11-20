@@ -1,10 +1,12 @@
 use serde_json::{Map, Value, json};
 
-const UPDATE: &str = if cfg!(windows) {
-    "Update valency by running its install command again in PowerShell: \
-     powershell -ExecutionPolicy ByPass -c \"irm https://hub.valency.io/install.ps1 | iex\""
+const UPDATE: &str = "Update valency with valency self update. If it says it can't update \
+                      itself, update it the way you installed it.";
+const REINSTALL: &str = if cfg!(windows) {
+    "Run valency self update again. If it fails the same way, run the install command again in \
+     PowerShell: powershell -ExecutionPolicy ByPass -c \"irm https://hub.valency.io/install.ps1 | iex\""
 } else {
-    "Update valency by running its install command again: \
+    "Run valency self update again. If it fails the same way, run the install command again: \
      curl -fsSL https://hub.valency.io/install.sh | sh"
 };
 const AGAIN: &str = "Run the same command again.";
@@ -108,6 +110,13 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
         ),
         "not_entitled" => researcher("Contact Valency to get Hub access for this account.", false),
         "cli_upgrade_required" | "etag_required" => researcher(UPDATE, false),
+        "self_update_unavailable" => researcher("Update valency the way you installed it.", false),
+        "update_check_failed" => agent(
+            "Wait a minute, then run the same command again. If it keeps failing, check that \
+             github.com is reachable through the network and any proxy.",
+            true,
+        ),
+        "update_failed" => researcher(REINSTALL, true),
         "not_implemented" => researcher(
             "Update valency, and check that VALENCY_HUB_URL is unset or names the Hub you meant.",
             false,

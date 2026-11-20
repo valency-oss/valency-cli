@@ -23,7 +23,8 @@ Exit codes:
   1    Failed. The error's code says why.
   2    A usage error: a bad flag, or a question valency can't ask without a terminal
        (not_a_terminal, valency_toml_exists, confirmation_needed).
-  75   Not finished. Run the same command again; submit picks up where it stopped.
+  75   Not finished. Run the same command again; submit picks up where it stopped. At a
+       terminal, valency also exits 75 when it updated itself before running the command.
   141  The program reading the output closed the pipe early, as head does. The command
        stopped there.
 
@@ -94,6 +95,16 @@ fn authors_draft_help() -> String {
         None,
     )
 }
+
+const SELF_UPDATE_HELP: &str = "\
+Writes the latest release of valency over this copy, by running that release's installer into
+the folder valency's install receipt names. Sends nothing to Hub; it reads the latest release
+from github.com/valency-oss/valency-cli.
+
+With --json, prints {\"current\", \"latest\", \"updated\"}.
+
+Exit 1 when valency can't update itself (self_update_unavailable), for example when the Valency
+installer didn't install this copy. It exits 2 only for a bad flag, and never exits 75.";
 
 const SKILL_HELP: &str = "Writes nothing. Sends nothing to Hub.";
 
@@ -182,6 +193,7 @@ pub enum Command {
 #[derive(Debug, Subcommand)]
 pub enum SelfCommand {
     /// Update valency to the latest release, with the installer that installed it
+    #[command(after_help = SELF_UPDATE_HELP)]
     Update,
 }
 
@@ -553,6 +565,9 @@ mod tests {
             answers(AnswersSource::File("/nonexistent/answers.json".into())),
             CliError::Prompt(PromptError::Cancelled),
             CliError::Prompt(PromptError::Io(io())),
+            CliError::Update(UpdateError::Unavailable("x".into())),
+            CliError::Update(UpdateError::Check("x".into())),
+            CliError::Update(UpdateError::Install("x".into())),
         ];
         for err in errors {
             assert_ne!(err.next(), next::UNKNOWN, "{}", err.code());

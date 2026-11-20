@@ -480,7 +480,7 @@ impl Updater {
                 errln!("Updated valency {} → {version}. {then}", self.current);
             }
             Ok(Outcome::Latest(version)) => errln!("valency {version} is the latest release."),
-            Err(err) => errln!("{err}"),
+            Err(err) => errln!("{err}\n{}", crate::next::for_code(err.code(), None).step),
         }
         outcome.ok()
     }
@@ -576,11 +576,9 @@ impl fmt::Display for UpdateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let code = self.code();
         match self {
-            UpdateError::Unavailable(reason) => write!(
-                f,
-                "valency can't update itself: {reason} ({code}). \
-                 Update it the way you installed it."
-            ),
+            UpdateError::Unavailable(reason) => {
+                write!(f, "valency can't update itself: {reason} ({code}).")
+            }
             UpdateError::Check(detail) => {
                 write!(
                     f,
