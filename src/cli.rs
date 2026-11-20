@@ -279,6 +279,7 @@ impl CliError {
             CliError::Hub(err) => err.next(),
             // Hub's not_implemented is a Hub without the CLI routes; this one is the CLI's.
             CliError::NotImplemented(_) => next::NOT_BUILT,
+            CliError::Pack(PackError::Changed { .. }) => next::FILE_CHANGED,
             _ => next::for_code(self.code(), None),
         }
     }
@@ -469,6 +470,7 @@ mod tests {
                 source: io(),
             }),
             CliError::Pack(PackError::NonUtf8 { path: path.clone() }),
+            CliError::Pack(PackError::Changed { path: path.clone() }),
             CliError::TokenMissing,
             CliError::TokenMalformed,
             CliError::HubUrlInvalid("x".into()),

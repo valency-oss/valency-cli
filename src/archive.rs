@@ -121,12 +121,18 @@ pub enum PackError {
     NonUtf8 {
         path: PathBuf,
     },
+    /// Written to while it was packed, as by a LaTeX build or an editor's save.
+    Changed {
+        path: PathBuf,
+    },
 }
 
 impl PackError {
     pub fn code(&self) -> &'static str {
         match self {
-            PackError::Walk(_) | PackError::Read { .. } => "folder_unreadable",
+            PackError::Walk(_) | PackError::Read { .. } | PackError::Changed { .. } => {
+                "folder_unreadable"
+            }
             PackError::NonUtf8 { .. } => "path_not_utf8",
             PackError::IgnoreFile { .. } => "ignore_file_invalid",
             PackError::FileTooLarge { .. } => "file_too_large",
@@ -157,6 +163,11 @@ impl fmt::Display for PackError {
             PackError::TooManyFiles { kind, limit } => write!(
                 f,
                 "the folder has more than {limit} {kind} to pack, Hub's limit"
+            ),
+            PackError::Changed { path } => write!(
+                f,
+                "cannot read {}: the file changed while it was being packed",
+                path.display()
             ),
             PackError::NonUtf8 { path } => {
                 write!(f, "{}: the file name is not valid UTF-8", path.display())
@@ -327,9 +338,7 @@ pub(crate) fn write_archive(
             .map_err(read_err(&rel))?
             > 0;
         if reader.read != size || grew {
-            return Err(read_err(&rel)(io::Error::other(
-                "the file changed while it was being packed",
-            )));
+            return Err(PackError::Changed { path: rel });
         }
         manifest.push(Entry {
             path: name,

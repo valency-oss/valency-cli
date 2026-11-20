@@ -59,6 +59,11 @@ pub const NOT_BUILT: Next = researcher(
     "This command isn't built in this version. Update valency to get it.",
     false,
 );
+pub const FILE_CHANGED: Next = agent(
+    "Wait for whatever is writing the file, such as a LaTeX build, to finish, then run the same \
+     command again.",
+    true,
+);
 pub const RATE_LIMITED: Next = agent(
     "Wait a minute or two, then run the same command again.",
     true,
