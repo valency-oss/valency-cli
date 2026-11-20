@@ -584,7 +584,7 @@ mod tests {
             "This CLI is too old for Hub, which needs 0.2.0 or later (cli_upgrade_required)."
         );
         assert!(
-            err.next().step.ends_with("install.sh | sh"),
+            err.next().step.contains("https://hub.valency.io/install."),
             "{}",
             err.next().step
         );

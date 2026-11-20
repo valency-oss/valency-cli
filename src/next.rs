@@ -3,8 +3,13 @@
 
 use serde_json::{Map, Value, json};
 
-const UPDATE: &str = "Update valency by running its install command again: \
-                          curl -fsSL https://hub.valency.io/install.sh | sh";
+const UPDATE: &str = if cfg!(windows) {
+    "Update valency by running its install command again in PowerShell: \
+     powershell -ExecutionPolicy ByPass -c \"irm https://hub.valency.io/install.ps1 | iex\""
+} else {
+    "Update valency by running its install command again: \
+     curl -fsSL https://hub.valency.io/install.sh | sh"
+};
 const AGAIN: &str = "Run the same command again.";
 const WAIT: &str = "Wait a minute, then run the same command again.";
 const MOVED_ON: &str = "Run the same command again; it reads where the submission stands now.";
@@ -14,9 +19,14 @@ const NEW_PAPER: &str = "To send this folder as a separate new paper, delete the
                          from valency.toml, then run the same command again.";
 const WHICH_HUB: &str = "Check that VALENCY_HUB_URL is unset or names the Hub you meant, and that \
                          VALENCY_TOKEN is the token this paper was submitted with.";
-const NEW_TOKEN: &str = "Create a token in Hub under Settings > Access tokens with \"Submit \
-                         papers\" on, set VALENCY_TOKEN to it in your shell profile, then open a \
-                         new terminal.";
+const NEW_TOKEN: &str = if cfg!(windows) {
+    "Create a token in Hub under Settings > Access tokens with \"Submit papers\" on, save it for \
+     your user in PowerShell with [Environment]::SetEnvironmentVariable(\"VALENCY_TOKEN\", \
+     \"<token>\", \"User\"), then open a new terminal."
+} else {
+    "Create a token in Hub under Settings > Access tokens with \"Submit papers\" on, set \
+     VALENCY_TOKEN to it in your shell profile, then open a new terminal."
+};
 const REPORT: &str = "Update valency; if it still fails, send Valency the message.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

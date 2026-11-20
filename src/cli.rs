@@ -510,6 +510,24 @@ mod tests {
         for err in errors {
             assert_ne!(err.next(), next::UNKNOWN, "{}", err.code());
         }
+        let changed = CliError::Pack(PackError::Changed { path: "x".into() }).json();
+        assert_eq!(
+            (
+                &changed["error"]["code"],
+                &changed["error"]["retry"],
+                &changed["error"]["who"]
+            ),
+            (&"folder_unreadable".into(), &true.into(), &"agent".into())
+        );
+        let unreadable = CliError::Pack(PackError::Read {
+            path: "x".into(),
+            source: io(),
+        })
+        .json();
+        assert_eq!(
+            (&unreadable["error"]["retry"], &unreadable["error"]["who"]),
+            (&false.into(), &"researcher".into())
+        );
         for code in [
             "hub_pointer_not_found",
             "submission_state_unknown",

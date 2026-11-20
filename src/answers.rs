@@ -6,7 +6,8 @@ use uuid::Uuid;
 
 /// `valency init --answers` reads this format. The test below parses `EXAMPLE` as init does.
 pub const FORMAT: &str = r#"The answers file (--answers) is one JSON object. Look up each id and slug with
-`valency reference --json`. Keys marked * are required.
+`valency reference --json`, except an organization's id, which the researcher gives. Keys marked
+* are required.
 
   schema_version *    1
   license *           A license id from licenses.
@@ -24,7 +25,7 @@ pub const FORMAT: &str = r#"The answers file (--answers) is one JSON object. Loo
                       me: true marks the researcher, on one person. Leave it off everyone when
                       the researcher submits for an organization on the byline.
                       An organization: {organization: the id of one of the researcher's Hub
-                      organizations}, and no other key.
+                      organizations, from the researcher}, and no other key.
   ai *                {"none": true} when no AI tool contributed. Otherwise {"contributors": [...]},
                       one entry per tool: template_id * from machine_templates, component_ids
                       from that template's components, credit_roles * (at least one key from

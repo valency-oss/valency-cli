@@ -96,7 +96,7 @@ fn yes_belongs_to_init_and_submit_only() {
 #[test]
 fn init_help_shows_the_answers_format_with_an_example() {
     let help = help(&["init"]);
-    assert!(help.contains("Keys marked * are required."), "{help}");
+    assert!(help.contains("* are required."), "{help}");
     assert!(
         help.contains(include_str!("../src/answers.example.json")),
         "{help}"
