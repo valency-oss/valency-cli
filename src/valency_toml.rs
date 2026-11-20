@@ -41,6 +41,18 @@ impl fmt::Display for FileError {
 impl std::error::Error for FileError {}
 
 pub fn read(path: &Path) -> Result<Answers, FileError> {
+    parse(path)
+}
+
+pub fn read_hub(path: &Path) -> Result<Option<HubPointer>, FileError> {
+    #[derive(serde::Deserialize)]
+    struct OnlyHub {
+        hub: Option<HubPointer>,
+    }
+    parse::<OnlyHub>(path).map(|file| file.hub)
+}
+
+fn parse<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, FileError> {
     let text = fs::read_to_string(path).map_err(|source| FileError::Io {
         path: path.to_owned(),
         source,

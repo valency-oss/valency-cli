@@ -6,11 +6,13 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 
 use crate::archive::PackError;
+use crate::authors_book::AuthorsBook;
 use crate::commands;
+use crate::commands::init::{AnswersError, AnswersSource};
 use crate::exit::Exit;
 use crate::hub::{Hub, HubError, UploadError};
 use crate::output::{errln, outln};
-use crate::ui::Terminal;
+use crate::ui::{PromptError, Terminal};
 use crate::valency_toml::FileError;
 
 const AGENT_FOOTER: &str = "Using an agent? `valency skill` prints its instructions; \
@@ -23,7 +25,7 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub json: bool,
 
-    /// Answer yes to every confirmation, for agents and scripts
+    /// Answer yes to replacing valency.toml and to submit's questions; give init's answers with --answers
     #[arg(long, global = true)]
     pub yes: bool,
 
@@ -105,6 +107,18 @@ pub enum CliError {
         review_url: String,
     },
     ConfirmationNeeded(String),
+    NotATerminal,
+    ValencyTomlExists,
+    TokenCannotSubmit,
+    NotAttested,
+    Answers(AnswersError),
+    Prompt(PromptError),
+}
+
+impl From<PromptError> for CliError {
+    fn from(err: PromptError) -> Self {
+        CliError::Prompt(err)
+    }
 }
 
 impl From<PackError> for CliError {
@@ -145,6 +159,13 @@ impl CliError {
             CliError::TomlWrite { .. } => "valency_toml_unwritable",
             CliError::Upload { err, .. } => err.code(),
             CliError::ConfirmationNeeded(_) => "confirmation_needed",
+            CliError::NotATerminal => "not_a_terminal",
+            CliError::ValencyTomlExists => "valency_toml_exists",
+            CliError::TokenCannotSubmit => "token_permission",
+            CliError::NotAttested => "not_attested",
+            CliError::Answers(err) => err.code(),
+            CliError::Prompt(PromptError::Cancelled) => "cancelled",
+            CliError::Prompt(PromptError::Io(_)) => "prompt_failed",
         }
     }
 
@@ -207,13 +228,32 @@ impl fmt::Display for CliError {
                 "{question}\nThere's no terminal to answer on (confirmation_needed). \
                  Run it in a terminal, or pass --yes to answer yes."
             ),
+            CliError::NotATerminal => {
+                write!(f, "not a terminal; pass --answers (see valency skill)")
+            }
+            CliError::ValencyTomlExists => write!(
+                f,
+                "valency.toml already exists (valency_toml_exists). Pass --yes to replace it; \
+                 its [hub] table is kept."
+            ),
+            CliError::TokenCannotSubmit => write!(
+                f,
+                "VALENCY_TOKEN can't submit papers (token_permission). \
+                 Turn on \"Submit papers\" for this token in Hub settings."
+            ),
+            CliError::NotAttested => write!(
+                f,
+                "valency.toml needs the attestation (not_attested), so it wasn't written."
+            ),
+            CliError::Answers(err) => err.fmt(f),
+            CliError::Prompt(err) => write!(f, "{err} ({})", self.code()),
         }
     }
 }
 
 pub async fn run(cli: Cli) -> Exit {
     let result = match cli.command {
-        Command::Init { .. } => Err(CliError::NotImplemented("init")),
+        Command::Init { answers } => init(answers, cli.yes, cli.json).await,
         Command::Check => match Hub::from_env() {
             Ok(hub) => commands::check::check(&hub, Path::new("."), cli.json).await,
             Err(err) => Err(err),
@@ -243,7 +283,7 @@ pub async fn run(cli: Cli) -> Exit {
         },
         Command::Authors {
             command: AuthorsCommand::Draft,
-        } => Err(CliError::NotImplemented("authors draft")),
+        } => authors_draft(cli.json).await,
         Command::Skill { command: None } => Err(CliError::NotImplemented("skill")),
         Command::Skill {
             command: Some(SkillCommand::Install { .. }),
@@ -253,6 +293,27 @@ pub async fn run(cli: Cli) -> Exit {
         Ok(()) => Exit::Ok,
         Err(err) => report(&err, cli.json),
     }
+}
+
+async fn init(answers: Option<PathBuf>, yes: bool, json: bool) -> Result<(), CliError> {
+    let options = commands::init::Options {
+        answers: answers.map(AnswersSource::from_arg),
+        yes,
+        json,
+    };
+    let root = Path::new(".");
+    let ui = Terminal::new(yes);
+    let Some(ready) = commands::init::prepare(root, &ui, &options, io::stdin())? else {
+        return Ok(());
+    };
+    let hub = Hub::from_env()?;
+    let book = AuthorsBook::open();
+    commands::init::init(&hub, root, &ui, book, ready, json, None).await
+}
+
+async fn authors_draft(json: bool) -> Result<(), CliError> {
+    let hub = Hub::from_env()?;
+    commands::authors::authors_draft(&hub, Path::new("."), AuthorsBook::open(), json).await
 }
 
 fn report(err: &CliError, json: bool) -> Exit {

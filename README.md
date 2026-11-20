@@ -8,11 +8,11 @@ valency check     check the folder and valency.toml with Hub
 valency submit    submit the folder; run it again to finish a stopped submit
 ```
 
-The CLI is not usable yet. `valency check` lists the files `submit` will send and the archive's
-SHA-256, then asks Hub whether it accepts `valency.toml`; it exits 1 and names each field Hub
-refuses. `valency reference` lists what Hub accepts. `valency submit` works with a `valency.toml`
-written by hand (`tests/fixtures/answers/example.toml` shows one). Every other command answers
-`not implemented yet` and exits 1.
+The CLI is not usable yet. `valency init` asks the submission questions and writes
+`valency.toml`, and `valency authors draft` drafts the author list. `valency check` lists the files
+`submit` will send and the archive's SHA-256, then asks Hub whether it accepts `valency.toml`; it
+exits 1 and names each field Hub refuses. `valency reference` lists what Hub accepts, and
+`valency submit` sends the folder. Every other command answers `not implemented yet` and exits 1.
 
 `submit` sends the folder as a tar.gz. It leaves out hidden files (`.git/`, `.env`), anything
 matched by a `.gitignore` or `.hubignore` in the folder (even when the folder is not a git
@@ -102,7 +102,7 @@ changes after a submission, the next run asks to submit it as a new version; `--
 | ---- | ------------------------------------------------------------------------- |
 | 0    | Done: finalized, nothing changed, or the check passed.                    |
 | 1    | Failed. With `--json`, `error.code` on stdout says why.                   |
-| 2    | Bad flags, or a question with no terminal to ask it on: pass `--answers` or `--yes`. |
+| 2    | Bad flags, a question with no terminal to ask it on (pass `--answers` or `--yes`), or `init` would replace an existing `valency.toml` without `--yes`. |
 | 75   | Stopped before the submission was finalized, by Ctrl-C, `--wait` or Hub's rate limit. Run the same command again. |
 | 141  | The program reading the output closed it early, as `head` does.           |
 
