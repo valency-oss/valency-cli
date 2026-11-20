@@ -472,11 +472,15 @@ mod tests {
     #[test]
     fn answers_without_the_attestation_are_the_researchers_to_fix() {
         let example: serde_json::Value = serde_json::from_str(crate::answers::EXAMPLE).unwrap();
-        let mut refused = example.clone();
-        refused["attested"] = json!(false);
-        let mut missing = example;
+        let mut missing = example.clone();
         missing.as_object_mut().unwrap().remove("attested");
-        for answers in [refused, missing] {
+        let mut cases = vec![missing];
+        for value in [json!(false), json!(null), json!("no"), json!(1)] {
+            let mut refused = example.clone();
+            refused["attested"] = value;
+            cases.push(refused);
+        }
+        for answers in cases {
             let bytes = answers.to_string();
             let err = CliError::Answers(AnswersSource::Stdin.read(bytes.as_bytes()).unwrap_err());
             assert_eq!(err.code(), "answers_invalid");

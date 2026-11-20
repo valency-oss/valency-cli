@@ -625,7 +625,7 @@ impl Serialize for Attested {
 
 impl<'de> Deserialize<'de> for Attested {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        if bool::deserialize(deserializer)? {
+        if serde_json::Value::deserialize(deserializer)? == serde_json::Value::Bool(true) {
             Ok(Attested)
         } else {
             Err(serde::de::Error::custom(NOT_ATTESTED))
