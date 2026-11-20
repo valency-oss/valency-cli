@@ -34,7 +34,10 @@ draft on Hub. Nothing you run publishes it.
   `valency init` again with new answers. Never delete its `[hub]` table: that table links the
   folder to the paper on Hub.
 - **Read the JSON, not the messages.** With `--json`, stdout gets exactly one JSON object. Messages
-  for people go to stderr.
+  for people go to stderr. One exception: a mistyped flag exits 2 with nothing on stdout, and the
+  reason is on stderr.
+- **Run commands without a terminal attached,** as agent shells normally do. Given a terminal,
+  `submit` asks its questions there and waits for an answer.
 - **Leave `VALENCY_HUB_URL` alone** unless the researcher asks you to use another Hub, such as
   staging.
 
@@ -73,12 +76,14 @@ Every command exits with one of these codes:
 ## Workflow
 
 1. **Look at the folder.** Find the paper: a main `.tex` file or a PDF. If `valency.toml` exists,
-   read it. It holds earlier answers. A `work` id in its `[hub]` table means the paper is already on
-   Hub, and `submit` sends a new version. A `submission` id alone means an earlier `submit` didn't
-   finish, and the next `submit` continues it. Ask the researcher whether the earlier answers still
-   hold. If they do and there is no `work` id, go to step 6. If there is a `work` id, also ask what
-   changed in this version. Write the earlier answers with the new `version_notes` as in step 5,
-   using the `--yes` form, then go to step 6.
+   read it. It holds earlier answers. Its `[hub]` table says where the paper stands on Hub:
+   - A `submission` id (with or without `work`): an earlier `submit` didn't finish, and the next
+     `submit` continues it. Ask the researcher whether the answers still hold. If they do, go to
+     step 6 without rewriting them.
+   - A `work` id and no `submission`: the paper is on Hub, and `submit` sends a new version. Ask
+     whether the answers still hold, and what changed in this version. Write the earlier answers
+     with the new `version_notes` as in step 5, using the `--yes` form, then go to step 6.
+   - No `[hub]` table: if the answers still hold, go to step 6.
 2. **Load the choices.** Run `valency reference --json`. Use it to look up ids and to suggest a few
    likely options. Don't paste whole lists to the researcher.
 3. **Draft the authors.** Run `valency authors draft --json`. Show the researcher the authors in
@@ -106,26 +111,31 @@ Every command exits with one of these codes:
 5. **Write the answers.** Write them as JSON, in the format in
    [references/answers.md](references/answers.md), to a file outside the paper folder, such as a
    temporary directory. A file inside the folder would be sent with the paper. Then run
-   `valency init --answers <file> --json`. If `valency.toml` already exists, the researcher has
-   agreed to new answers, so use the `--yes` form to replace it. If it exits 1 with
-   `answers_invalid`, each `error.errors[].path` names a field. Ask the researcher about each one,
-   fix the file and run it again.
+   `valency init --answers <file> --json`. Use the `--yes` form only when `valency.toml` already
+   exists and the researcher has agreed to replace its answers. If it exits 1 with
+   `answers_invalid`, the message names a line and column in the file, or each
+   `error.errors[].path` names a field. Ask the researcher about each one, fix the file and run the
+   same command again.
 6. **Check.** Run `valency check --json`. Show the researcher which files will be sent and which
    are left out. A file they want left out goes in `.hubignore`, which takes `.gitignore` patterns.
    Fix each `error.errors[].path` with the researcher, as in step 5. If the researcher asked only to
    prepare the submission, stop here.
-7. **Submit.** Run `valency submit --json --wait 90s`. Read `status` in the JSON:
-   - `finalized`: go to step 8. If `finalized_by` is `wizard` or `wizard_after_save`, the
-     submission was finished in Hub's web form, so tell the researcher.
-   - `unchanged`: nothing changed since the last submission. Tell the researcher, naming the paper
-     by its `title`.
+7. **Submit.** Run `valency submit --json --wait 90s`. On exit 2 with `error.code`
+   `confirmation_needed`, ask the researcher the question in `error.message`, word for word. If
+   they say yes, run `valency submit --yes --json --wait 90s`. Otherwise read `status`:
+   - `finalized`: go to step 8. If `finalized_by` is `wizard`, the submission was finished in
+     Hub's web form before these answers were saved: none of them reached Hub. If it is
+     `wizard_after_save`, the answers were saved but the AI use and the code, data or proofs
+     answers weren't sent. In either case, tell the researcher to check those answers on Hub
+     before publishing.
+   - `unchanged`: the paper's files match the version already on Hub (named by `title`), so
+     nothing was sent. Answers changed in `valency.toml` since then were not sent either; tell the
+     researcher.
    - `incomplete` (exit 75): `reason` is `interrupted`, `wait_expired` or `rate_limited`. See
      "Exit 75" below.
-   - `confirmation_needed` (exit 2): ask the researcher the question in `error.message`. If they
-     say yes, run `valency submit --yes --json --wait 90s`.
    - `failed`: Hub couldn't read the paper. See "A submission that failed" in
      [references/errors.md](references/errors.md).
-   - an `error` object (exit 1): look up `error.code` in
+   - no `status`, an `error` object (exit 1): look up `error.code` in
      [references/errors.md](references/errors.md).
 8. **Hand over.** Give the researcher `review_url`. Tell them to open it, choose **Preview how it
    reads**, and then **Publish this version** when it looks right. For a PDF, the full preview can

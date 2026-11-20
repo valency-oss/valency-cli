@@ -59,8 +59,8 @@ powershell -ExecutionPolicy ByPass -c "irm https://hub.valency.io/install.ps1 | 
 ## The answers
 
 Each entry in `errors` names a field in the answers file. Ask the researcher about each one, fix
-the file, and run `valency init --answers <file> --yes --json` again. `--yes` replaces the
-`valency.toml` the last run wrote.
+the file, and run the same `valency init` command again. A failed run writes nothing, so add
+`--yes` only when `valency.toml` already existed and the researcher agreed to replace it.
 
 | Code | Meaning | Fix |
 |---|---|---|
@@ -82,7 +82,7 @@ the file, and run `valency init --answers <file> --yes --json` again. `--yes` re
 | Code | Meaning | Fix |
 |---|---|---|
 | `valency_toml_missing` | The folder has no `valency.toml`. | Run `valency init --answers <file> --json`, after asking the researcher the questions in SKILL.md. |
-| `valency_toml_invalid` | `valency.toml` doesn't parse, or its `[hub]` table holds an id that isn't a Hub id. The message gives the line and column. | Show the researcher the line. They fix the file, or you run `valency init --answers <file> --yes --json` again with their answers. |
+| `valency_toml_invalid` | `valency.toml` doesn't parse, or its `[hub]` table holds an id that isn't a Hub id. The message gives the line and column. | Show the researcher the line. They fix that line first: `valency init` reads the existing file too, so it fails the same way until the line is fixed. |
 | `valency_toml_unreadable` | `valency.toml` can't be read, for example because of its permissions. | Tell the researcher the message. They fix the file's permissions. |
 | `valency_toml_exists` | `init` won't replace an existing `valency.toml` without `--yes`. The command exits 2. | Ask the researcher whether to replace their earlier answers. If they agree, use the `--yes` form. Its `[hub]` table is kept. |
 | `valency_toml_unwritable` | `init` couldn't write `valency.toml`, or `submit` couldn't save its `[hub]` table. | Tell the researcher the message. Once they fix the folder's or file's permissions, or free disk space, run the same command again. |
@@ -110,7 +110,7 @@ the file, and run `valency init --answers <file> --yes --json` again. `--yes` re
 | `upload_failed` | Storage refused or dropped the upload. | Run `valency submit` again. It discards the upload and sends it again. |
 | `hub_pointer_not_found` | Hub has no submission or paper with the id in `valency.toml`'s `[hub]` table for this token. | Check with the researcher that `VALENCY_HUB_URL` and the token are the ones they used before. If they discarded that submission on Hub, they delete the line the message names. |
 | `submission_state_unknown` | Hub reported a submission state this CLI is too old to know. | Ask the researcher to update the CLI (see `cli_upgrade_required`), and give them `error.review_url` to check the submission. |
-| `duplicate_file` | Hub already has this exact archive. `match` says where. | Tell the researcher what `match` names. If it is their own submission or paper, `valency submit` continues from it. |
+| `duplicate_file` | Hub already has this exact archive. `match` says where. | Tell the researcher what `match` names, and ask them to look at it on Hub before you run `valency submit` again. The same folder can be refused the same way again. |
 | `wrong_status` | The submission changed on Hub while the command ran, for example in Hub's web form. | Run `valency submit` again. It reads where the submission stands now. |
 | `etag_stale` | Someone saved changes on Hub between the CLI's read and its save. | Run `valency submit` again. |
 | `etag_required` | The CLI saved without the version Hub needs. | Tell the researcher. Updating the CLI may fix it. |
@@ -118,7 +118,7 @@ the file, and run `valency init --answers <file> --yes --json` again. `--yes` re
 | `target_not_found` | The paper in `valency.toml`'s `[hub]` table isn't on Hub. | Ask the researcher. To send the folder as a separate new paper, they remove the `[hub]` table. |
 | `target_forbidden` | That paper belongs to another account. Only the person who first submitted a paper can send a new version. | Ask the researcher, as for `target_not_found`. |
 | `target_invalid` | That paper can't take a new version. | Ask the researcher, as for `target_not_found`. |
-| `finalize_refused` | Hub wouldn't make the draft. `reason` says why. | Tell the researcher the reason, and give them `review_url`. |
+| `finalize_refused` | Hub wouldn't make the draft. `reason` says why. | Tell the researcher `reason`. If an earlier `submit` gave you a `review_url`, give them that too. |
 
 ## Installing the skill
 

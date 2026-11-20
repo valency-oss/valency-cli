@@ -2,7 +2,7 @@
 
 `valency init --answers <file>` reads the researcher's answers as one JSON object. `init` checks
 them with Hub and writes them to `valency.toml`. Look up every id and slug in
-`valency reference --json`.
+`valency reference --json`, except an organization's id (see "Authors").
 
 ## Example
 
@@ -84,7 +84,7 @@ Each entry is one person or one organization.
 - **`"me": true` marks the researcher.** Exactly one person has it, unless the researcher submits
   for an organization on the byline and isn't an author.
 - **An organization** is `{ "organization": "<id>" }` and takes no other key. Its id is one of the
-  researcher's Hub organizations.
+  researcher's Hub organizations. No command lists those ids, so ask the researcher for it.
 
 ## AI use
 
