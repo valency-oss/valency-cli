@@ -253,14 +253,11 @@ impl Ui for Terminal {
 
     fn offer(&self, message: &str, help: &str) -> Result<bool, PromptError> {
         self.done_waiting();
-        match Confirm::new(message)
+        Confirm::new(message)
             .with_default(false)
             .with_help_message(help)
             .prompt()
-        {
-            Err(InquireError::OperationCanceled) => Err(PromptError::Cancelled),
-            answered => answered.map_err(PromptError::from),
-        }
+            .map_err(PromptError::from)
     }
 }
 

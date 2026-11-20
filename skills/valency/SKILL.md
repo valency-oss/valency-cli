@@ -115,7 +115,8 @@ Every command exits with one of these codes:
    exists and the researcher has agreed to replace its answers. If it exits 1 with
    `answers_invalid`, the message names a line and column in the file, or each
    `error.errors[].path` names a field. Ask the researcher about each one, fix the file and run the
-   same command again.
+   same command again. Once `init` exits 0, delete the answers file: it holds every co-author's
+   email.
 6. **Check.** Run `valency check --json`. Show the researcher which files will be sent and which
    are left out. A file they want left out goes in `.hubignore`, which takes `.gitignore` patterns.
    Fix each `error.errors[].path` with the researcher, as in step 5. If the researcher asked only to
