@@ -82,7 +82,8 @@ Hub reads the title and abstract from the paper. Set them only when the research
 
 - **`confirmation_needed`** (exit 2): `submit` has a question only the researcher can answer.
   Ask them the question in `error.message`, word for word. On a yes, run the same command with
-  `--yes`. On a no, stop and tell them nothing was sent.
+  `--yes`. On a no, stop: this run changed nothing on Hub, and a submission the question names
+  stays there as it is.
 - **Exit 75**: the command stopped before it finished. Run the same command again, after the wait
   `next` names. Each run picks up where the last one stopped. After about ten minutes of exit 75,
   stop and tell the researcher which command to run later.
