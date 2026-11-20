@@ -317,7 +317,9 @@ fn offer_skill(
         ));
     }
     if let Err(err) = if yes { install() } else { Ok(()) } {
-        ui.say(&err.to_string());
+        ui.say(&format!(
+            "{err}\nFix what that names, then run valency skill install."
+        ));
     }
 }
 
@@ -987,6 +989,43 @@ mod tests {
 
         offered(&mut folder, &interview(), &installs).await;
         assert_eq!(installs.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_install_says_how_to_install_later() {
+        let folder = Folder::new();
+        let ui = interview_then(("Install the Valency skill", Yes));
+        let options = Options {
+            answers: None,
+            yes: true,
+            json: false,
+        };
+        let ready = prepare(&folder.root(), &ui, &options, "".as_bytes())
+            .unwrap()
+            .unwrap();
+        let book = AuthorsBook::open_at(folder.book.clone());
+        let install = || {
+            Err(CliError::SkillInstall {
+                path: ".claude/skills/valency".into(),
+                source: io::Error::other("a file is in the way"),
+            })
+        };
+        let hub = terminal_hub().check_replies([Ok(())]);
+        init(
+            &hub,
+            &folder.root(),
+            &ui,
+            book,
+            ready,
+            false,
+            Some(&install),
+        )
+        .await
+        .unwrap();
+
+        let said = ui.transcript().join("\n");
+        assert!(said.contains("(skill_install_failed)"), "{said}");
+        assert!(said.contains("then run valency skill install."), "{said}");
     }
 
     #[tokio::test]
