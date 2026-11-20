@@ -98,13 +98,9 @@ changes after a submission, the next run asks to submit it as a new version; `--
 
 ## Exit codes
 
-| Code | Meaning                                                                   |
-| ---- | ------------------------------------------------------------------------- |
-| 0    | Done: finalized, nothing changed, or the check passed.                    |
-| 1    | Failed. With `--json`, `error.code` on stdout says why.                   |
-| 2    | Bad flags, a question with no terminal to ask it on (pass `--answers` or `--yes`), or `init` would replace an existing `valency.toml` without `--yes`. |
-| 75   | Stopped before the submission was finalized, by Ctrl-C, `--wait` or Hub's rate limit. Run the same command again. |
-| 141  | The program reading the output closed it early, as `head` does.           |
+`valency --help` lists the exit codes, and the fields of the error object `--json` prints on a
+failure: the next step, whether running the command again can work, and who acts. Each command's
+`--help` says what it writes and what it sends to Hub.
 
 ## Development
 

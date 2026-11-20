@@ -100,14 +100,21 @@ async fn hubs_refusal_is_printed_per_field_and_exits_1() {
         [
             "Some answers need fixing. (answers_invalid)",
             "  authors[1].email: Co-authors need an email. (missing)",
+            "Fix each answer that errors[].path names, or the line and column the message \
+             names, then run the same command again.",
         ]
     );
 
     let out = check(&dir, &server, true);
     assert_eq!(out.status.code(), Some(1));
+    let mut passed_through = refusal.clone();
+    let error = passed_through["error"].as_object_mut().unwrap();
+    error.insert("next".into(), json!(lines.last().unwrap()));
+    error.insert("retry".into(), json!(false));
+    error.insert("who".into(), json!("agent"));
     assert_eq!(
         serde_json::from_slice::<Value>(&out.stdout).unwrap(),
-        refusal
+        passed_through
     );
 }
 
@@ -160,8 +167,13 @@ async fn without_valency_toml_it_says_to_run_init() {
     assert_eq!(out.status.code(), Some(1));
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(body["error"]["code"], "valency_toml_missing");
+    assert_eq!(body["error"]["who"], "agent");
     let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(stderr.contains("Run `valency init`"), "{stderr}");
+    assert_eq!(
+        stderr.lines().last(),
+        Some("Run valency init in the paper's folder to write it.")
+    );
+    assert_eq!(body["error"]["next"], stderr.lines().last().unwrap());
     assert!(server.received_requests().await.unwrap().is_empty());
 }
 

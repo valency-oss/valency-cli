@@ -31,7 +31,7 @@ impl AnswersSource {
         }
     }
 
-    fn read(&self, stdin: impl Read) -> Result<Answers, AnswersError> {
+    pub(crate) fn read(&self, stdin: impl Read) -> Result<Answers, AnswersError> {
         let (from, bytes) = match self {
             AnswersSource::Stdin => ("stdin".to_owned(), read_all(stdin)),
             AnswersSource::File(path) => (path.display().to_string(), fs::read(path)),
@@ -63,6 +63,12 @@ pub struct AnswersError {
 }
 
 impl AnswersError {
+    pub fn is_attestation(&self) -> bool {
+        !self.unreadable
+            && (self.problem.contains(crate::answers::NOT_ATTESTED)
+                || self.problem.contains("missing field `attested`"))
+    }
+
     pub fn code(&self) -> &'static str {
         if self.unreadable {
             "answers_unreadable"
@@ -260,8 +266,9 @@ fn save_interview(ui: &impl Ui, root: &Path, answers: &Answers) {
             Ok(mut file) => {
                 match file.write_all(&json) {
                     Ok(()) => ui.say(&format!(
-                        "Saved your answers in {name}. Fix what Hub names there, then run: \
-                         valency init --answers {name}"
+                        "Saved your answers in {name}. To fix what Hub names without answering \
+                         every question again, edit that file, then run: valency init --answers \
+                         {name}"
                     )),
                     Err(err) => ui.say(&format!("Couldn't save your answers in {name}: {err}")),
                 }
@@ -449,6 +456,40 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_example_in_the_help_is_answers_init_takes() {
+        let answers = AnswersSource::Stdin.read(crate::answers::EXAMPLE.as_bytes());
+        assert!(answers.is_ok(), "{answers:?}");
+        let format = crate::answers::FORMAT
+            .split_whitespace()
+            .collect::<Vec<_>>();
+        assert!(
+            format.join(" ").contains(crate::prompts::ATTESTATION),
+            "the attestation init asks"
+        );
+    }
+
+    #[test]
+    fn answers_without_the_attestation_are_the_researchers_to_fix() {
+        let example: serde_json::Value = serde_json::from_str(crate::answers::EXAMPLE).unwrap();
+        let mut missing = example.clone();
+        missing.as_object_mut().unwrap().remove("attested");
+        let mut cases = vec![missing];
+        for value in [json!(false), json!(null), json!("no"), json!(1)] {
+            let mut refused = example.clone();
+            refused["attested"] = value;
+            cases.push(refused);
+        }
+        for answers in cases {
+            let bytes = answers.to_string();
+            let err = CliError::Answers(AnswersSource::Stdin.read(bytes.as_bytes()).unwrap_err());
+            assert_eq!(err.code(), "answers_invalid");
+            assert_eq!(err.next(), crate::next::ATTEST, "{err}");
+        }
+        let other = AnswersSource::Stdin.read(&b"{}"[..]).unwrap_err();
+        assert_ne!(CliError::Answers(other).next(), crate::next::ATTEST);
+    }
+
     #[tokio::test]
     async fn answers_come_from_stdin_with_a_dash() {
         let mut folder = Folder::new();
@@ -510,8 +551,9 @@ mod tests {
         assert!(matches!(err, CliError::NotATerminal), "{err:?}");
         assert_eq!(
             err.to_string(),
-            "not a terminal; pass --answers (see valency skill)"
+            "There's no terminal to ask the questions on (not_a_terminal)."
         );
+        assert!(err.next().step.contains("valency init --help"), "{err}");
         assert!(hub.calls().is_empty());
     }
 
@@ -533,7 +575,7 @@ mod tests {
 
         assert!(matches!(err, CliError::TokenCannotSubmit), "{err:?}");
         assert!(
-            err.to_string().contains("Turn on \"Submit papers\""),
+            err.next().step.starts_with("Turn on \"Submit papers\""),
             "{err}"
         );
         assert_eq!(hub.calls(), [Call::WhoAmI]);
@@ -805,11 +847,14 @@ mod tests {
 
         assert!(!folder.toml().exists());
         let saved = folder.root().join(".valency-answers.json");
-        assert!(ui.transcript().contains(
-            &"Saved your answers in .valency-answers.json. Fix what Hub names there, then run: \
+        assert!(
+            ui.transcript().contains(
+                &"Saved your answers in .valency-answers.json. To fix what Hub names without \
+              answering every question again, edit that file, then run: \
               valency init --answers .valency-answers.json"
-                .to_owned()
-        ));
+                    .to_owned()
+            )
+        );
         folder
             .init(
                 &hub,

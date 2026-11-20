@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "license": "CC-BY-4.0",
+  "related": [
+    { "scheme": "doi", "value": "10.1234/example", "attested_relation": "isPreprintOf" }
+  ],
+  "fields": {
+    "primary": "oceanography",
+    "secondary": ["climatology"],
+    "topics": ["ocean-heat-content"]
+  },
+  "keywords": ["ocean heat", "argo floats"],
+  "authors": [
+    {
+      "given_names": "Ada",
+      "family_name": "Lovelace",
+      "appears_as": "A. Lovelace",
+      "email": "ada@example.edu",
+      "orcid": "0000-0002-1825-0097",
+      "me": true,
+      "affiliations": [{ "name": "University of London", "country": "GB" }]
+    },
+    {
+      "given_names": "Charles",
+      "family_name": "Babbage",
+      "email": "cb@example.org",
+      "affiliations": [{ "name": "Analytical Engines Ltd" }]
+    },
+    { "organization": "O_7f3k2m9q" }
+  ],
+  "ai": {
+    "contributors": [
+      {
+        "template_id": "4f6a8c0e-2b4d-4f6a-8c0e-2b4d6f8a0c2e",
+        "component_ids": ["9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d"],
+        "credit_roles": ["Software"],
+        "attribution_level": "COLLABORATOR"
+      }
+    ]
+  },
+  "ancillary": {
+    "answer": "yes",
+    "items": [
+      { "role": "code", "url": "https://github.com/ada/ocean-heat" },
+      { "role": "formal_proof", "proof_system": "lean4", "url": "https://github.com/ada/ocean-heat-proofs" }
+    ]
+  },
+  "attested": true
+}

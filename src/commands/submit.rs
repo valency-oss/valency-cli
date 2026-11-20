@@ -14,16 +14,16 @@ use crate::commands::check::decimal_size;
 use crate::exit::Exit;
 use crate::hub::error::{ApiError, MatchRelationship};
 use crate::hub::{
-    DocumentState, Failure, HubApi, HubError, SubmissionId, SubmissionState, SubmissionStatus,
-    Work, WorkId,
+    Disposition, DocumentState, Failure, HubApi, HubError, SubmissionId, SubmissionState,
+    SubmissionStatus, Work, WorkId,
 };
+use crate::next::{self, Next};
 use crate::output::outln;
 use crate::ui::Ui;
 use crate::valency_toml;
 
 const PARSING: &str = "Hub is parsing your paper (usually 30 to 90 seconds)…";
 const CHECKING_UPLOAD: &str = "Checking whether Hub got the upload an earlier run started…";
-const AGAIN: &str = "run `valency submit` again";
 const FIRST_POLL: Duration = Duration::from_secs(2);
 const LAST_POLL: Duration = Duration::from_secs(5);
 const UPLOAD_GRACE: Duration = Duration::from_secs(30);
@@ -621,7 +621,32 @@ fn short(id: Uuid) -> String {
 }
 
 impl Outcome {
+    fn next(&self) -> Option<Next> {
+        match self {
+            Outcome::Finalized { .. } | Outcome::Unchanged { .. } => None,
+            Outcome::Failed { failure, .. } => Some(next::for_failure(
+                failure
+                    .as_ref()
+                    .map_or(Disposition::Unknown, |f| f.disposition),
+            )),
+            Outcome::Stopped {
+                why: Stop::RateLimited,
+                ..
+            } => Some(next::RATE_LIMITED),
+            Outcome::Stopped { .. } => Some(next::STOPPED),
+            Outcome::Gone(_) => Some(next::for_code("hub_pointer_not_found", None)),
+            Outcome::UnknownState { .. } => Some(next::for_code("submission_state_unknown", None)),
+            Outcome::Declined { .. } => Some(next::for_code("declined", None)),
+        }
+    }
+
     fn lines(&self) -> Vec<String> {
+        let mut lines = self.what_happened();
+        lines.extend(self.next().map(|next| next.step.to_owned()));
+        lines
+    }
+
+    fn what_happened(&self) -> Vec<String> {
         let mut lines = Vec::new();
         match self {
             Outcome::Finalized {
@@ -673,47 +698,33 @@ impl Outcome {
                     "Hub couldn't process the submission"
                 };
                 lines.push(format!("{when} ({code}): {review_url}"));
-                lines.push(match failure.as_ref().map(|f| f.disposition) {
-                    Some(crate::hub::Disposition::Retry) => {
-                        format!("Hub's side failed. To try again, {AGAIN}.")
-                    }
-                    Some(crate::hub::Disposition::Rejected) => {
-                        "Hub refused this paper. The link above says why.".into()
-                    }
-                    _ => format!("Fix the paper, then {AGAIN}."),
-                });
+                if let Some(Disposition::Retry) = failure.as_ref().map(|f| f.disposition) {
+                    lines.push("The failure was on Hub's side.".into());
+                }
             }
-            Outcome::Gone(gone) => {
-                let (what, fix) = match gone {
-                    Gone::Submission(id) => (
-                        format!("submission {id}"),
-                        "To submit this folder again, delete `submission` from [hub] in valency.toml.",
-                    ),
-                    Gone::Work(id) => (
-                        format!("work {id}"),
-                        "To submit this folder as a new paper, delete [hub] from valency.toml.",
-                    ),
-                };
-                lines.push(format!(
-                    "Hub has no {what} for this token. It was discarded, or [hub] in \
-                     valency.toml is from another Hub or account (check VALENCY_HUB_URL and \
-                     VALENCY_TOKEN)."
-                ));
-                lines.push(fix.into());
-            }
+            Outcome::Gone(gone) => lines.push(match gone {
+                Gone::Submission(id) => format!(
+                    "Hub has no submission {id} for this token (hub_pointer_not_found), from \
+                     `submission` in valency.toml's [hub] table. It was discarded on Hub, or it \
+                     is from another Hub or account."
+                ),
+                Gone::Work(id) => format!(
+                    "Hub has no work {id} for this token (hub_pointer_not_found), from \
+                     valency.toml's [hub] table. It was removed from Hub, or it is from another \
+                     Hub or account."
+                ),
+            }),
             Outcome::UnknownState { review_url } => lines.push(format!(
-                "Hub reports a state this version of the CLI doesn't know. \
-                 See it on Hub: {review_url}"
+                "Hub reports a state this version of the CLI doesn't know \
+                 (submission_state_unknown). See it on Hub: {review_url}"
             )),
             Outcome::Stopped { review_url, why } => {
                 lines.push(match why {
-                    Stop::Interrupted => format!("Stopped. To finish, {AGAIN}."),
+                    Stop::Interrupted => "Stopped before it finished.".into(),
                     Stop::WaitExpired => {
-                        format!(
-                            "Stopped at the --wait limit; Hub is still working. To finish, {AGAIN}."
-                        )
+                        "Stopped at the --wait limit; Hub is still working.".into()
                     }
-                    Stop::RateLimited => "Hub is rate limiting requests; run it again".into(),
+                    Stop::RateLimited => "Hub is rate limiting requests (rate_limited).".into(),
                 });
                 if let Some(url) = review_url {
                     lines.push(format!("The submission: {url}"));
@@ -730,6 +741,19 @@ impl Outcome {
     }
 
     pub fn json(&self) -> Value {
+        let mut json = self.bare_json();
+        if let Some(next) = self.next() {
+            let object = match json.get_mut("error") {
+                Some(error) => error,
+                None => &mut json,
+            };
+            next.add_to(object.as_object_mut().expect("an outcome is an object"));
+        }
+        json
+    }
+
+    fn bare_json(&self) -> Value {
+        let message = self.what_happened().join(" ");
         match self {
             Outcome::Finalized {
                 work,
@@ -768,21 +792,20 @@ impl Outcome {
                 "failure": failure.as_ref().map(|f| json!({
                     "code": f.code,
                     "disposition": match f.disposition {
-                        crate::hub::Disposition::Retry => "retry",
-                        crate::hub::Disposition::FixAndResubmit => "fix_and_resubmit",
-                        crate::hub::Disposition::Rejected => "rejected",
-                        crate::hub::Disposition::Unknown => "unknown",
+                        Disposition::Retry => "retry",
+                        Disposition::FixAndResubmit => "fix_and_resubmit",
+                        Disposition::Rejected => "rejected",
+                        Disposition::Unknown => "unknown",
                     },
                 })),
             }),
             Outcome::Gone(_) => json!({ "error": {
                 "code": "hub_pointer_not_found",
-                "message": self.lines().join(" "),
+                "message": message,
             }}),
             Outcome::Stopped { review_url, why } => json!({
                 "status": "incomplete",
                 "review_url": review_url,
-                "next": AGAIN,
                 "reason": match why {
                     Stop::Interrupted => "interrupted",
                     Stop::WaitExpired => "wait_expired",
@@ -791,12 +814,12 @@ impl Outcome {
             }),
             Outcome::UnknownState { review_url } => json!({ "error": {
                 "code": "submission_state_unknown",
-                "message": self.lines().join(" "),
+                "message": message,
                 "review_url": review_url,
             }}),
             Outcome::Declined { review_url } => json!({ "error": {
                 "code": "declined",
-                "message": self.lines().join(" "),
+                "message": message,
                 "review_url": review_url,
             }}),
         }

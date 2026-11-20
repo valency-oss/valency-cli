@@ -10,6 +10,7 @@ mod exit;
     expect(dead_code, reason = "init, check and submit call the rest")
 )]
 mod hub;
+mod next;
 mod output;
 mod prompts;
 mod ui;

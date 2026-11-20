@@ -121,12 +121,17 @@ pub enum PackError {
     NonUtf8 {
         path: PathBuf,
     },
+    ChangedWhilePacked {
+        path: PathBuf,
+    },
 }
 
 impl PackError {
     pub fn code(&self) -> &'static str {
         match self {
-            PackError::Walk(_) | PackError::Read { .. } => "folder_unreadable",
+            PackError::Walk(_) | PackError::Read { .. } | PackError::ChangedWhilePacked { .. } => {
+                "folder_unreadable"
+            }
             PackError::NonUtf8 { .. } => "path_not_utf8",
             PackError::IgnoreFile { .. } => "ignore_file_invalid",
             PackError::FileTooLarge { .. } => "file_too_large",
@@ -148,25 +153,24 @@ impl fmt::Display for PackError {
             }
             PackError::FileTooLarge { path, size, limit } => write!(
                 f,
-                "{} is {size} bytes, over Hub's limit of {limit} bytes per file; \
-                 list it in .hubignore if the paper does not need it",
+                "{} is {size} bytes, over Hub's limit of {limit} bytes per file",
                 path.display()
             ),
-            PackError::ArchiveTooLarge { limit } => write!(
-                f,
-                "the archive is over Hub's limit of {limit} bytes; list large files the paper \
-                 does not need in .hubignore"
-            ),
+            PackError::ArchiveTooLarge { limit } => {
+                write!(f, "the archive is over Hub's limit of {limit} bytes")
+            }
             PackError::TooManyFiles { kind, limit } => write!(
                 f,
-                "the folder has more than {limit} {kind} to pack, Hub's limit; run valency in the \
-                 paper's folder, or list what the paper does not need in .hubignore"
+                "the folder has more than {limit} {kind} to pack, Hub's limit"
             ),
-            PackError::NonUtf8 { path } => write!(
+            PackError::ChangedWhilePacked { path } => write!(
                 f,
-                "{}: the file name is not valid UTF-8; rename it, or list it in .hubignore",
+                "cannot read {}: the file changed while it was being packed",
                 path.display()
             ),
+            PackError::NonUtf8 { path } => {
+                write!(f, "{}: the file name is not valid UTF-8", path.display())
+            }
         }
     }
 }
@@ -333,9 +337,7 @@ pub(crate) fn write_archive(
             .map_err(read_err(&rel))?
             > 0;
         if reader.read != size || grew {
-            return Err(read_err(&rel)(io::Error::other(
-                "the file changed while it was being packed",
-            )));
+            return Err(PackError::ChangedWhilePacked { path: rel });
         }
         manifest.push(Entry {
             path: name,
