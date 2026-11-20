@@ -352,13 +352,15 @@ async fn ctrl_c_during_the_parse_stops_with_the_link_and_keeps_the_pointer() {
     assert_eq!(
         outcome.lines(),
         [
-            "Stopped. To finish, run `valency submit` again.".to_owned(),
-            format!("The submission: {url}")
+            "Stopped before it finished.".to_owned(),
+            format!("The submission: {url}"),
+            "Run the same command again; it continues where this run stopped.".to_owned(),
         ]
     );
     assert_eq!(
         outcome.json(),
-        json!({ "status": "incomplete", "review_url": url, "next": "run `valency submit` again", "reason": "interrupted" })
+        json!({ "status": "incomplete", "review_url": url, "reason": "interrupted",
+                "next": "Run the same command again; it continues where this run stopped.", "retry": true, "who": "agent" })
     );
 }
 
@@ -534,9 +536,11 @@ async fn with_no_terminal_and_no_yes_a_question_is_a_usage_error() {
 
     assert!(matches!(err, CliError::ConfirmationNeeded(_)), "{err:?}");
     assert_eq!(Exit::from(&err), Exit::Usage);
+    assert!(err.to_string().ends_with("(confirmation_needed)."), "{err}");
     assert!(
-        err.to_string().ends_with("pass --yes to answer yes."),
-        "{err}"
+        err.next()
+            .step
+            .contains("--yes once the researcher says yes")
     );
 }
 
@@ -593,13 +597,16 @@ async fn a_run_that_finds_it_finalized_or_failed_reports_it() {
                 "Hub couldn't process the submission (latex_no_root): {}",
                 failed.review_url
             ),
-            "Fix the paper, then run `valency submit` again.".to_owned(),
+            "Fix the paper for what failure.code names, then run the same command again."
+                .to_owned(),
         ]
     );
     assert_eq!(
         outcome.json(),
         json!({ "status": "failed", "review_url": failed.review_url,
-                "failure": { "code": "latex_no_root", "disposition": "fix_and_resubmit" } })
+                "failure": { "code": "latex_no_root", "disposition": "fix_and_resubmit" },
+                "next": "Fix the paper for what failure.code names, then run the same command again.",
+                "retry": false, "who": "agent" })
     );
 }
 
@@ -805,17 +812,20 @@ async fn a_pointer_hub_answers_404_for_is_kept_and_reported() {
     assert_eq!(Exit::from(&outcome), Exit::Error);
     assert_eq!(outcome.json()["error"]["code"], "hub_pointer_not_found");
     assert_eq!(fs::read(dir.path().join("valency.toml")).unwrap(), before);
-    assert_eq!(
-        outcome.lines()[1],
-        "To submit this folder again, delete `submission` from [hub] in valency.toml."
+    assert!(
+        outcome.lines()[0].contains("from `submission` in valency.toml's [hub] table"),
+        "{:?}",
+        outcome.lines()
     );
+    assert_eq!(outcome.json()["error"]["who"], "researcher");
 
     let dir = folder(&work_pointer());
     let hub = FakeHub::default().work_replies([Err(fake::api_error(404, "not_found"))]);
     let outcome = run(&hub, &dir, &Script::default()).await.unwrap();
     assert_eq!(outcome, Outcome::Gone(Gone::Work(WORK)));
     assert_eq!(pointer(&dir).work, Some(WORK.0));
-    assert!(outcome.lines()[0].contains("check VALENCY_HUB_URL and VALENCY_TOKEN"));
+    assert!(outcome.lines()[0].contains("from valency.toml's [hub] table"));
+    assert!(outcome.lines()[1].starts_with("Check that VALENCY_HUB_URL and VALENCY_TOKEN"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1040,8 +1050,9 @@ async fn storage_refusing_the_upload_names_the_link_and_the_fix() {
     assert_eq!(Exit::from(&err), Exit::Error);
     let text = err.to_string();
     assert!(text.contains("Policy expired"), "{text}");
-    assert!(text.contains("Run `valency submit` again"), "{text}");
     assert!(text.ends_with(&status(AwaitingUpload).review_url), "{text}");
+    assert!(err.next().step.contains("starts the upload over"));
+    assert!(err.next().retry);
     assert_eq!(pointer(&dir).submission, Some(SUBMISSION.0));
 }
 
@@ -1067,11 +1078,13 @@ async fn a_rate_limit_that_outlasts_the_client_stops_the_run() {
     assert_eq!(Exit::from(&outcome), Exit::Incomplete);
     assert_eq!(
         outcome.json(),
-        json!({ "status": "incomplete", "review_url": url, "next": "run `valency submit` again", "reason": "rate_limited" })
+        json!({ "status": "incomplete", "review_url": url, "reason": "rate_limited",
+                "next": "Wait a minute or two, then run the same command again.",
+                "retry": true, "who": "agent" })
     );
     assert_eq!(
         outcome.lines()[0],
-        "Hub is rate limiting requests; run it again"
+        "Hub is rate limiting requests (rate_limited)."
     );
 }
 
@@ -1101,7 +1114,7 @@ async fn the_folder_must_have_a_valid_valency_toml() {
     fs::remove_file(dir.path().join("valency.toml")).unwrap();
     let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
     assert_eq!(err.code(), "valency_toml_missing");
-    assert!(err.to_string().contains("Run `valency init`"), "{err}");
+    assert!(err.next().step.starts_with("Run valency init"), "{err}");
 
     let dir = folder("[hub]\nsubmission = \"7c1e\"\n");
     let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
@@ -1225,12 +1238,12 @@ fn a_question_reaches_the_agent_as_the_whole_message() {
                     valency.toml? Edits made in the Hub wizard will be replaced.";
     let err = CliError::ConfirmationNeeded(question.into());
 
-    assert_eq!(
-        err.json(),
-        json!({ "error": { "code": "confirmation_needed", "message": question } })
-    );
+    let body = err.json();
+    assert_eq!(body["error"]["message"], question);
+    assert_eq!(body["error"]["who"], "researcher");
+    assert_eq!(body["error"]["retry"], false);
+    assert_eq!(body["error"]["next"], err.next().step);
     assert!(err.to_string().starts_with(question));
-    assert!(err.to_string().ends_with("pass --yes to answer yes."));
 }
 
 #[tokio::test(start_paused = true)]

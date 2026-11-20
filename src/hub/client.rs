@@ -538,7 +538,11 @@ mod tests {
         };
         assert_eq!((api.status, api.code.as_str()), (422, "answers_invalid"));
         assert_eq!(api.errors[0].path, "authors[1].email");
-        assert_eq!(err.json(), body);
+        let mut with_next = body.clone();
+        err.next()
+            .add_to(with_next["error"].as_object_mut().unwrap());
+        assert_eq!(err.json(), with_next);
+        assert_eq!(err.json()["error"]["who"], "agent");
         assert_eq!(
             err.to_string(),
             "Some answers need fixing. Each error names the field. (answers_invalid)\n  \
@@ -555,12 +559,13 @@ mod tests {
         let err = hub(&server).reference().await.unwrap_err();
 
         assert!(matches!(err, HubError::Unauthorized(_)), "{err:?}");
+        assert_eq!(err.next().who, crate::next::Who::Researcher);
         assert_eq!(
             err.to_string(),
-            "Hub didn't accept VALENCY_TOKEN (cli_token_invalid). \
-             Create a token in Hub settings and export it."
+            "Hub didn't accept VALENCY_TOKEN (cli_token_invalid)."
         );
-        assert_eq!(err.json(), json!({ "error": body["error"] }));
+        assert_eq!(err.json()["error"]["message"], body["error"]["message"]);
+        assert_eq!(err.json()["error"]["who"], "researcher");
     }
 
     #[tokio::test]
@@ -576,8 +581,12 @@ mod tests {
         assert_eq!(err.code(), "cli_upgrade_required");
         assert_eq!(
             err.to_string(),
-            "This CLI is too old for Hub, which needs 0.2.0 or later. \
-             Update it: curl -fsSL https://hub.valency.io/install.sh | sh"
+            "This CLI is too old for Hub, which needs 0.2.0 or later (cli_upgrade_required)."
+        );
+        assert!(
+            err.next().step.contains("https://hub.valency.io/install."),
+            "{}",
+            err.next().step
         );
     }
 
@@ -604,6 +613,8 @@ mod tests {
             "{gateway}"
         );
         assert!(garbled.to_string().contains("missing field"), "{garbled}");
+        assert!(gateway.next().retry, "a gateway page is waited out");
+        assert!(!garbled.next().retry);
     }
 
     #[tokio::test]
@@ -786,8 +797,9 @@ mod tests {
         assert_eq!(err.code(), "rate_limited");
         assert_eq!(
             err.to_string(),
-            "Hub is rate limiting requests; run it again"
+            "Hub is rate limiting requests (rate_limited)."
         );
+        assert!(err.next().retry);
     }
 
     #[tokio::test]

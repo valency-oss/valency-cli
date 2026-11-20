@@ -293,10 +293,13 @@ async fn ctrl_c_during_the_parse_exits_75_with_the_link() {
     let url = format!("https://hub.valency.io/submit/{SUBMISSION}");
     assert_eq!(
         serde_json::from_slice::<Value>(&out.stdout).unwrap(),
-        json!({ "status": "incomplete", "review_url": url, "next": "run `valency submit` again", "reason": "interrupted" })
+        json!({ "status": "incomplete", "review_url": url, "reason": "interrupted",
+                "next": "Run the same command again; it continues where this run stopped.",
+                "retry": true, "who": "agent" })
     );
     assert!(text(&out.stderr).ends_with(&format!(
-        "Stopped. To finish, run `valency submit` again.\nThe submission: {url}\n"
+        "Stopped before it finished.\nThe submission: {url}\n\
+         Run the same command again; it continues where this run stopped.\n"
     )));
 }
 
@@ -358,10 +361,13 @@ async fn cloudflares_rate_limit_is_waited_out_then_reported() {
     assert_eq!(out.status.code(), Some(75));
     assert_eq!(
         serde_json::from_slice::<Value>(&out.stdout).unwrap(),
-        json!({ "status": "incomplete", "review_url": null, "next": "run `valency submit` again", "reason": "rate_limited" })
+        json!({ "status": "incomplete", "review_url": null, "reason": "rate_limited",
+                "next": "Wait a minute or two, then run the same command again.",
+                "retry": true, "who": "agent" })
     );
     assert_eq!(
         text(&out.stderr),
-        "Hub is rate limiting requests; run it again\n"
+        "Hub is rate limiting requests (rate_limited).\n\
+         Wait a minute or two, then run the same command again.\n"
     );
 }

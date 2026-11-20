@@ -63,7 +63,9 @@ fn without_a_terminal_or_answers_it_exits_2() {
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(
         String::from_utf8(out.stderr).unwrap(),
-        "not a terminal; pass --answers (see valency skill)\n"
+        "There's no terminal to ask the questions on (not_a_terminal).\n\
+         Give the answers with --answers FILE, or --answers - to read stdin. \
+         valency init --help shows the format.\n"
     );
     assert!(!dir.path().join("valency.toml").exists());
 }
