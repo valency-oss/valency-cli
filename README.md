@@ -149,8 +149,8 @@ the contract.
 
 `skills/valency/` is the agent skill. The binary embeds it, so `valency skill install` writes the
 copy that matches its commands. The skill leaves command facts to `--help`. Tests check that every
-`valency` command and flag it names exists, and that every code and JSON field it names is one Hub
-or the CLI sends. CI also runs the Agent Skills validator (`skills-ref`).
+`valency` command and flag it names exists, and that every snake_case code or JSON field it names
+is in Hub's contract or the CLI's shipped code. CI also runs the Agent Skills validator (`skills-ref`).
 
 ## License
 

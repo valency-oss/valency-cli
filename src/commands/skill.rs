@@ -317,10 +317,17 @@ mod tests {
                 if path.is_dir() {
                     walk(&path, out);
                 } else if path.extension().is_some_and(|e| e == "rs")
-                    && !path.ends_with("hub/wire.rs")
-                    && !path.ends_with("commands/skill.rs")
+                    && !["wire.rs", "skill.rs", "fake.rs", "tests.rs"]
+                        .iter()
+                        .any(|name| path.ends_with(name))
                 {
-                    *out += &fs::read_to_string(&path).unwrap();
+                    let text = fs::read_to_string(&path).unwrap();
+                    let shipped = ["\n#[cfg(test)]\nmod tests", "\n#[cfg(test)]\npub mod fake"]
+                        .iter()
+                        .filter_map(|marker| text.find(marker))
+                        .min()
+                        .map_or(text.as_str(), |end| &text[..end]);
+                    *out += shipped;
                 }
             }
         }
@@ -349,5 +356,9 @@ mod tests {
             "not sent by Hub or the CLI: {unknown:?}"
         );
         assert!(!sent_by_hub_or_cli("skill_typo_code", contract, &source));
+        assert!(
+            !sent_by_hub_or_cli("brand_new", contract, &source),
+            "a name only test code uses"
+        );
     }
 }
