@@ -90,8 +90,9 @@ Hub reads the title and abstract from the paper. Set them only when the research
   Ask them the question in `error.message`, word for word. On a yes, run the same command with
   `--yes`. On a no, stop, and tell them that step wasn't taken.
 - **Exit 75**: the command stopped before it finished. Run the same command again, after the wait
-  `next` names, and without `--yes`: each yes answers one question, and the next run may ask a
-  new one. Each run picks up where the last one stopped. After about ten minutes of exit 75, stop
+  `next` names. For `submit`, leave off `--yes`: each yes answers one question, and the next run
+  may ask a new one. For `init`, keep the `--yes` the researcher already agreed to. Each run picks
+  up where the last one stopped. After about ten minutes of exit 75, stop
   and tell the researcher which command to run later, with `review_url` when the JSON has one.
 
 ## Hand over
