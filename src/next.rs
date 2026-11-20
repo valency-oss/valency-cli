@@ -18,7 +18,7 @@ const ANSWERS: &str = "Fix each answer that errors[].path names, or the line and
 const NEW_PAPER: &str = "To send this folder as a separate new paper, delete the [hub] table \
                          from valency.toml, then run the same command again.";
 const WHICH_HUB: &str = "Check that VALENCY_HUB_URL is unset or names the Hub you meant, and that \
-                         VALENCY_TOKEN is the token this paper was submitted with.";
+                         VALENCY_TOKEN is a token for the account you meant.";
 const NEW_TOKEN: &str = if cfg!(windows) {
     "Create a token in Hub under Settings > Access tokens with \"Submit papers\" on, save it for \
      your user in PowerShell with [Environment]::SetEnvironmentVariable(\"VALENCY_TOKEN\", \
