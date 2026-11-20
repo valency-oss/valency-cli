@@ -15,7 +15,7 @@ pub enum Exit {
     Error = 1,
     /// Bad flags, or no terminal and no `--answers`.
     Usage = 2,
-    /// EX_TEMPFAIL: stopped before the submission was finalized.
+    /// EX_TEMPFAIL: stopped before the submission was finalized, or to update valency first.
     Incomplete = 75,
 }
 
@@ -43,7 +43,8 @@ impl From<&CliError> for Exit {
             | CliError::TokenCannotSubmit
             | CliError::NotAttested
             | CliError::Answers(_)
-            | CliError::Prompt(_) => Exit::Error,
+            | CliError::Prompt(_)
+            | CliError::Update(_) => Exit::Error,
             CliError::NotATerminal | CliError::ValencyTomlExists => Exit::Usage,
         }
     }

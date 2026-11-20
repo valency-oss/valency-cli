@@ -1,4 +1,3 @@
-use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -80,8 +79,7 @@ pub struct AuthorsBook {
 
 impl AuthorsBook {
     pub fn open() -> io::Result<Self> {
-        let base = ConfigBase::THIS_PLATFORM;
-        Self::open_at(base.book_path(std::env::var_os(base.var()))?)
+        Self::open_at(crate::config::file("authors.json")?)
     }
 
     pub fn open_at(path: PathBuf) -> io::Result<Self> {
@@ -144,44 +142,6 @@ fn load(path: &Path) -> io::Result<Vec<BookEntry>> {
             }),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(err) => Err(err),
-    }
-}
-
-#[derive(Clone, Copy)]
-enum ConfigBase {
-    Home,
-    AppData,
-}
-
-impl ConfigBase {
-    const THIS_PLATFORM: ConfigBase = if cfg!(windows) {
-        ConfigBase::AppData
-    } else {
-        ConfigBase::Home
-    };
-
-    fn var(self) -> &'static str {
-        match self {
-            ConfigBase::Home => "HOME",
-            ConfigBase::AppData => "APPDATA",
-        }
-    }
-
-    fn book_path(self, value: Option<OsString>) -> io::Result<PathBuf> {
-        let value = value.filter(|value| !value.is_empty()).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                format!(
-                    "{} is not set, so valency can't find its author book",
-                    self.var()
-                ),
-            )
-        })?;
-        let config = match self {
-            ConfigBase::Home => PathBuf::from(value).join(".config"),
-            ConfigBase::AppData => PathBuf::from(value),
-        };
-        Ok(config.join("valency").join("authors.json"))
     }
 }
 
@@ -265,23 +225,6 @@ mod tests {
             book.entries()[0].orcid.as_ref().map(Orcid::as_str),
             Some("0000-0002-1825-0097")
         );
-    }
-
-    #[test]
-    fn the_book_lives_under_dot_config_or_appdata() {
-        let home = ConfigBase::Home
-            .book_path(Some("/home/ada".into()))
-            .unwrap();
-        assert_eq!(home, Path::new("/home/ada/.config/valency/authors.json"));
-        let appdata = ConfigBase::AppData
-            .book_path(Some("C:/Users/ada/AppData/Roaming".into()))
-            .unwrap();
-        assert_eq!(
-            appdata,
-            Path::new("C:/Users/ada/AppData/Roaming/valency/authors.json")
-        );
-        let err = ConfigBase::Home.book_path(Some("".into())).unwrap_err();
-        assert!(err.to_string().contains("HOME is not set"), "{err}");
     }
 
     #[test]
