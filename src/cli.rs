@@ -14,6 +14,7 @@ use crate::hub::{Hub, HubError, UploadError};
 use crate::next::{self, Next};
 use crate::output::{errln, outln};
 use crate::ui::{PromptError, Terminal};
+use crate::update::{self, UpdateError};
 use crate::valency_toml::FileError;
 
 const MAIN_HELP: &str = "\
@@ -22,7 +23,9 @@ Exit codes:
   1    Failed. The error's code says why.
   2    A usage error: a bad flag, or a question valency can't ask without a terminal
        (not_a_terminal, valency_toml_exists, confirmation_needed).
-  75   Not finished. Run the same command again; submit picks up where it stopped.
+  75   Not finished. Run the same command again; submit picks up where it stopped. At a
+       terminal, valency also exits 75 after updating itself, asked before the command or
+       after Hub refused this version (cli_upgrade_required).
   141  The program reading the output closed the pipe early, as head does. The command
        stopped there.
 
@@ -38,10 +41,12 @@ submit's failed and incomplete results put next, retry and who beside status ins
 
 Using an agent? `valency skill` prints its instructions; `valency skill install` adds them for your agents.";
 
+const UPDATED_EXIT: &str = "At a terminal, it also exits 75 after valency updated itself; run it again on the new version.";
+
 fn with_rate_limit_exit(what: &str, exit_2: Option<&str>) -> String {
     let exit_2 = exit_2.map(|line| format!("{line}\n")).unwrap_or_default();
     format!(
-        "{what}\n\n{exit_2}Exit 75: Hub is rate limiting requests. {}",
+        "{what}\n\n{exit_2}Exit 75: Hub is rate limiting requests. {}\n{UPDATED_EXIT}",
         next::RATE_LIMITED.step
     )
 }
@@ -80,7 +85,8 @@ Exit 2: submit needs a yes, with no terminal and no --yes (confirmation_needed).
 is the error's message.
 Exit 75: stopped before it finished, at the --wait limit, on Ctrl-C, or because Hub is rate
 limiting requests. Run the same command again: it asks Hub where the submission stands and
-does only what is left.";
+does only what is left. At a terminal, it also exits 75 after valency updated itself; run the
+same command again on the new version.";
 
 fn reference_help() -> String {
     with_rate_limit_exit("Writes nothing. Reads the lists from Hub.", None)
@@ -93,6 +99,20 @@ fn authors_draft_help() -> String {
         None,
     )
 }
+
+const SELF_UPDATE_HELP: &str = "\
+When a newer release exists, writes it over this copy by running that release's installer into
+the folder valency's install receipt names. The installer also updates your shell profiles or
+user Path when the receipt says it changed them at install, and on Windows the old copy stays
+beside the new one as valency.exe.old. Sends nothing to Hub; it reads the latest release from
+github.com/valency-oss/valency-cli.
+
+With --json, prints {\"current\": \"0.1.0\", \"latest\": \"0.2.0\", \"updated\": true}, where current is
+the version that ran. A failure prints the usual {\"error\": {...}}.
+
+Exit 1 when valency can't update itself (self_update_unavailable), can't find the latest
+release (update_check_failed) or the installer fails (update_failed). It exits 2 only for bad
+arguments, and never exits 75.";
 
 const SKILL_HELP: &str = "Writes nothing. Sends nothing to Hub.";
 
@@ -169,6 +189,29 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<SkillCommand>,
     },
+
+    /// Manage this copy of valency
+    #[command(name = "self")]
+    SelfManage {
+        #[command(subcommand)]
+        command: SelfCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SelfCommand {
+    /// Update valency to the latest release, with the installer that installed it
+    #[command(after_help = SELF_UPDATE_HELP)]
+    Update,
+}
+
+impl Command {
+    pub fn yes(&self) -> bool {
+        matches!(
+            self,
+            Command::Init { yes: true, .. } | Command::Submit { yes: true, .. }
+        )
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -218,11 +261,18 @@ pub enum CliError {
     NotAttested,
     Answers(AnswersError),
     Prompt(PromptError),
+    Update(UpdateError),
 }
 
 impl From<PromptError> for CliError {
     fn from(err: PromptError) -> Self {
         CliError::Prompt(err)
+    }
+}
+
+impl From<UpdateError> for CliError {
+    fn from(err: UpdateError) -> Self {
+        CliError::Update(err)
     }
 }
 
@@ -271,6 +321,7 @@ impl CliError {
             CliError::Answers(err) => err.code(),
             CliError::Prompt(PromptError::Cancelled) => "cancelled",
             CliError::Prompt(PromptError::Io(_)) => "prompt_failed",
+            CliError::Update(err) => err.code(),
         }
     }
 
@@ -351,11 +402,17 @@ impl fmt::Display for CliError {
             ),
             CliError::Answers(err) => err.fmt(f),
             CliError::Prompt(err) => write!(f, "{err} ({})", self.code()),
+            CliError::Update(err) => err.fmt(f),
         }
     }
 }
 
 pub async fn run(cli: Cli) -> Exit {
+    update::run_with_update_check(update::UpdateCheck::for_run(&cli), command(cli)).await
+}
+
+async fn command(cli: Cli) -> Exit {
+    let yes = cli.command.yes();
     let result = match cli.command {
         Command::Init { answers, yes } => init(answers, yes, cli.json).await,
         Command::Check => match Hub::from_env() {
@@ -392,10 +449,13 @@ pub async fn run(cli: Cli) -> Exit {
         Command::Skill {
             command: Some(SkillCommand::Install { .. }),
         } => Err(CliError::NotImplemented("skill install")),
+        Command::SelfManage {
+            command: SelfCommand::Update,
+        } => commands::self_update::self_update(cli.json).await,
     };
     match result {
         Ok(()) => Exit::Ok,
-        Err(err) => report(&err, cli.json),
+        Err(err) => report(&err, cli.json, yes).await,
     }
 }
 
@@ -420,10 +480,19 @@ async fn authors_draft(json: bool) -> Result<(), CliError> {
     commands::authors::authors_draft(&hub, Path::new("."), AuthorsBook::open(), json).await
 }
 
-fn report(err: &CliError, json: bool) -> Exit {
-    errln!("{err}\n{}", err.next().step);
+async fn report(err: &CliError, json: bool, yes: bool) -> Exit {
+    errln!(
+        "{err}
+{}",
+        err.next().step
+    );
     if json {
         outln!("{}", err.json());
+    }
+    if let CliError::Hub(HubError::UpgradeRequired(_)) = err
+        && update::offer_after_426(json, yes).await
+    {
+        return Exit::Incomplete;
     }
     Exit::from(err)
 }
@@ -504,6 +573,9 @@ mod tests {
             answers(AnswersSource::File("/nonexistent/answers.json".into())),
             CliError::Prompt(PromptError::Cancelled),
             CliError::Prompt(PromptError::Io(io())),
+            CliError::Update(UpdateError::Unavailable("x".into())),
+            CliError::Update(UpdateError::Check("x".into())),
+            CliError::Update(UpdateError::Install("x".into())),
         ];
         for err in errors {
             assert_ne!(err.next(), next::UNKNOWN, "{}", err.code());

@@ -41,12 +41,16 @@ folder to your `PATH`. Open a new terminal, then run `valency --version`.
   `curl -fsSL https://github.com/valency-oss/valency-cli/releases/download/vX.Y.Z/valency-installer.sh | sh`.
 - To install somewhere else, set `VALENCY_INSTALL_DIR`. To leave your shell profiles unchanged, set
   `VALENCY_NO_MODIFY_PATH=1`.
-- To update, run the install command again.
+- To update, run `valency self update`. It runs the latest release's installer into the folder
+  `valency` is in. Once a day, at a terminal, `valency` also checks for a new release and asks
+  `Update now? [Y/n/s]`; `s` skips that version. It never asks with `--json` or `--yes`, without a
+  terminal, or in CI. If you installed `valency` some other way, update it that way.
 - To uninstall, delete `~/.local/bin/valency` and `~/.config/valency/`, and remove the
   `. "$HOME/.config/valency/env.sh"` line from your shell profiles. If you use fish, also delete
   `~/.config/fish/conf.d/valency.env.fish`. On Windows, delete
-  `%USERPROFILE%\.local\bin\valency.exe` and `%LOCALAPPDATA%\valency\`, and remove
-  `%USERPROFILE%\.local\bin` from your user `Path` if nothing else uses it.
+  `%USERPROFILE%\.local\bin\valency.exe`, `valency.exe.old` beside it if an update left one,
+  `%LOCALAPPDATA%\valency\` and `%APPDATA%\valency\`, and remove `%USERPROFILE%\.local\bin` from
+  your user `Path` if nothing else uses it.
 
 The shell installer checks the download against the SHA-256 recorded in the release, but only when
 `sha256sum` is installed; without it, the installer says it skipped the check. The PowerShell
@@ -91,10 +95,11 @@ changes after a submission, the next run asks to submit it as a new version; `--
 
 ## Configuration
 
-| Variable          | Meaning                                                        |
-| ----------------- | -------------------------------------------------------------- |
-| `VALENCY_TOKEN`   | Your personal access token from Hub settings. Required.        |
-| `VALENCY_HUB_URL` | The Hub to talk to. Defaults to `https://hub.valency.io`.      |
+| Variable                  | Meaning                                                        |
+| ------------------------- | -------------------------------------------------------------- |
+| `VALENCY_TOKEN`           | Your personal access token from Hub settings. Required.        |
+| `VALENCY_HUB_URL`         | The Hub to talk to. Defaults to `https://hub.valency.io`.      |
+| `VALENCY_NO_UPDATE_CHECK` | Set to anything to turn off the daily check for a new release. |
 
 ## Exit codes
 

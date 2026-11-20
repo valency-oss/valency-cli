@@ -3,6 +3,7 @@ mod archive;
 mod authors_book;
 mod cli;
 mod commands;
+mod config;
 mod duration;
 mod exit;
 #[cfg_attr(
@@ -14,6 +15,7 @@ mod next;
 mod output;
 mod prompts;
 mod ui;
+mod update;
 mod valency_toml;
 
 use std::process::ExitCode;
