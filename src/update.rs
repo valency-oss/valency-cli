@@ -80,7 +80,6 @@ pub async fn run_with_update_check(
     }
 }
 
-/// True when the new version is installed.
 pub async fn offer_after_426(json: bool, yes: bool) -> bool {
     if !may_ask(json, yes, &env_set, at_terminal()) {
         return false;
@@ -541,7 +540,6 @@ impl Updater {
 }
 
 /// Windows won't overwrite a running executable, but it will rename one.
-/// The copy is made first, so only the moment between two renames has no `valency.exe`.
 fn move_running_exe_aside(exe: &Path) -> io::Result<PathBuf> {
     let aside = exe.with_extension("exe.old");
     let staged = exe.with_extension("exe.new");
