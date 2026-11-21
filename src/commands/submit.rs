@@ -520,7 +520,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 for note in saved.author_notes() {
                     self.ui.say(&match note {
                         AuthorNote::Unconfirmed(name) => {
-                            format!("Hub will ask {name} to confirm their entry on this version.")
+                            format!("{name}'s entry is unconfirmed on this version.")
                         }
                         AuthorNote::New(name) => format!("{name} is new on this version."),
                     });

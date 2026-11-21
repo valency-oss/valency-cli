@@ -227,7 +227,12 @@ fn changed(answer: &Person, row: &wire::PersonV1) -> bool {
         small_fix_key(&answer.given_names),
         answer.family_name.as_deref().and_then(small_fix_key),
     );
-    small_fix_key(&answer_printed(answer)) != stored_printed(row).as_deref().and_then(small_fix_key)
+    // Hub keeps an empty printed name empty unless the save sends one.
+    let printed_kept = row.no_printed_name && answer.appears_as.is_none();
+    let printed_changed = !printed_kept
+        && small_fix_key(&answer_printed(answer))
+            != stored_printed(row).as_deref().and_then(small_fix_key);
+    printed_changed
         || answer
             .email
             .as_ref()
@@ -479,6 +484,78 @@ mod tests {
     }
 
     #[test]
+    fn a_name_hub_hasnt_split_pairs_and_stays_confirmed() {
+        let answers = [person("Ada", "Lovelace", None)];
+        let rows = json!([
+            { "kind": "person", "given_names": "Ada Lovelace", "no_given_name": true,
+              "author_key": "k1", "carried": true },
+        ]);
+
+        let ids = pair(&answers, &stored(Some(&rows)));
+
+        assert_eq!(ids[0].as_ref().unwrap().author_key.as_deref(), Some("k1"));
+        assert!(ids[0].as_ref().unwrap().carried);
+    }
+
+    #[test]
+    fn an_empty_printed_name_hub_keeps_is_no_change() {
+        let rows = json!([
+            { "kind": "person", "given_names": "Ada", "family_name": "Lovelace",
+              "no_printed_name": true, "author_key": "k1", "carried": true },
+        ]);
+        let ids = pair(&[person("Ada", "Lovelace", None)], &stored(Some(&rows)));
+        assert!(ids[0].as_ref().unwrap().carried);
+
+        let mut printed = person("Ada", "Lovelace", None);
+        if let Author::Person(p) = &mut printed {
+            p.appears_as = Some("A. Lovelace".into());
+        }
+        let ids = pair(&[printed], &stored(Some(&rows)));
+        assert!(!ids[0].as_ref().unwrap().carried);
+    }
+
+    #[test]
+    fn each_value_hub_compares_is_a_change() {
+        let base = || {
+            json!([
+                { "kind": "person", "given_names": "Ada", "family_name": "Lovelace",
+                  "email": "ada@example.edu", "orcid": "0000-0002-1825-0097",
+                  "affiliations": [{ "name": "University of London" }],
+                  "author_key": "k1", "carried": true },
+            ])
+        };
+        let answer = |edit: fn(&mut Person)| {
+            let mut a = person("Ada", "Lovelace", Some("ada@example.edu"));
+            if let Author::Person(p) = &mut a {
+                p.orcid = Some("0000-0002-1825-0097".parse().unwrap());
+                p.affiliations = vec![Affiliation {
+                    name: "University of London".into(),
+                    country: None,
+                }];
+                edit(p);
+            }
+            a
+        };
+        let carried = |a: Author| {
+            pair(&[a], &stored(Some(&base())))[0]
+                .as_ref()
+                .unwrap()
+                .carried
+        };
+
+        assert!(carried(answer(|_| {})));
+        assert!(!carried(answer(
+            |p| p.orcid = Some("0000-0001-5109-3700".parse().unwrap())
+        )));
+        assert!(!carried(answer(
+            |p| p.affiliations[0].name = "King's College".into()
+        )));
+        assert!(!carried(answer(
+            |p| p.appears_as = Some("A. A. Lovelace".into())
+        )));
+    }
+
+    #[test]
     fn a_new_author_gets_no_key() {
         let answers = [
             person("Ada", "Lovelace", Some("ada@example.edu")),
@@ -544,6 +621,7 @@ mod tests {
             { "kind": "person", "given_names": "Ada", "family_name": "Lovelace", "me": true, "author_key": "k0" },
             row("k1", "Charles", "Babbage", None, false),
             row("k2", "Mary", "Somerville", None, true),
+            { "kind": "person", "given_names": "Alan", "family_name": "Turing", "author_key": "k3" },
             { "kind": "person", "given_names": "Grace", "family_name": "Hopper" },
         ]);
 
@@ -551,6 +629,7 @@ mod tests {
             notes(&stored(Some(&rows))),
             [
                 AuthorNote::Unconfirmed("Charles Babbage".into()),
+                AuthorNote::Unconfirmed("Alan Turing".into()),
                 AuthorNote::New("Grace Hopper".into()),
             ]
         );

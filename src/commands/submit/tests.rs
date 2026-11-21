@@ -1435,7 +1435,7 @@ async fn a_new_version_keeps_each_authors_key_and_says_who_hub_will_ask() {
     assert_eq!(
         lines[saved + 1..saved + 3],
         [
-            "Hub will ask Charles Babbage to confirm their entry on this version.".to_owned(),
+            "Charles Babbage's entry is unconfirmed on this version.".to_owned(),
             "Grace Hopper is new on this version.".to_owned(),
         ]
     );
