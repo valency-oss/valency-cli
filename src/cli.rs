@@ -238,7 +238,6 @@ pub enum SkillCommand {
 
 #[derive(Debug)]
 pub enum CliError {
-    NotImplemented(&'static str),
     Pack(PackError),
     TokenMissing,
     TokenMalformed,
@@ -262,6 +261,10 @@ pub enum CliError {
     Answers(AnswersError),
     Prompt(PromptError),
     Update(UpdateError),
+    SkillInstall {
+        path: PathBuf,
+        source: io::Error,
+    },
 }
 
 impl From<PromptError> for CliError {
@@ -302,7 +305,6 @@ impl From<HubError> for CliError {
 impl CliError {
     pub(crate) fn code(&self) -> &str {
         match self {
-            CliError::NotImplemented(_) => "not_implemented",
             CliError::Pack(err) => err.code(),
             CliError::TokenMissing => "cli_token_missing",
             CliError::TokenMalformed => "cli_token_invalid",
@@ -322,13 +324,13 @@ impl CliError {
             CliError::Prompt(PromptError::Cancelled) => "cancelled",
             CliError::Prompt(PromptError::Io(_)) => "prompt_failed",
             CliError::Update(err) => err.code(),
+            CliError::SkillInstall { .. } => "skill_install_failed",
         }
     }
 
     pub(crate) fn next(&self) -> Next {
         match self {
             CliError::Hub(err) => err.next(),
-            CliError::NotImplemented(_) => next::NOT_BUILT,
             CliError::Answers(err) if err.is_attestation() => next::ATTEST,
             CliError::Pack(PackError::ChangedWhilePacked { .. }) => next::FILE_CHANGED,
             _ => next::for_code(self.code(), None),
@@ -352,9 +354,6 @@ impl CliError {
 impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CliError::NotImplemented(command) => {
-                write!(f, "valency {command}: not implemented yet")
-            }
             CliError::Pack(err) => err.fmt(f),
             CliError::TokenMissing => write!(f, "VALENCY_TOKEN isn't set (cli_token_missing)."),
             CliError::TokenMalformed => write!(
@@ -403,6 +402,11 @@ impl fmt::Display for CliError {
             CliError::Answers(err) => err.fmt(f),
             CliError::Prompt(err) => write!(f, "{err} ({})", self.code()),
             CliError::Update(err) => err.fmt(f),
+            CliError::SkillInstall { path, source } => write!(
+                f,
+                "Couldn't install the skill in {} (skill_install_failed): {source}",
+                path.display()
+            ),
         }
     }
 }
@@ -445,10 +449,17 @@ async fn command(cli: Cli) -> Exit {
         Command::Authors {
             command: AuthorsCommand::Draft,
         } => authors_draft(cli.json).await,
-        Command::Skill { command: None } => Err(CliError::NotImplemented("skill")),
+        Command::Skill { command: None } => commands::skill::print(cli.json),
         Command::Skill {
-            command: Some(SkillCommand::Install { .. }),
-        } => Err(CliError::NotImplemented("skill install")),
+            command: Some(SkillCommand::Install { global, .. }),
+        } => {
+            let scope = if global {
+                commands::skill::Scope::Global
+            } else {
+                commands::skill::Scope::Project
+            };
+            commands::skill::install(scope, cli.json)
+        }
         Command::SelfManage {
             command: SelfCommand::Update,
         } => commands::self_update::self_update(cli.json).await,
@@ -472,7 +483,8 @@ async fn init(answers: Option<PathBuf>, yes: bool, json: bool) -> Result<(), Cli
     };
     let hub = Hub::from_env()?;
     let book = AuthorsBook::open();
-    commands::init::init(&hub, root, &ui, book, ready, json, None).await
+    let install_skill = || commands::skill::install(commands::skill::Scope::Project, false);
+    commands::init::init(&hub, root, &ui, book, ready, json, Some(&install_skill)).await
 }
 
 async fn authors_draft(json: bool) -> Result<(), CliError> {
@@ -518,7 +530,6 @@ mod tests {
         let answers =
             |source: AnswersSource| CliError::Answers(source.read(&b"{"[..]).unwrap_err());
         let errors = [
-            CliError::NotImplemented("skill"),
             CliError::Pack(PackError::IgnoreFile {
                 message: "x".into(),
             }),
@@ -559,7 +570,10 @@ mod tests {
                 column: 1,
                 message: "x".into(),
             }),
-            CliError::TomlWrite { path, source: io() },
+            CliError::TomlWrite {
+                path: path.clone(),
+                source: io(),
+            },
             CliError::Upload {
                 err: UploadError::Network("x".into()),
                 review_url: "u".into(),
@@ -576,6 +590,10 @@ mod tests {
             CliError::Update(UpdateError::Unavailable("x".into())),
             CliError::Update(UpdateError::Check("x".into())),
             CliError::Update(UpdateError::Install("x".into())),
+            CliError::SkillInstall {
+                path: path.clone(),
+                source: io(),
+            },
         ];
         for err in errors {
             assert_ne!(err.next(), next::UNKNOWN, "{}", err.code());

@@ -11,8 +11,9 @@ valency submit    submit the folder; run it again to finish a stopped submit
 The CLI is not usable yet. `valency init` asks the submission questions and writes
 `valency.toml`, and `valency authors draft` drafts the author list. `valency check` lists the files
 `submit` will send and the archive's SHA-256, then asks Hub whether it accepts `valency.toml`; it
-exits 1 and names each field Hub refuses. `valency reference` lists what Hub accepts, and
-`valency submit` sends the folder. Every other command answers `not implemented yet` and exits 1.
+exits 1 and names each field Hub refuses. `valency reference` lists what Hub accepts,
+`valency submit` sends the folder, and `valency skill` and `valency skill install` give agents the
+same flow.
 
 `submit` sends the folder as a tar.gz. It leaves out hidden files (`.git/`, `.env`), anything
 matched by a `.gitignore` or `.hubignore` in the folder (even when the folder is not a git
@@ -93,6 +94,20 @@ Hub where the submission stands and does only what is missing. It keeps its plac
 table of `valency.toml`. Delete that table to submit the folder as a new paper. When the folder
 changes after a submission, the next run asks to submit it as a new version; `--yes` answers yes.
 
+## Agents
+
+An agent such as Claude Code or Codex can submit the paper for you. It asks you the same
+questions in conversation and runs the commands. It never sees your token.
+
+```sh
+valency skill install            # adds the skill to .agents/skills and .claude/skills here
+valency skill install --global   # or to ~/.agents/skills and ~/.claude/skills
+valency skill                    # prints the skill, for an agent that hasn't installed it
+```
+
+Then ask your agent to "submit this paper to Valency". Running `valency skill install` again
+replaces the skill with the one for your CLI's version.
+
 ## Configuration
 
 | Variable                  | Meaning                                                        |
@@ -131,6 +146,11 @@ from the Actions tab.
 checks it. To take a newer contract, copy the file, update both lines, and run
 `cargo xtask gen-wire`, which regenerates `src/hub/wire.rs`. CI fails when `wire.rs` doesn't match
 the contract.
+
+`skills/valency/` is the agent skill. The binary embeds it, so `valency skill install` writes the
+copy that matches its commands. The skill leaves command facts to `--help`. Tests check that every
+`valency` command and flag it names exists, and that every snake_case code or JSON field it names
+is in Hub's contract or the CLI's shipped code. CI also runs the Agent Skills validator (`skills-ref`).
 
 ## License
 

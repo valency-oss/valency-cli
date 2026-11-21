@@ -27,6 +27,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo xtask gen-wire && git diff --exit-code src/hub/wire.rs
+      - run: pipx run --spec skills-ref==0.1.1 agentskills validate skills/valency
       - uses: EmbarkStudios/cargo-deny-action@v2
 
   cross-os:
