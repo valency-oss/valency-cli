@@ -14,8 +14,8 @@ use crate::commands::check::decimal_size;
 use crate::exit::Exit;
 use crate::hub::error::{ApiError, MatchRelationship};
 use crate::hub::{
-    Disposition, DocumentState, Failure, HubApi, HubError, SubmissionId, SubmissionState,
-    SubmissionStatus, Work, WorkId,
+    AuthorNote, Disposition, DocumentState, Failure, HubApi, HubError, SubmissionId,
+    SubmissionState, SubmissionStatus, Work, WorkId,
 };
 use crate::next::{self, Next};
 use crate::output::outln;
@@ -513,6 +513,17 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 .await?;
             self.ui.say("Saved your answers");
             turns.saved = true;
+            if metadata.continues_authors() {
+                let (saved, _) = self.hub.metadata(id).await?;
+                for note in saved.author_notes() {
+                    self.ui.say(&match note {
+                        AuthorNote::Unconfirmed(name) => {
+                            format!("Hub will ask {name} to confirm their entry on this version.")
+                        }
+                        AuthorNote::New(name) => format!("{name} is new on this version."),
+                    });
+                }
+            }
             self.hub.finalize(id, self.answers).await
         }
         .await;

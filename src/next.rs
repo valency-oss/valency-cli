@@ -261,6 +261,11 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
         ),
         "wrong_status" | "etag_stale" | "conflict" => agent(MOVED_ON, true),
         "target_not_found" | "target_forbidden" | "target_invalid" => researcher(NEW_PAPER, false),
+        "author_unnamed" => researcher(
+            "Open the submission on Hub, give the author errors[].path names a name in the author \
+             list, then run the same command again.",
+            false,
+        ),
         "finalize_refused" => researcher(
             "Open the submission on Hub; `reason` says why Hub won't make the draft.",
             false,

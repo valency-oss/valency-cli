@@ -1379,3 +1379,103 @@ async fn declining_after_a_discard_shows_no_dead_link() {
 
     assert_eq!(outcome, Outcome::Declined { review_url: None });
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_new_version_keeps_each_authors_key_and_says_who_hub_will_ask() {
+    let dir = folder(&work_pointer());
+    let held = json!([
+        { "kind": "person", "given_names": "Ada", "family_name": "Lovelace", "me": true,
+          "email": "ada@example.edu", "author_key": "k-ada", "carried": true },
+        { "kind": "person", "given_names": "Charles", "family_name": "Babbage",
+          "email": "cb@example.org", "author_key": "k-cb", "carried": true },
+        { "kind": "organization", "organization": "O_7f3k2m9q", "author_key": "k-org", "carried": true },
+    ]);
+    let after_save = json!([
+        { "kind": "person", "given_names": "Ada", "family_name": "Lovelace", "me": true,
+          "author_key": "k-ada", "carried": false },
+        { "kind": "person", "given_names": "Charles", "family_name": "Babbage",
+          "author_key": "k-cb", "carried": false },
+        { "kind": "person", "given_names": "Grace", "family_name": "Hopper" },
+    ]);
+    let hub = creates(FakeHub::default())
+        .work_replies([Ok(work(None))])
+        .metadata_replies([
+            Ok(fake::metadata_with_authors(held)),
+            Ok(fake::metadata_with_authors(after_save)),
+        ])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Ok(status(Finalized))])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+    let ui = Script::answering([true]);
+
+    let outcome = run(&hub, &dir, &ui).await.unwrap();
+
+    assert_eq!(outcome, finalized(FinalizedBy::ThisRun));
+    let Call::SaveMetadata { metadata, .. } =
+        calls_named(&hub, |c| matches!(c, Call::SaveMetadata { .. })).remove(0)
+    else {
+        unreachable!()
+    };
+    let keys: Vec<_> = metadata["authors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["author_key"].as_str())
+        .collect();
+    assert_eq!(keys, [Some("k-ada"), Some("k-cb"), Some("k-org")]);
+    assert_eq!(
+        calls_named(&hub, |c| matches!(c, Call::Metadata(_))).len(),
+        2
+    );
+    let lines = ui.lines.borrow();
+    let saved = lines
+        .iter()
+        .position(|l| l == "Saved your answers")
+        .unwrap();
+    assert_eq!(
+        lines[saved + 1..saved + 3],
+        [
+            "Hub will ask Charles Babbage to confirm their entry on this version.".to_owned(),
+            "Grace Hopper is new on this version.".to_owned(),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_first_submission_reads_its_metadata_once() {
+    let dir = folder("");
+    let hub = finishes(creates(FakeHub::default()))
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+
+    run(&hub, &dir, &Script::default()).await.unwrap();
+
+    assert_eq!(
+        calls_named(&hub, |c| matches!(c, Call::Metadata(_))).len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn hub_refusing_a_key_names_the_author() {
+    let dir = folder(&submission_pointer());
+    let refusal = fake::api_error_body(
+        422,
+        json!({ "error": {
+            "code": "metadata_invalid",
+            "message": "Some metadata needs fixing. Each error names the field.",
+            "errors": [{ "path": "authors[1].author_key", "code": "author_key_invalid",
+                         "message": "This key isn't one of the previous version's authors." }],
+        }}),
+    );
+    let hub = FakeHub::default()
+        .metadata_replies([Ok(fake::metadata_with_authors(json!([])))])
+        .save_metadata_replies([Err(refusal)])
+        .submission_replies(states([ReadyToFinalize]));
+
+    let err = run(&hub, &dir, &Script::answering([true]))
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.code(), "metadata_invalid");
+    assert!(err.to_string().contains("authors[1].author_key"), "{err}");
+}
