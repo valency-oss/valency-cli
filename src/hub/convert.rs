@@ -2,6 +2,7 @@ use std::num::NonZeroU64;
 
 use serde_json::{Map, Value};
 
+use super::byline::{self, AuthorNote, RowIds};
 use super::error::FieldError;
 use super::wire;
 use super::*;
@@ -17,6 +18,7 @@ use crate::answers::{
 pub struct Metadata {
     json: Map<String, Value>,
     title: String,
+    authors: Vec<wire::MetadataV1AuthorsItem>,
     authors_read_only: bool,
 }
 
@@ -29,6 +31,7 @@ impl Metadata {
         let metadata = Metadata {
             json,
             title: typed.metadata.title,
+            authors: typed.metadata.authors,
             authors_read_only: typed.authors_read_only,
         };
         Ok((metadata, Etag(typed.etag)))
@@ -38,9 +41,22 @@ impl Metadata {
         &self.title
     }
 
-    /// A list or text the answers leave out keeps Hub's value. A new version keeps the previous
-    /// version's authors, so they stay as Hub has them.
+    /// A list or text the answers leave out keeps Hub's value.
     pub fn with_answers(&self, answers: &Answers) -> Metadata {
+        self.overlay(answers, &[])
+    }
+
+    /// As `with_answers`, with the name parts from the answers for each author `cleared` marks:
+    /// the save after one that cleared them.
+    pub fn with_answers_restoring_name_parts(
+        &self,
+        answers: &Answers,
+        cleared: &[bool],
+    ) -> Metadata {
+        self.overlay(answers, cleared)
+    }
+
+    fn overlay(&self, answers: &Answers, restore_parts: &[bool]) -> Metadata {
         let mut out = self.clone();
         let mut set = |key: &str, value: Value| {
             out.json.insert(key.to_owned(), value);
@@ -52,8 +68,22 @@ impl Metadata {
             set("abstract", text.as_str().into());
         }
         if !self.authors_read_only {
-            let authors: Vec<wire::MetadataV1AuthorsItem> =
-                answers.authors.iter().map(author).collect();
+            let mut rows = byline::pair(&answers.authors, &self.authors);
+            for (ids, _) in rows
+                .iter_mut()
+                .zip(restore_parts)
+                .filter(|(_, restore)| **restore)
+            {
+                if let Some(ids) = ids {
+                    ids.unsplit_name = None;
+                }
+            }
+            let authors: Vec<wire::MetadataV1AuthorsItem> = answers
+                .authors
+                .iter()
+                .zip(&rows)
+                .map(|(a, ids)| author(a, ids.as_ref()))
+                .collect();
             set("authors", to_json(&authors));
         }
         // Hub sends `fields_without_primary` instead of `fields` when it holds secondary
@@ -91,6 +121,23 @@ impl Metadata {
             out.title = title.clone();
         }
         out
+    }
+
+    pub fn authors_editable(&self) -> bool {
+        !self.authors_read_only
+    }
+
+    /// For each author, whether saving `answers` makes Hub clear their name parts, so the
+    /// answers need saving again over the saved list to keep them.
+    pub fn name_parts_cleared_by(&self, answers: &Answers) -> Vec<bool> {
+        if self.authors_read_only {
+            return Vec::new();
+        }
+        byline::name_parts_cleared(&answers.authors, &self.authors)
+    }
+
+    pub fn author_notes(&self) -> Vec<AuthorNote> {
+        byline::notes(&self.authors)
     }
 
     pub(super) fn patch(&self) -> Value {
@@ -162,7 +209,7 @@ fn answers_v1(answers: &Answers) -> Result<wire::AnswersV1, HubError> {
         related: answers.related.iter().map(related).collect(),
         fields: fields(&answers.fields),
         keywords: answers.keywords.clone(),
-        authors: answers.authors.iter().map(author).collect(),
+        authors: answers.authors.iter().map(|a| author(a, None)).collect(),
         ai: ai(&answers.ai)?,
         ancillary: ancillary(&answers.ancillary),
         version_notes: answers.version_notes.clone(),
@@ -196,13 +243,26 @@ fn fields(fields: &answers::Fields) -> wire::FieldsV1 {
     }
 }
 
-fn author<T: From<wire::PersonV1> + From<wire::OrganizationAuthorV1>>(author: &Author) -> T {
+fn author<T: From<wire::PersonV1> + From<wire::OrganizationAuthorV1>>(
+    author: &Author,
+    ids: Option<&RowIds>,
+) -> T {
+    let ids = ids.cloned().unwrap_or_default();
     match author {
         Author::Person(person) => wire::PersonV1 {
             kind: wire::PersonV1Kind::Person,
-            given_names: person.given_names.clone(),
-            family_name: person.family_name.clone(),
-            appears_as: person.appears_as.clone(),
+            given_names: ids.unsplit_name.as_ref().map_or_else(
+                || person.given_names.clone(),
+                |name| name.given_names.clone(),
+            ),
+            family_name: ids.unsplit_name.as_ref().map_or_else(
+                || person.family_name.clone(),
+                |name| name.family_name.clone(),
+            ),
+            appears_as: ids
+                .unsplit_name
+                .as_ref()
+                .map_or_else(|| person.appears_as.clone(), |name| name.appears_as.clone()),
             email: person.email.as_ref().map(|e| e.as_str().to_owned()),
             orcid: person.orcid.as_ref().map(|o| o.as_str().to_owned()),
             me: person.submitter,
@@ -214,11 +274,20 @@ fn author<T: From<wire::PersonV1> + From<wire::OrganizationAuthorV1>>(author: &A
                     country: a.country.clone(),
                 })
                 .collect(),
+            no_given_name: ids.unsplit_name.is_some(),
+            no_printed_name: ids.no_printed_name,
+            author_key: ids.author_key,
+            review_row_id: ids.review_row_id,
+            lineage_id: ids.lineage_id,
+            carried: ids.carried,
         }
         .into(),
         Author::Organization { organization } => wire::OrganizationAuthorV1 {
             kind: wire::OrganizationAuthorV1Kind::Organization,
             organization: organization.0.clone(),
+            author_key: ids.author_key,
+            review_row_id: ids.review_row_id,
+            carried: ids.carried,
         }
         .into(),
     }
@@ -645,8 +714,119 @@ mod tests {
         assert_eq!(authors[1]["email"], "cb@example.org");
         assert_eq!(
             authors[2],
-            json!({ "kind": "organization", "organization": "O_7f3k2m9q" })
+            json!({ "kind": "organization", "organization": "O_7f3k2m9q", "carried": false })
         );
+        assert!(authors.iter().all(|a| a.get("author_key").is_none()));
+    }
+
+    #[test]
+    fn a_new_version_sends_each_held_rows_key_and_ids_back() {
+        let read = json!({
+            "metadata": { "title": "Parsed title", "authors": [
+                { "kind": "person", "given_names": "Ada", "family_name": "Lovelace",
+                  "appears_as": "A. Lovelace", "email": "ada@example.edu",
+                  "orcid": "0000-0002-1825-0097", "me": true,
+                  "affiliations": [{ "name": "University of London", "country": "GB" }],
+                  "author_key": "k-ada", "review_row_id": "r-ada", "lineage_id": "l-ada", "carried": true },
+                { "kind": "person", "given_names": "Charles", "family_name": "Babbage",
+                  "email": "charles@old.example", "author_key": "k-cb", "review_row_id": "r-cb", "carried": true },
+                { "kind": "organization", "organization": "O_7f3k2m9q", "author_key": "k-org",
+                  "review_row_id": "r-org", "carried": true },
+            ] },
+            "etag": "\"e1\"",
+            "authors_read_only": false,
+        });
+        let (metadata, _) = Metadata::from_read(read).unwrap();
+
+        assert!(metadata.authors_editable());
+        let json = metadata.with_answers(&answers()).json();
+
+        let authors = json["authors"].as_array().unwrap();
+        assert_eq!(
+            (
+                authors[0]["author_key"].as_str(),
+                authors[0]["review_row_id"].as_str(),
+                authors[0]["lineage_id"].as_str()
+            ),
+            (Some("k-ada"), Some("r-ada"), Some("l-ada"))
+        );
+        assert_eq!(authors[0]["carried"], true);
+        assert_eq!(authors[1]["author_key"], "k-cb");
+        assert_eq!(authors[1]["carried"], false);
+        assert_eq!(authors[1]["email"], "cb@example.org");
+        assert_eq!(
+            authors[2],
+            json!({ "kind": "organization", "organization": "O_7f3k2m9q", "author_key": "k-org",
+                    "review_row_id": "r-org", "carried": true })
+        );
+    }
+
+    #[test]
+    fn an_empty_printed_name_hub_holds_stays_empty() {
+        let read = json!({
+            "metadata": { "title": "Parsed title", "authors": [
+                { "kind": "person", "given_names": "Charles", "family_name": "Babbage",
+                  "email": "cb@example.org", "no_printed_name": true, "author_key": "k-cb", "carried": true,
+                  "affiliations": [{ "name": "Analytical Engines Ltd" }] },
+            ] },
+            "etag": "\"e1\"",
+            "authors_read_only": false,
+        });
+        let mut answers = answers();
+        answers
+            .authors
+            .retain(|a| matches!(a, Author::Person(p) if p.given_names == "Charles"));
+
+        let json = Metadata::from_read(read)
+            .unwrap()
+            .0
+            .with_answers(&answers)
+            .json();
+
+        assert_eq!(json["authors"][0]["no_printed_name"], true);
+        assert_eq!(json["authors"][0]["carried"], true);
+    }
+
+    #[test]
+    fn an_unchanged_unsplit_name_keeps_hubs_name_in_the_patch() {
+        let read = json!({
+            "metadata": { "title": "Parsed title", "authors": [
+                { "kind": "person", "given_names": "Charles Babbage", "no_given_name": true,
+                  "appears_as": "Charles Babbage", "email": "cb@example.org", "author_key": "k-cb",
+                  "carried": true, "affiliations": [{ "name": "Analytical Engines Ltd" }] },
+            ] },
+            "etag": "\"e1\"",
+            "authors_read_only": false,
+        });
+        let mut answers = answers();
+        answers
+            .authors
+            .retain(|a| matches!(a, Author::Person(p) if p.given_names == "Charles"));
+
+        let row = Metadata::from_read(read)
+            .unwrap()
+            .0
+            .with_answers(&answers)
+            .json()["authors"][0]
+            .clone();
+
+        assert_eq!(row["given_names"], "Charles Babbage");
+        assert_eq!(row["no_given_name"], true);
+        assert!(row.get("family_name").is_none(), "{row}");
+        assert_eq!(row["carried"], true);
+    }
+
+    #[test]
+    fn check_sends_no_row_ids() {
+        let body =
+            serde_json::to_value(check(&answers(), Some(WorkId(Uuid::from_u128(1)))).unwrap())
+                .unwrap();
+
+        for author in body["answers"]["authors"].as_array().unwrap() {
+            for id in ["author_key", "review_row_id", "lineage_id"] {
+                assert!(author.get(id).is_none(), "{author}");
+            }
+        }
     }
 
     #[test]

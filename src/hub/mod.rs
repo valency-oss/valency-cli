@@ -1,3 +1,4 @@
+mod byline;
 mod client;
 mod convert;
 pub mod error;
@@ -17,6 +18,7 @@ use uuid::Uuid;
 use crate::answers::Answers;
 use crate::archive::{Packed, Sha256};
 
+pub use byline::AuthorNote;
 pub use client::Hub;
 pub use convert::Metadata;
 pub use error::{HubError, UploadError};

@@ -262,7 +262,8 @@ pub struct AnswersV1 {
     /**The researcher agreed: "I am an author of this work or am authorized to
     submit it on behalf of an organization on its byline.*/
     pub attested: bool,
-    ///In byline order.
+    /**In byline order. The check ignores each row's `author_key` and `carried`: they
+    count only on a new version's metadata, read and saved through `submissions/{id}`.*/
     pub authors: ::std::vec::Vec<AnswersV1AuthorsItem>,
     pub fields: FieldsV1,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
@@ -498,7 +499,9 @@ them produces copy that misattributes blame.
   two unsafe-content codes are correctable at source (a flat PDF
   re-export, a tarball re-packaged without unsafe entries),
   `duplicate_blocked` points at the work that already holds the paper,
-  and the two malware-scan codes ask for a clean or unprotected copy.
+  the two malware-scan codes ask for a clean or unprotected copy, and
+  `version_bounds_exceeded` is answered by uploading the right file or by
+  submitting the paper as a new work.
   What separates it from FIX_AND_RESUBMIT is *why* we stopped — a
   judgment about content rather than a mechanical defect — which is
   what warrants a distinct user-facing outcome and a support-escalation
@@ -598,7 +601,8 @@ time, so a client treats one it doesn't know as a plain failure and shows
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct ErrorBodyV1 {
     pub code: ::std::string::String,
-    ///`request_invalid`, `answers_invalid` and `metadata_invalid`: every problem found.
+    /**`request_invalid`, `answers_invalid` and `metadata_invalid`: every problem found.
+    `identifier_on_valency`: the `related` entry Hub refused.*/
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub errors: ::std::option::Option<::std::vec::Vec<FieldErrorV1>>,
     ///`duplicate_file`: what the archive matched on Hub.
@@ -664,10 +668,20 @@ pub struct FieldsV1 {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub topics: ::std::vec::Vec<::std::string::String>,
 }
+///Fields saved before a primary was chosen.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
+pub struct FieldsWithoutPrimaryV1 {
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub secondary: ::std::vec::Vec<::std::string::String>,
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub topics: ::std::vec::Vec<::std::string::String>,
+}
 ///The archive about to be uploaded, and the files inside it.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct FileV1 {
+    /**Every file in the archive. Hub applies ingest's limits to it, so a list
+    over its file limit is `archive_unsafe`.*/
     pub manifest: ::std::vec::Vec<ManifestEntryV1>,
     ///The archive's SHA-256. Storage refuses bytes that don't match.
     pub sha256: ::std::string::String,
@@ -1016,6 +1030,10 @@ pub struct MetadataV1 {
     pub authors: ::std::vec::Vec<MetadataV1AuthorsItem>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub fields: ::std::option::Option<FieldsV1>,
+    /**Set instead of `fields` when Hub holds secondary fields or topics but no primary.
+    A save keeps them when it sends them back; `fields` wins when both are sent.*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub fields_without_primary: ::std::option::Option<FieldsWithoutPrimaryV1>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub keywords: ::std::vec::Vec<::std::string::String>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
@@ -1203,12 +1221,24 @@ impl ::std::convert::TryFrom<::std::string::String> for OrganizationAttestationV
         value.parse()
     }
 }
-///An organization on the byline: one the submitter belongs to.
+/**An organization on the byline: one the submitter belongs to, or one a new version
+keeps from the previous version.*/
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct OrganizationAuthorV1 {
+    /**On a new version, the organization on the previous version this row keeps. A row
+    without one adds the organization, which only a member may do.*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub author_key: ::std::option::Option<::std::string::String>,
+    ///On a new version, the previous version's row, kept.
+    #[serde(default)]
+    pub carried: bool,
     pub kind: OrganizationAuthorV1Kind,
     ///The organization's `O_` identifier, from `whoami`.
     pub organization: ::std::string::String,
+    /**Hub's id for this row while the submission is in review. A row the CLI adds leaves
+    it out.*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub review_row_id: ::std::option::Option<::std::string::String>,
 }
 ///`OrganizationAuthorV1Kind`
 #[derive(
@@ -1276,10 +1306,24 @@ pub struct PermissionsV1 {
 pub struct PersonV1 {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub affiliations: ::std::vec::Vec<AffiliationV1>,
-    ///The name as printed on the paper. Defaults to "given family".
+    /**The name as printed on the paper. Defaults to "given family". On a row Hub
+    already holds, changing it without changing the name parts clears them: they're
+    taken to be the old name's.*/
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub appears_as: ::std::option::Option<::std::string::String>,
-    ///Required for every co-author.
+    /**On a new version, the person on the previous version this row continues. A row
+    without one is a new person.*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub author_key: ::std::option::Option<::std::string::String>,
+    /**On a new version, this row is the previous version's as its person confirmed it.
+    Hub works this out again at every save and at finalize, so an edit to the row makes it
+    unconfirmed. Send it as read, or false on a row you changed: if the
+    confirmation has stopped holding since the read, a row sent as carried goes back to
+    the previous version's values.*/
+    #[serde(default)]
+    pub carried: bool,
+    /**Required for every co-author, except on a row a new version keeps by its
+    `author_key`: a confirmed person's, or one the previous version had no email for.*/
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub email: ::std::option::Option<::std::string::String>,
     ///None for a single-name author.
@@ -1287,12 +1331,27 @@ pub struct PersonV1 {
     pub family_name: ::std::option::Option<::std::string::String>,
     pub given_names: ::std::string::String,
     pub kind: PersonV1Kind,
+    ///The parsed author this row came from, which a later parse of the file adds to.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub lineage_id: ::std::option::Option<::std::string::String>,
     /**The submitter. Exactly one person is `me`, unless the submitter signs for an
     organization on the byline.*/
     #[serde(default)]
     pub me: bool,
+    /**Hub holds no given name for this author, such as a name it hasn't split.
+    `given_names` then repeats the printed name, or the family name, and a save ignores it.*/
+    #[serde(default)]
+    pub no_given_name: bool,
+    /**Hub holds an empty printed name for this author. A save keeps it empty instead of
+    deriving one from the name parts, unless a nonempty `appears_as` is sent.*/
+    #[serde(default)]
+    pub no_printed_name: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub orcid: ::std::option::Option<::std::string::String>,
+    /**Hub's id for this row while the submission is in review. A row the CLI adds leaves
+    it out.*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub review_row_id: ::std::option::Option<::std::string::String>,
 }
 ///`PersonV1Kind`
 #[derive(
@@ -1627,7 +1686,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SubmissionStatusV1Docume
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct TexHeadV1 {
-    ///The file's first 64 KiB, as UTF-8 text.
+    ///The file's first 64 KiB, as UTF-8 text: at most 65,536 bytes once encoded.
     pub head: ::std::string::String,
     ///The file's path inside the paper's folder.
     pub path: ::std::string::String,
@@ -1677,7 +1736,7 @@ pub struct WhoAmIv1 {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct WorkV1 {
     pub id: ::uuid::Uuid,
-    ///A submission for this work that isn't finalized yet.
+    ///A new version of this work still in progress: neither finalized nor failed.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub open_submission_id: ::std::option::Option<::uuid::Uuid>,
     ///The SHA-256 of the archive behind the latest version.
