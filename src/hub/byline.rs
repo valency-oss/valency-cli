@@ -246,11 +246,8 @@ fn full_name(given: &str, family: Option<&str>) -> String {
 /// the parts went stale (`reconcile_name_parts`).
 fn save_clears_parts(answer: &Person, row: &wire::PersonV1) -> bool {
     let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let part = |s: Option<&str>| {
-        s.map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-    };
+    // Hub's `clean_name_part`: whitespace collapsed, blank is none.
+    let part = |s: Option<&str>| s.map(squash).filter(|s| !s.is_empty());
     let held = row.review_row_id.is_some() || row.lineage_id.is_some();
     let row_given = (!row.no_given_name).then_some(row.given_names.as_str());
     let printed_kept = row.no_printed_name && answer.appears_as.is_none();
@@ -264,16 +261,17 @@ fn save_clears_parts(answer: &Person, row: &wire::PersonV1) -> bool {
         ) == (part(row_given), part(row.family_name.as_deref()))
 }
 
-/// Whether saving `answers` over `stored` clears a paired person's name parts, so the answers
-/// need saving a second time to keep them.
-pub(super) fn save_clears_name_parts(answers: &[Author], stored: &[Stored]) -> bool {
+/// For each answer, whether saving `answers` over `stored` clears its name parts, so it needs
+/// saving a second time to keep them.
+pub(super) fn name_parts_cleared(answers: &[Author], stored: &[Stored]) -> Vec<bool> {
     answers
         .iter()
         .zip(paired_rows(answers, stored))
-        .any(|(answer, row)| match (answer, row.map(|i| &stored[i])) {
+        .map(|(answer, row)| match (answer, row.map(|i| &stored[i])) {
             (Author::Person(p), Some(Stored::PersonV1(s))) => save_clears_parts(p, s),
             _ => false,
         })
+        .collect()
 }
 
 /// Hub's `small_fix_key`: capitals, accents and spacing don't count.
@@ -699,7 +697,7 @@ mod tests {
                      "appears_as": printed, "email": "ada@example.edu", "review_row_id": review_row_id }])
         };
         let clears = |rows: Value| {
-            save_clears_name_parts(std::slice::from_ref(&answer), &stored(Some(&rows)))
+            name_parts_cleared(std::slice::from_ref(&answer), &stored(Some(&rows)))[0]
         };
 
         assert!(clears(held("Ada Lovelace", Some("r1"))));
@@ -714,17 +712,27 @@ mod tests {
         let empty_printed = json!([{ "kind": "person", "given_names": "Ada", "family_name": "Lovelace",
                                      "no_printed_name": true, "review_row_id": "r1" }]);
         assert!(
-            !save_clears_name_parts(
+            !name_parts_cleared(
                 &[person("Ada", "Lovelace", None)],
                 &stored(Some(&empty_printed))
-            ),
+            )[0],
             "Hub keeps an empty printed name empty"
         );
+        let spaced = json!([{ "kind": "person", "given_names": "Mary Ann", "family_name": "Evans",
+                              "appears_as": "Mary Ann Evans", "review_row_id": "r1" }]);
+        let mut mary = person("Mary  Ann", "Evans", None);
+        if let Author::Person(p) = &mut mary {
+            p.appears_as = Some("M. A. Evans".into());
+        }
         assert!(
-            !save_clears_name_parts(
+            name_parts_cleared(&[mary], &stored(Some(&spaced)))[0],
+            "Hub collapses spaces inside a name part"
+        );
+        assert!(
+            !name_parts_cleared(
                 &[person("Ada", "King", Some("ada@example.edu"))],
                 &stored(Some(&held("Ada Lovelace", Some("r1"))))
-            ),
+            )[0],
             "the parts change too"
         );
     }

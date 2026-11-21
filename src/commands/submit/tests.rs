@@ -1618,3 +1618,49 @@ async fn the_second_save_sends_the_answers_name_parts_even_on_a_confirmed_row() 
     assert_eq!(ada["no_given_name"], false);
     assert_eq!(ada["author_key"], "k-ada");
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_second_save_restores_only_the_rows_hub_cleared() {
+    let dir = folder(&format!(
+        "[hub]\nsubmission = \"{SUBMISSION}\"\nwork = \"{WORK}\"\n"
+    ));
+    let ada = |given: &str, no_given: bool, printed: &str| {
+        json!({ "kind": "person", "given_names": given, "family_name": if no_given { None } else { Some("Lovelace") },
+                "no_given_name": no_given, "appears_as": printed,
+                "email": "ada@example.edu", "orcid": "0000-0002-1825-0097", "me": true,
+                "affiliations": [{ "name": "University of London", "country": "GB" }],
+                "author_key": "k-ada", "review_row_id": "r-ada", "carried": true })
+    };
+    let charles = json!({ "kind": "person", "given_names": "Charles Babbage", "no_given_name": true,
+                          "appears_as": "Charles Babbage", "email": "cb@example.org",
+                          "affiliations": [{ "name": "Analytical Engines Ltd" }],
+                          "author_key": "k-cb", "review_row_id": "r-cb", "carried": true });
+    let hub = FakeHub::default()
+        .metadata_replies([
+            Ok(fake::metadata_with_authors(json!([
+                ada("Ada", false, "Ada Lovelace"),
+                charles.clone()
+            ]))),
+            Ok(fake::metadata_with_authors(json!([
+                ada("A. Lovelace", true, "A. Lovelace"),
+                charles
+            ]))),
+        ])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Ok(status(Finalized))])
+        .submission_replies(states([ReadyToFinalize]));
+
+    run(&hub, &dir, &Script::answering([true])).await.unwrap();
+
+    let saves = calls_named(&hub, |c| matches!(c, Call::SaveMetadata { .. }));
+    assert_eq!(saves.len(), 2);
+    let Call::SaveMetadata { metadata, .. } = &saves[1] else {
+        unreachable!()
+    };
+    let authors = metadata["authors"].as_array().unwrap();
+    assert_eq!(authors[0]["given_names"], "Ada");
+    assert_eq!(authors[0]["no_given_name"], false);
+    assert_eq!(authors[1]["given_names"], "Charles Babbage");
+    assert_eq!(authors[1]["no_given_name"], true);
+    assert_eq!(authors[1]["carried"], true);
+}

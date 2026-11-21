@@ -43,16 +43,20 @@ impl Metadata {
 
     /// A list or text the answers leave out keeps Hub's value.
     pub fn with_answers(&self, answers: &Answers) -> Metadata {
-        self.overlay(answers, false)
+        self.overlay(answers, &[])
     }
 
-    /// As `with_answers`, with every person's name parts from the answers: the save after one
-    /// that cleared them.
-    pub fn with_answers_restoring_name_parts(&self, answers: &Answers) -> Metadata {
-        self.overlay(answers, true)
+    /// As `with_answers`, with the name parts from the answers for each author `cleared` marks:
+    /// the save after one that cleared them.
+    pub fn with_answers_restoring_name_parts(
+        &self,
+        answers: &Answers,
+        cleared: &[bool],
+    ) -> Metadata {
+        self.overlay(answers, cleared)
     }
 
-    fn overlay(&self, answers: &Answers, answer_parts: bool) -> Metadata {
+    fn overlay(&self, answers: &Answers, restore_parts: &[bool]) -> Metadata {
         let mut out = self.clone();
         let mut set = |key: &str, value: Value| {
             out.json.insert(key.to_owned(), value);
@@ -65,8 +69,12 @@ impl Metadata {
         }
         if !self.authors_read_only {
             let mut rows = byline::pair(&answers.authors, &self.authors);
-            if answer_parts {
-                for ids in rows.iter_mut().flatten() {
+            for (ids, _) in rows
+                .iter_mut()
+                .zip(restore_parts)
+                .filter(|(_, restore)| **restore)
+            {
+                if let Some(ids) = ids {
                     ids.unsplit_name = None;
                 }
             }
@@ -119,10 +127,13 @@ impl Metadata {
         !self.authors_read_only
     }
 
-    /// Whether saving `answers` makes Hub clear a person's name parts, so the same answers need
-    /// saving again over the saved list to keep them.
-    pub fn save_clears_name_parts(&self, answers: &Answers) -> bool {
-        !self.authors_read_only && byline::save_clears_name_parts(&answers.authors, &self.authors)
+    /// For each author, whether saving `answers` makes Hub clear their name parts, so the
+    /// answers need saving again over the saved list to keep them.
+    pub fn name_parts_cleared_by(&self, answers: &Answers) -> Vec<bool> {
+        if self.authors_read_only {
+            return Vec::new();
+        }
+        byline::name_parts_cleared(&answers.authors, &self.authors)
     }
 
     pub fn author_notes(&self) -> Vec<AuthorNote> {

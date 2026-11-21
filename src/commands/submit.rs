@@ -512,9 +512,10 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 .save_metadata(id, &metadata.with_answers(self.answers), &etag)
                 .await?;
             turns.saved = true;
-            if metadata.save_clears_name_parts(self.answers) {
+            let cleared = metadata.name_parts_cleared_by(self.answers);
+            if cleared.contains(&true) {
                 let (saved, etag) = self.hub.metadata(id).await?;
-                let restored = saved.with_answers_restoring_name_parts(self.answers);
+                let restored = saved.with_answers_restoring_name_parts(self.answers, &cleared);
                 self.hub.save_metadata(id, &restored, &etag).await?;
             }
             self.ui.say("Saved your answers");
