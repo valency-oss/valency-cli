@@ -398,7 +398,7 @@ async fn the_submission_cap_exits_1_with_the_wait_and_creates_once() {
 
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
     assert!(
-        text(&out.stderr).contains("Submit again in about 5 hours."),
+        text(&out.stderr).contains("Submit again in 5 hours."),
         "{}",
         text(&out.stderr)
     );

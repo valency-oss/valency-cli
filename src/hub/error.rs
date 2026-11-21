@@ -199,7 +199,11 @@ impl fmt::Display for HubError {
                     }
                     match err.retry_after {
                         Some(wait) => write!(f, " Submit again in {}.", in_words(wait))?,
-                        None => write!(f, " Submit again tomorrow.")?,
+                        None => write!(
+                            f,
+                            " Hub counts the last 24 hours, so submit again once your oldest \
+                             submission in them is 24 hours old."
+                        )?,
                     }
                 }
                 write_field_errors(f, &err.errors)
@@ -332,16 +336,15 @@ pub(super) fn snippet(body: &[u8]) -> String {
     }
 }
 
-/// A wait as a person would say it: "about 5 hours", "about 40 minutes", "a minute or so".
+/// `Retry-After` is the least Hub needs, so the minutes round up, never down.
 fn in_words(wait: Duration) -> String {
-    let minutes = wait.as_secs().div_ceil(60);
-    match minutes {
-        0..=1 => "a minute or so".to_owned(),
-        2..=89 => format!("about {minutes} minutes"),
-        _ => {
-            let hours = (minutes + 30) / 60;
-            format!("about {hours} hours")
-        }
+    let minutes = wait.as_secs().div_ceil(60).max(1);
+    let (hours, minutes) = (minutes / 60, minutes % 60);
+    let unit = |n: u64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    match (hours, minutes) {
+        (0, m) => unit(m, "minute"),
+        (h, 0) => unit(h, "hour"),
+        (h, m) => format!("{} {}", unit(h, "hour"), unit(m, "minute")),
     }
 }
 
@@ -350,15 +353,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_wait_reads_in_words() {
+    fn a_wait_reads_in_words_rounded_up() {
         let words = |seconds| in_words(Duration::from_secs(seconds));
-        assert_eq!(words(0), "a minute or so");
-        assert_eq!(words(59), "a minute or so");
-        assert_eq!(words(61), "about 2 minutes");
-        assert_eq!(words(40 * 60), "about 40 minutes");
-        assert_eq!(words(89 * 60), "about 89 minutes");
-        assert_eq!(words(90 * 60), "about 2 hours");
-        assert_eq!(words(5 * 3600 + 600), "about 5 hours");
-        assert_eq!(words(23 * 3600 + 40 * 60), "about 24 hours");
+        assert_eq!(words(0), "1 minute");
+        assert_eq!(words(59), "1 minute");
+        assert_eq!(words(61), "2 minutes");
+        assert_eq!(words(3600), "1 hour");
+        assert_eq!(words(8940), "2 hours 29 minutes");
+        assert_eq!(words(8941), "2 hours 30 minutes");
+        assert_eq!(words(5 * 3600), "5 hours");
     }
 }

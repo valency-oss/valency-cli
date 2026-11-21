@@ -785,7 +785,7 @@ mod tests {
             err.to_string(),
             "This account has made the most submissions Hub takes in a day. \
              (submission_cap_reached) Hub takes 1000 new submissions per account in 24 hours. \
-             Submit again in about 5 hours."
+             Submit again in 5 hours."
         );
         let json = err.json();
         assert_eq!(json["error"]["retry_after"], 18000);
@@ -798,9 +798,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_cap_with_a_wait_inside_the_retry_budget_is_still_not_retried() {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/cli/v1/submissions"))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "1").set_body_json(
+                json!({ "error": { "code": "submission_cap_reached", "message": "Cap.", "cap": 1000 } }),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let err = hub(&server)
+            .create_submission(&packed(), None)
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.code(), "submission_cap_reached");
+        assert!(
+            err.to_string().ends_with("Submit again in 1 minute."),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
     async fn any_other_429_is_still_a_rate_limit_to_wait_out() {
         let server = MockServer::start().await;
-        let hubs = json!({ "error": { "code": "rate_limited", "message": "Slow down." } });
+        let hubs = json!({ "error": { "code": "newer_than_this_cli", "message": "Slow down." } });
         Mock::given(path("/api/cli/v1/submissions"))
             .respond_with(
                 ResponseTemplate::new(429)
