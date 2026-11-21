@@ -104,6 +104,12 @@ impl Metadata {
         !self.authors_read_only
     }
 
+    /// Whether saving `answers` makes Hub clear a person's name parts, so the same answers need
+    /// saving again over the saved list to keep them.
+    pub fn save_clears_name_parts(&self, answers: &Answers) -> bool {
+        !self.authors_read_only && byline::save_clears_name_parts(&answers.authors, &self.authors)
+    }
+
     pub fn author_notes(&self) -> Vec<AuthorNote> {
         byline::notes(&self.authors)
     }

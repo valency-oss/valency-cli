@@ -33,16 +33,20 @@ enum Pass {
 const PASSES: [Pass; 4] = [Pass::Organization, Pass::Email, Pass::Orcid, Pass::Name];
 
 pub(super) fn pair(answers: &[Author], stored: &[Stored]) -> Vec<Option<RowIds>> {
-    let mut paired: Vec<Option<usize>> = vec![None; answers.len()];
+    paired_rows(answers, stored)
+        .into_iter()
+        .zip(answers)
+        .map(|(row, answer)| row.map(|i| ids(answer, &stored[i])))
+        .collect()
+}
+
+fn paired_rows(answers: &[Author], stored: &[Stored]) -> Vec<Option<usize>> {
+    let mut paired = vec![None; answers.len()];
     let mut taken = vec![false; stored.len()];
     for pass in PASSES {
         pair_once(pass, answers, stored, &mut paired, &mut taken);
     }
     paired
-        .into_iter()
-        .zip(answers)
-        .map(|(row, answer)| row.map(|i| ids(answer, &stored[i])))
-        .collect()
 }
 
 fn pair_once(
@@ -235,6 +239,39 @@ fn full_name(given: &str, family: Option<&str>) -> String {
         Some(family) => format!("{given} {family}"),
         None => given.to_owned(),
     }
+}
+
+/// Whether a save of `answer` over `row` makes Hub clear the name parts: Hub matches the row by
+/// its review row id or lineage, and takes a printed name changed with the same parts to mean
+/// the parts went stale (`reconcile_name_parts`).
+fn save_clears_parts(answer: &Person, row: &wire::PersonV1) -> bool {
+    let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let part = |s: Option<&str>| {
+        s.map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    let held = row.review_row_id.is_some() || row.lineage_id.is_some();
+    let row_given = (!row.no_given_name).then_some(row.given_names.as_str());
+    let printed_changed = stored_printed(row)
+        .is_none_or(|printed| squash(&printed) != squash(&answer_printed(answer)));
+    held && printed_changed
+        && (
+            part(Some(&answer.given_names)),
+            part(answer.family_name.as_deref()),
+        ) == (part(row_given), part(row.family_name.as_deref()))
+}
+
+/// Whether saving `answers` over `stored` clears a paired person's name parts, so the answers
+/// need saving a second time to keep them.
+pub(super) fn save_clears_name_parts(answers: &[Author], stored: &[Stored]) -> bool {
+    answers
+        .iter()
+        .zip(paired_rows(answers, stored))
+        .any(|(answer, row)| match (answer, row.map(|i| &stored[i])) {
+            (Author::Person(p), Some(Stored::PersonV1(s))) => save_clears_parts(p, s),
+            _ => false,
+        })
 }
 
 /// Hub's `small_fix_key`: capitals, accents and spacing don't count.
@@ -646,6 +683,38 @@ mod tests {
             ids[0].as_ref().unwrap().unsplit_name,
             None,
             "no confirmation to keep"
+        );
+    }
+
+    #[test]
+    fn a_new_printed_name_over_the_same_parts_needs_a_second_save() {
+        let mut answer = person("Ada", "Lovelace", Some("ada@example.edu"));
+        if let Author::Person(p) = &mut answer {
+            p.appears_as = Some("A. Lovelace".into());
+        }
+        let held = |printed: &str, review_row_id: Option<&str>| {
+            json!([{ "kind": "person", "given_names": "Ada", "family_name": "Lovelace",
+                     "appears_as": printed, "email": "ada@example.edu", "review_row_id": review_row_id }])
+        };
+        let clears = |rows: Value| {
+            save_clears_name_parts(std::slice::from_ref(&answer), &stored(Some(&rows)))
+        };
+
+        assert!(clears(held("Ada Lovelace", Some("r1"))));
+        assert!(
+            !clears(held("A. Lovelace", Some("r1"))),
+            "the printed name is unchanged"
+        );
+        assert!(
+            !clears(held("Ada Lovelace", None)),
+            "Hub can't match the row, so it's new"
+        );
+        assert!(
+            !save_clears_name_parts(
+                &[person("Ada", "King", Some("ada@example.edu"))],
+                &stored(Some(&held("Ada Lovelace", Some("r1"))))
+            ),
+            "the parts change too"
         );
     }
 

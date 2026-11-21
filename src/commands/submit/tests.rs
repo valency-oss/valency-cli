@@ -1541,3 +1541,39 @@ async fn a_new_version_with_a_wholly_new_byline_names_everyone_new() {
         "{lines:?}"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_new_printed_name_saves_twice_so_hub_keeps_the_name_parts() {
+    let dir = folder("");
+    let parsed = json!([
+        { "kind": "person", "given_names": "Ada", "family_name": "Lovelace",
+          "appears_as": "Ada Lovelace", "review_row_id": "r-ada", "lineage_id": "l-ada" },
+    ]);
+    let after_first = json!([
+        { "kind": "person", "given_names": "", "no_given_name": true, "appears_as": "A. Lovelace",
+          "email": "ada@example.edu", "review_row_id": "r-ada", "lineage_id": "l-ada" },
+    ]);
+    let hub = creates(FakeHub::default())
+        .metadata_replies([
+            Ok(fake::metadata_with_authors(parsed)),
+            Ok(fake::metadata_with_authors(after_first)),
+        ])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Ok(status(Finalized))])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+
+    run(&hub, &dir, &Script::default()).await.unwrap();
+
+    let saves = calls_named(&hub, |c| matches!(c, Call::SaveMetadata { .. }));
+    assert_eq!(saves.len(), 2);
+    let Call::SaveMetadata { metadata, .. } = &saves[1] else {
+        unreachable!()
+    };
+    let ada = &metadata["authors"][0];
+    assert_eq!(
+        (ada["given_names"].as_str(), ada["family_name"].as_str()),
+        (Some("Ada"), Some("Lovelace"))
+    );
+    assert_eq!(ada["review_row_id"], "r-ada");
+    assert_eq!(ada["no_given_name"], false);
+}
