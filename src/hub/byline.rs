@@ -10,8 +10,8 @@ pub struct RowIds {
     pub lineage_id: Option<String>,
     pub carried: bool,
     pub no_printed_name: bool,
-    /// Hub's own name fields, for an unchanged row Hub holds without a given name: sending the
-    /// answer's parts instead would split the name, and change the row.
+    /// Hub's own name fields, for an unchanged confirmed row Hub holds without a given name:
+    /// sending the answer's parts instead would split the name and cost the confirmation.
     pub unsplit_name: Option<UnsplitName>,
 }
 
@@ -144,7 +144,7 @@ fn ids(answer: &Author, row: &Stored) -> RowIds {
                 lineage_id: s.lineage_id.clone(),
                 carried: s.carried && unchanged,
                 no_printed_name: s.no_printed_name && p.appears_as.is_none(),
-                unsplit_name: (s.no_given_name && unchanged).then(|| UnsplitName {
+                unsplit_name: (s.no_given_name && s.carried && unchanged).then(|| UnsplitName {
                     given_names: s.given_names.clone(),
                     family_name: s.family_name.clone(),
                     appears_as: s.appears_as.clone(),
@@ -633,6 +633,20 @@ mod tests {
         );
         let changed = pair(&[person("Ada", "King", None)], &stored(Some(&rows)));
         assert_eq!(changed[0], None, "a different name is someone else");
+
+        let unconfirmed = json!([
+            { "kind": "person", "given_names": "Ada Lovelace", "no_given_name": true,
+              "appears_as": "Ada Lovelace", "author_key": "k1", "carried": false },
+        ]);
+        let ids = pair(
+            &[person("Ada", "Lovelace", None)],
+            &stored(Some(&unconfirmed)),
+        );
+        assert_eq!(
+            ids[0].as_ref().unwrap().unsplit_name,
+            None,
+            "no confirmation to keep"
+        );
     }
 
     #[test]
