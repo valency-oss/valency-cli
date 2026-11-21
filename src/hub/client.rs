@@ -754,6 +754,79 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_submission_cap_is_not_retried_and_names_the_wait() {
+        let server = MockServer::start().await;
+        let body = json!({ "error": {
+            "code": "submission_cap_reached",
+            "message": "This account has made the most submissions Hub takes in a day.",
+            "cap": 1000,
+        }});
+        Mock::given(path("/api/cli/v1/submissions"))
+            .respond_with(
+                ResponseTemplate::new(429)
+                    .insert_header("retry-after", "18000")
+                    .set_body_json(&body),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let err = hub(&server)
+            .create_submission(&packed(), None)
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.code(), "submission_cap_reached");
+        assert!(
+            matches!(&err, HubError::Api(api) if api.status == 429),
+            "{err:?}"
+        );
+        assert_eq!(
+            err.to_string(),
+            "This account has made the most submissions Hub takes in a day. \
+             (submission_cap_reached) Hub takes 1000 new submissions per account in 24 hours. \
+             Submit again in about 5 hours."
+        );
+        let json = err.json();
+        assert_eq!(json["error"]["retry_after"], 18000);
+        assert_eq!(json["error"]["cap"], 1000);
+        assert_eq!(
+            (&json["error"]["retry"], &json["error"]["who"]),
+            (&false.into(), &"researcher".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn any_other_429_is_still_a_rate_limit_to_wait_out() {
+        let server = MockServer::start().await;
+        let hubs = json!({ "error": { "code": "rate_limited", "message": "Slow down." } });
+        Mock::given(path("/api/cli/v1/submissions"))
+            .respond_with(
+                ResponseTemplate::new(429)
+                    .set_body_json(&hubs)
+                    .insert_header("retry-after", "0"),
+            )
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/cli/v1/submissions"))
+            .respond_with(limited(Some("0")))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/cli/v1/submissions"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(example("CreatedV1")))
+            .mount(&server)
+            .await;
+        let mut hub = hub(&server);
+        hub.rate_limit.first_backoff = Duration::from_millis(1);
+
+        hub.create_submission(&packed(), None).await.unwrap();
+
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
+    }
+
+    #[tokio::test]
     async fn a_rate_limited_request_is_sent_again_after_retry_after() {
         let server = MockServer::start().await;
         Mock::given(path("/api/cli/v1/check"))

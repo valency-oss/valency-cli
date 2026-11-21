@@ -43,6 +43,10 @@ pub struct ApiError {
     /// On 409 `duplicate_file`.
     pub duplicate: Option<DuplicateMatch>,
     pub min_version: Option<String>,
+    /// `submission_cap_reached`: how many submissions Hub allows in 24 hours, and how long until
+    /// it takes this account's next one, from `Retry-After`.
+    pub cap: Option<i64>,
+    pub retry_after: Option<Duration>,
     pub body: Value,
 }
 
@@ -125,15 +129,21 @@ impl HubError {
 
     /// Cloudflare's rate limit answers `{"error": "rate limited"}`, with a string, so a 429 is
     /// read from its status alone.
+    /// Hub's error code comes first: a 429 `submission_cap_reached` is a refusal to wait out,
+    /// not a rate limit to retry. Any other 429 is a rate limit, whatever its body: Cloudflare's
+    /// is `{"error": "rate limited"}`, with a string.
     pub(super) fn from_response(status: u16, body: &[u8], retry_after: Option<Duration>) -> Self {
-        if status == 429 {
-            return HubError::RateLimited { retry_after };
-        }
         let raw = serde_json::from_slice::<Value>(body).ok();
         let parsed = raw.as_ref().and_then(|raw| {
             let envelope = serde_json::from_value::<wire::ErrorV1>(raw.clone()).ok()?;
             Some((envelope.error, raw.get("error")?.clone()))
         });
+        let capped = parsed
+            .as_ref()
+            .is_some_and(|(wire, _)| wire.code == "submission_cap_reached");
+        if status == 429 && !capped {
+            return HubError::RateLimited { retry_after };
+        }
         let Some((wire, body_json)) = parsed else {
             let detail = match raw.as_ref().and_then(|raw| raw.get("error")?.as_str()) {
                 Some(text) => text.to_owned(),
@@ -144,7 +154,13 @@ impl HubError {
         if wire.code == "rate_limited" {
             return HubError::RateLimited { retry_after };
         }
-        let err = Box::new(ApiError::from_wire(status, wire, body_json));
+        let mut err = Box::new(ApiError::from_wire(status, wire, body_json));
+        if capped {
+            err.retry_after = retry_after;
+            if let (Some(wait), Some(body)) = (retry_after, err.body.as_object_mut()) {
+                body.insert("retry_after".into(), wait.as_secs().into());
+            }
+        }
         match status {
             401 => HubError::Unauthorized(err),
             426 => HubError::UpgradeRequired(err),
@@ -167,6 +183,18 @@ impl fmt::Display for HubError {
                 }
                 for path in &err.paths {
                     write!(f, "\n  {path}")?;
+                }
+                if err.code == "submission_cap_reached" {
+                    if let Some(cap) = err.cap {
+                        write!(
+                            f,
+                            " Hub takes {cap} new submissions per account in 24 hours."
+                        )?;
+                    }
+                    match err.retry_after {
+                        Some(wait) => write!(f, " Submit again in {}.", in_words(wait))?,
+                        None => write!(f, " Submit again tomorrow.")?,
+                    }
                 }
                 write_field_errors(f, &err.errors)
             }
@@ -224,6 +252,8 @@ impl ApiError {
             submission_status: wire.submission_status.map(SubmissionState::from),
             duplicate: wire.match_.map(DuplicateMatch::from),
             min_version: wire.min_version,
+            cap: wire.cap,
+            retry_after: None,
             body,
         }
     }
@@ -293,5 +323,36 @@ pub(super) fn snippet(body: &[u8]) -> String {
         Some((end, _)) => format!("{}…", &text[..end]),
         None if text.is_empty() => "an empty body".to_owned(),
         None => text,
+    }
+}
+
+/// A wait as a person would say it: "about 5 hours", "about 40 minutes", "a minute or so".
+fn in_words(wait: Duration) -> String {
+    let minutes = wait.as_secs().div_ceil(60);
+    match minutes {
+        0..=1 => "a minute or so".to_owned(),
+        2..=89 => format!("about {minutes} minutes"),
+        _ => {
+            let hours = (minutes + 30) / 60;
+            format!("about {hours} hour{}", if hours == 1 { "" } else { "s" })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wait_reads_in_words() {
+        let words = |seconds| in_words(Duration::from_secs(seconds));
+        assert_eq!(words(0), "a minute or so");
+        assert_eq!(words(59), "a minute or so");
+        assert_eq!(words(61), "about 2 minutes");
+        assert_eq!(words(40 * 60), "about 40 minutes");
+        assert_eq!(words(89 * 60), "about 89 minutes");
+        assert_eq!(words(90 * 60), "about 2 hours");
+        assert_eq!(words(5 * 3600 + 600), "about 5 hours");
+        assert_eq!(words(23 * 3600 + 40 * 60), "about 24 hours");
     }
 }
