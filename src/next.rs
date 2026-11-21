@@ -64,10 +64,6 @@ pub const UNKNOWN: Next = researcher(
     "Follow the message. A newer valency may know a more specific next step.",
     false,
 );
-pub const NOT_BUILT: Next = researcher(
-    "This command isn't built in this version. Update valency to get it.",
-    false,
-);
 pub const FILE_CHANGED: Next = agent(
     "Wait for whatever is writing the file, such as a LaTeX build, to finish, then run the same \
      command again.",
@@ -233,6 +229,11 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
         "folder_unreadable" => researcher(
             "Fix the permissions of what the message names, or list it in .hubignore, then run \
              the same command again.",
+            false,
+        ),
+        "skill_install_failed" => researcher(
+            "Fix the permissions of the folder the message names, or move aside the file in its \
+             way, then run the same command again.",
             false,
         ),
 

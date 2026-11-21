@@ -30,8 +30,7 @@ impl From<&CliError> for Exit {
         match err {
             CliError::Hub(HubError::RateLimited { .. }) => Exit::Incomplete,
             CliError::ConfirmationNeeded(_) => Exit::Usage,
-            CliError::NotImplemented(_)
-            | CliError::Pack(_)
+            CliError::Pack(_)
             | CliError::TokenMissing
             | CliError::TokenMalformed
             | CliError::HubUrlInvalid(_)
@@ -44,7 +43,8 @@ impl From<&CliError> for Exit {
             | CliError::NotAttested
             | CliError::Answers(_)
             | CliError::Prompt(_)
-            | CliError::Update(_) => Exit::Error,
+            | CliError::Update(_)
+            | CliError::SkillInstall { .. } => Exit::Error,
             CliError::NotATerminal | CliError::ValencyTomlExists => Exit::Usage,
         }
     }

@@ -139,25 +139,16 @@ fn unknown_flag_is_a_usage_error() {
 }
 
 #[test]
-fn unbuilt_command_exits_1() {
-    let out = valency().arg("skill").assert().code(1).stdout("");
-    let stderr = String::from_utf8(out.get_output().stderr.clone()).unwrap();
-    assert!(
-        stderr.starts_with("valency skill: not implemented yet\n"),
-        "{stderr}"
-    );
-}
-
-#[test]
 fn json_error_is_one_object_on_stdout_with_the_next_step() {
-    let out = valency().args(["skill", "--json"]).assert().code(1);
+    let out = valency()
+        .args(["reference", "--json"])
+        .env_remove("VALENCY_TOKEN")
+        .assert()
+        .code(1);
     let body: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
     let stderr = String::from_utf8(out.get_output().stderr.clone()).unwrap();
-    assert_eq!(body["error"]["code"], "not_implemented");
-    assert_eq!(
-        body["error"]["message"],
-        "valency skill: not implemented yet"
-    );
+    assert_eq!(body["error"]["code"], "cli_token_missing");
+    assert!(body["error"]["message"].is_string());
     assert_eq!(body["error"]["next"], stderr.lines().last().unwrap());
     assert_eq!(body["error"]["retry"], false);
     assert_eq!(body["error"]["who"], "researcher");
