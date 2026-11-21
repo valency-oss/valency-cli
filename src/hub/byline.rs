@@ -45,6 +45,7 @@ pub(super) fn stored(authors: Option<&Value>) -> Vec<Stored> {
 pub(super) fn pair(answers: &[Author], stored: &[Stored]) -> Vec<Option<RowIds>> {
     let mut paired: Vec<Option<usize>> = vec![None; answers.len()];
     let mut taken = vec![false; stored.len()];
+    let never = |_: usize, _: usize| false;
 
     let organization = |a: &Author| match a {
         Author::Organization { organization } => vec![organization.0.clone()],
@@ -61,6 +62,7 @@ pub(super) fn pair(answers: &[Author], stored: &[Stored]) -> Vec<Option<RowIds>>
         &mut taken,
         organization,
         stored_organization,
+        never,
     );
 
     let person = |f: fn(&Person) -> Vec<String>| {
@@ -93,6 +95,7 @@ pub(super) fn pair(answers: &[Author], stored: &[Stored]) -> Vec<Option<RowIds>>
                 .into_iter()
                 .collect()
         }),
+        never,
     );
     pair_by(
         answers,
@@ -112,7 +115,18 @@ pub(super) fn pair(answers: &[Author], stored: &[Stored]) -> Vec<Option<RowIds>>
                 .into_iter()
                 .collect()
         }),
+        never,
     );
+    // A name is no match when both sides have an ORCID and they differ: a namesake.
+    let orcid = |a: &Author| match a {
+        Author::Person(p) => p.orcid.as_ref().and_then(|o| small_fix_key(o.as_str())),
+        Author::Organization { .. } => None,
+    };
+    let stored_orcid = |s: &Stored| match s {
+        Stored::Person(p) => p.orcid.as_deref().and_then(small_fix_key),
+        Stored::Organization(_) => None,
+    };
+    let namesake = |a: usize, s: usize| matches!((orcid(&answers[a]), stored_orcid(&stored[s])), (Some(x), Some(y)) if x != y);
     pair_by(
         answers,
         stored,
@@ -120,6 +134,7 @@ pub(super) fn pair(answers: &[Author], stored: &[Stored]) -> Vec<Option<RowIds>>
         &mut taken,
         person(answer_names),
         stored_person(stored_names),
+        namesake,
     );
 
     paired
@@ -130,7 +145,8 @@ pub(super) fn pair(answers: &[Author], stored: &[Stored]) -> Vec<Option<RowIds>>
 }
 
 /// One pass: an unpaired answer and an unpaired stored row pair when each is the other's only
-/// candidate among the unpaired, by `answer_keys` and `stored_keys` sharing a value.
+/// candidate among the unpaired, by `answer_keys` and `stored_keys` sharing a value, unless
+/// `never` rules the pair out.
 fn pair_by(
     answers: &[Author],
     stored: &[Stored],
@@ -138,10 +154,13 @@ fn pair_by(
     taken: &mut [bool],
     answer_keys: impl Fn(&Author) -> Vec<String>,
     stored_keys: impl Fn(&Stored) -> Vec<String>,
+    never: impl Fn(usize, usize) -> bool,
 ) {
     let answer_keys: Vec<Vec<String>> = answers.iter().map(answer_keys).collect();
     let stored_keys: Vec<Vec<String>> = stored.iter().map(stored_keys).collect();
-    let shares = |a: usize, s: usize| answer_keys[a].iter().any(|k| stored_keys[s].contains(k));
+    let shares = |a: usize, s: usize| {
+        !never(a, s) && answer_keys[a].iter().any(|k| stored_keys[s].contains(k))
+    };
     let mut found = Vec::new();
     for a in (0..answers.len()).filter(|&a| paired[a].is_none()) {
         let candidates: Vec<usize> = (0..stored.len())
@@ -443,6 +462,20 @@ mod tests {
                 Some("k-name".into())
             ]
         );
+    }
+
+    #[test]
+    fn a_namesake_with_another_orcid_is_a_new_person() {
+        let mut answer = person("Alan", "Turing", None);
+        if let Author::Person(p) = &mut answer {
+            p.orcid = Some("0000-0002-1825-0097".parse().unwrap());
+        }
+        let rows = json!([
+            { "kind": "person", "given_names": "Alan", "family_name": "Turing",
+              "orcid": "0000-0001-5109-3700", "author_key": "k-other" },
+        ]);
+
+        assert_eq!(keys(&[answer], rows), [None]);
     }
 
     #[test]

@@ -513,8 +513,10 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 .await?;
             self.ui.say("Saved your answers");
             turns.saved = true;
-            if metadata.continues_authors() {
-                let (saved, _) = self.hub.metadata(id).await?;
+            // The notes only report what Hub decided; a failed read skips them, not finalize.
+            if metadata.continues_authors()
+                && let Ok((saved, _)) = self.hub.metadata(id).await
+            {
                 for note in saved.author_notes() {
                     self.ui.say(&match note {
                         AuthorNote::Unconfirmed(name) => {

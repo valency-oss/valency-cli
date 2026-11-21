@@ -1479,3 +1479,28 @@ async fn hub_refusing_a_key_names_the_author() {
     assert_eq!(err.code(), "metadata_invalid");
     assert!(err.to_string().contains("authors[1].author_key"), "{err}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_notes_read_still_finalizes() {
+    let dir = folder(&submission_pointer());
+    let held = json!([
+        { "kind": "person", "given_names": "Charles", "family_name": "Babbage",
+          "email": "cb@example.org", "author_key": "k-cb", "carried": true },
+    ]);
+    let hub = FakeHub::default()
+        .metadata_replies([
+            Ok(fake::metadata_with_authors(held)),
+            Err(fake::api_error(503, "hub_unavailable")),
+        ])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Ok(status(Finalized))])
+        .submission_replies(states([ReadyToFinalize]));
+
+    let outcome = run(&hub, &dir, &Script::answering([true])).await.unwrap();
+
+    assert_eq!(outcome, finalized(FinalizedBy::ThisRun));
+    assert_eq!(
+        calls_named(&hub, |c| matches!(c, Call::Metadata(_))).len(),
+        2
+    );
+}
