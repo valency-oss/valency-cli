@@ -111,6 +111,14 @@ impl HubError {
 
     fn bare_json(&self) -> Value {
         match self {
+            HubError::Api(err) if err.code == "submission_cap_reached" => {
+                // The message carries the wait in words, which `next` points the researcher to.
+                let mut body = err.body.clone();
+                if let Some(body) = body.as_object_mut() {
+                    body.insert("message".into(), self.to_string().into());
+                }
+                json!({ "error": body })
+            }
             HubError::Api(err) | HubError::Unauthorized(err) | HubError::UpgradeRequired(err) => {
                 json!({ "error": err.body })
             }
@@ -127,8 +135,6 @@ impl HubError {
         }
     }
 
-    /// Cloudflare's rate limit answers `{"error": "rate limited"}`, with a string, so a 429 is
-    /// read from its status alone.
     /// Hub's error code comes first: a 429 `submission_cap_reached` is a refusal to wait out,
     /// not a rate limit to retry. Any other 429 is a rate limit, whatever its body: Cloudflare's
     /// is `{"error": "rate limited"}`, with a string.
@@ -334,7 +340,7 @@ fn in_words(wait: Duration) -> String {
         2..=89 => format!("about {minutes} minutes"),
         _ => {
             let hours = (minutes + 30) / 60;
-            format!("about {hours} hour{}", if hours == 1 { "" } else { "s" })
+            format!("about {hours} hours")
         }
     }
 }

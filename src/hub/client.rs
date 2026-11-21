@@ -789,6 +789,7 @@ mod tests {
         );
         let json = err.json();
         assert_eq!(json["error"]["retry_after"], 18000);
+        assert_eq!(json["error"]["message"], err.to_string());
         assert_eq!(json["error"]["cap"], 1000);
         assert_eq!(
             (&json["error"]["retry"], &json["error"]["who"]),
