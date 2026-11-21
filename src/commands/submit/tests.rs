@@ -1482,7 +1482,9 @@ async fn hub_refusing_a_key_names_the_author() {
 
 #[tokio::test(start_paused = true)]
 async fn a_failed_notes_read_still_finalizes() {
-    let dir = folder(&submission_pointer());
+    let dir = folder(&format!(
+        "[hub]\nsubmission = \"{SUBMISSION}\"\nwork = \"{WORK}\"\n"
+    ));
     let held = json!([
         { "kind": "person", "given_names": "Charles", "family_name": "Babbage",
           "email": "cb@example.org", "author_key": "k-cb", "carried": true },
@@ -1502,5 +1504,40 @@ async fn a_failed_notes_read_still_finalizes() {
     assert_eq!(
         calls_named(&hub, |c| matches!(c, Call::Metadata(_))).len(),
         2
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_version_with_a_wholly_new_byline_names_everyone_new() {
+    let dir = folder(&format!(
+        "[hub]\nsubmission = \"{SUBMISSION}\"\nwork = \"{WORK}\"\n"
+    ));
+    let held = json!([
+        { "kind": "person", "given_names": "Mary", "family_name": "Somerville", "author_key": "k-ms", "carried": true },
+    ]);
+    let after_save = json!([
+        { "kind": "person", "given_names": "Ada", "family_name": "Lovelace", "me": true },
+        { "kind": "person", "given_names": "Charles", "family_name": "Babbage" },
+    ]);
+    let hub = FakeHub::default()
+        .metadata_replies([
+            Ok(fake::metadata_with_authors(held)),
+            Ok(fake::metadata_with_authors(after_save)),
+        ])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Ok(status(Finalized))])
+        .submission_replies(states([ReadyToFinalize]));
+    let ui = Script::answering([true]);
+
+    run(&hub, &dir, &ui).await.unwrap();
+
+    let lines = ui.lines.borrow();
+    assert!(
+        lines.contains(&"Ada Lovelace is new on this version.".to_owned()),
+        "{lines:?}"
+    );
+    assert!(
+        lines.contains(&"Charles Babbage is new on this version.".to_owned()),
+        "{lines:?}"
     );
 }

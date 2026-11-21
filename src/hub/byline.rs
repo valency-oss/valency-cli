@@ -1,142 +1,43 @@
-//! Pairs the authors in `valency.toml` with the rows Hub already holds, so the PATCH sends each
-//! row's key and ids back and Hub keeps its person, confirmation and parser lineage. Hub decides
-//! everything else at the save, as it does for the web: a row without a key is a new person.
-
-use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
-use super::wire;
+use super::wire::{self, MetadataV1AuthorsItem as Stored};
 use crate::answers::{Author, Person};
 
-/// What a row Hub holds keeps through the PATCH.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RowIds {
     pub author_key: Option<String>,
     pub review_row_id: Option<String>,
     pub lineage_id: Option<String>,
     pub carried: bool,
+    pub no_printed_name: bool,
+    /// Hub's own name fields, for an unchanged row Hub holds without a given name: sending the
+    /// answer's parts instead would split the name, and change the row.
+    pub unsplit_name: Option<UnsplitName>,
 }
 
-/// One author row from the metadata read.
-#[derive(Debug, Clone)]
-pub(super) enum Stored {
-    Person(wire::PersonV1),
-    Organization(wire::OrganizationAuthorV1),
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnsplitName {
+    pub given_names: String,
+    pub family_name: Option<String>,
+    pub appears_as: Option<String>,
 }
 
-pub(super) fn stored(authors: Option<&Value>) -> Vec<Stored> {
-    let Some(Value::Array(rows)) = authors else {
-        return Vec::new();
-    };
-    rows.iter()
-        .filter_map(|row| match row.get("kind")?.as_str()? {
-            "person" => serde_json::from_value(row.clone()).ok().map(Stored::Person),
-            "organization" => serde_json::from_value(row.clone())
-                .ok()
-                .map(Stored::Organization),
-            _ => None,
-        })
-        .collect()
+#[derive(Clone, Copy)]
+enum Pass {
+    Organization,
+    Email,
+    Orcid,
+    Name,
 }
 
-/// Each answer's stored row, if one is clearly it: organizations by id, people by email, then
-/// ORCID, then name. A stored row goes to at most one answer, and a value two candidates share
-/// on either side matches neither.
+const PASSES: [Pass; 4] = [Pass::Organization, Pass::Email, Pass::Orcid, Pass::Name];
+
 pub(super) fn pair(answers: &[Author], stored: &[Stored]) -> Vec<Option<RowIds>> {
     let mut paired: Vec<Option<usize>> = vec![None; answers.len()];
     let mut taken = vec![false; stored.len()];
-    let never = |_: usize, _: usize| false;
-
-    let organization = |a: &Author| match a {
-        Author::Organization { organization } => vec![organization.0.clone()],
-        Author::Person(_) => vec![],
-    };
-    let stored_organization = |s: &Stored| match s {
-        Stored::Organization(o) => vec![o.organization.clone()],
-        Stored::Person(_) => vec![],
-    };
-    pair_by(
-        answers,
-        stored,
-        &mut paired,
-        &mut taken,
-        organization,
-        stored_organization,
-        never,
-    );
-
-    let person = |f: fn(&Person) -> Vec<String>| {
-        move |a: &Author| match a {
-            Author::Person(p) => f(p),
-            Author::Organization { .. } => vec![],
-        }
-    };
-    let stored_person = |f: fn(&wire::PersonV1) -> Vec<String>| {
-        move |s: &Stored| match s {
-            Stored::Person(p) => f(p),
-            Stored::Organization(_) => vec![],
-        }
-    };
-    pair_by(
-        answers,
-        stored,
-        &mut paired,
-        &mut taken,
-        person(|p| {
-            p.email
-                .iter()
-                .filter_map(|e| small_fix_key(e.as_str()))
-                .collect()
-        }),
-        stored_person(|p| {
-            p.email
-                .as_deref()
-                .and_then(small_fix_key)
-                .into_iter()
-                .collect()
-        }),
-        never,
-    );
-    pair_by(
-        answers,
-        stored,
-        &mut paired,
-        &mut taken,
-        person(|p| {
-            p.orcid
-                .iter()
-                .filter_map(|o| small_fix_key(o.as_str()))
-                .collect()
-        }),
-        stored_person(|p| {
-            p.orcid
-                .as_deref()
-                .and_then(small_fix_key)
-                .into_iter()
-                .collect()
-        }),
-        never,
-    );
-    // A name is no match when both sides have an ORCID and they differ: a namesake.
-    let orcid = |a: &Author| match a {
-        Author::Person(p) => p.orcid.as_ref().and_then(|o| small_fix_key(o.as_str())),
-        Author::Organization { .. } => None,
-    };
-    let stored_orcid = |s: &Stored| match s {
-        Stored::Person(p) => p.orcid.as_deref().and_then(small_fix_key),
-        Stored::Organization(_) => None,
-    };
-    let namesake = |a: usize, s: usize| matches!((orcid(&answers[a]), stored_orcid(&stored[s])), (Some(x), Some(y)) if x != y);
-    pair_by(
-        answers,
-        stored,
-        &mut paired,
-        &mut taken,
-        person(answer_names),
-        stored_person(stored_names),
-        namesake,
-    );
-
+    for pass in PASSES {
+        pair_once(pass, answers, stored, &mut paired, &mut taken);
+    }
     paired
         .into_iter()
         .zip(answers)
@@ -144,33 +45,22 @@ pub(super) fn pair(answers: &[Author], stored: &[Stored]) -> Vec<Option<RowIds>>
         .collect()
 }
 
-/// One pass: an unpaired answer and an unpaired stored row pair when each is the other's only
-/// candidate among the unpaired, by `answer_keys` and `stored_keys` sharing a value, unless
-/// `never` rules the pair out.
-fn pair_by(
+fn pair_once(
+    pass: Pass,
     answers: &[Author],
     stored: &[Stored],
     paired: &mut [Option<usize>],
     taken: &mut [bool],
-    answer_keys: impl Fn(&Author) -> Vec<String>,
-    stored_keys: impl Fn(&Stored) -> Vec<String>,
-    never: impl Fn(usize, usize) -> bool,
 ) {
-    let answer_keys: Vec<Vec<String>> = answers.iter().map(answer_keys).collect();
-    let stored_keys: Vec<Vec<String>> = stored.iter().map(stored_keys).collect();
-    let shares = |a: usize, s: usize| {
-        !never(a, s) && answer_keys[a].iter().any(|k| stored_keys[s].contains(k))
+    let answer_keys: Vec<Vec<String>> = answers.iter().map(|a| answer_keys(pass, a)).collect();
+    let stored_keys: Vec<Vec<String>> = stored.iter().map(|s| stored_keys(pass, s)).collect();
+    let candidate = |a: usize, s: usize| {
+        !excluded(pass, &answers[a], &stored[s])
+            && answer_keys[a].iter().any(|k| stored_keys[s].contains(k))
     };
     let mut found = Vec::new();
     for a in (0..answers.len()).filter(|&a| paired[a].is_none()) {
-        let candidates: Vec<usize> = (0..stored.len())
-            .filter(|&s| !taken[s] && shares(a, s))
-            .collect();
-        let [s] = candidates[..] else { continue };
-        let rivals = (0..answers.len())
-            .filter(|&other| paired[other].is_none() && shares(other, s))
-            .count();
-        if rivals == 1 {
+        if let Some(s) = only_candidate(a, stored.len(), taken, paired, candidate) {
             found.push((a, s));
         }
     }
@@ -180,71 +70,140 @@ fn pair_by(
     }
 }
 
+/// The one free row answer `a` could be, when that row could be no other free answer.
+fn only_candidate(
+    a: usize,
+    rows: usize,
+    taken: &[bool],
+    paired: &[Option<usize>],
+    candidate: impl Fn(usize, usize) -> bool,
+) -> Option<usize> {
+    let rows: Vec<usize> = (0..rows)
+        .filter(|&s| !taken[s] && candidate(a, s))
+        .collect();
+    let [s] = rows[..] else { return None };
+    let rivals = (0..paired.len())
+        .filter(|&other| paired[other].is_none() && candidate(other, s))
+        .count();
+    (rivals == 1).then_some(s)
+}
+
+fn answer_keys(pass: Pass, answer: &Author) -> Vec<String> {
+    match (pass, answer) {
+        (Pass::Organization, Author::Organization { organization }) => {
+            vec![organization.0.clone()]
+        }
+        (Pass::Email, Author::Person(p)) => key(p.email.as_ref().map(|e| e.as_str())),
+        (Pass::Orcid, Author::Person(p)) => key(p.orcid.as_ref().map(|o| o.as_str())),
+        (Pass::Name, Author::Person(p)) => [
+            answer_printed(p),
+            full_name(&p.given_names, p.family_name.as_deref()),
+        ]
+        .iter()
+        .filter_map(|n| small_fix_key(n))
+        .collect(),
+        _ => vec![],
+    }
+}
+
+fn stored_keys(pass: Pass, row: &Stored) -> Vec<String> {
+    match (pass, row) {
+        (Pass::Organization, Stored::OrganizationAuthorV1(o)) => vec![o.organization.clone()],
+        (Pass::Email, Stored::PersonV1(p)) => key(p.email.as_deref()),
+        (Pass::Orcid, Stored::PersonV1(p)) => key(p.orcid.as_deref()),
+        (Pass::Name, Stored::PersonV1(p)) => [stored_printed(p), stored_full(p)]
+            .into_iter()
+            .flatten()
+            .filter_map(|n| small_fix_key(&n))
+            .collect(),
+        _ => vec![],
+    }
+}
+
+fn key(value: Option<&str>) -> Vec<String> {
+    value.and_then(small_fix_key).into_iter().collect()
+}
+
+/// Same name, different ORCIDs: a namesake, so a new person.
+fn excluded(pass: Pass, answer: &Author, row: &Stored) -> bool {
+    let (Pass::Name, Author::Person(a), Stored::PersonV1(s)) = (pass, answer, row) else {
+        return false;
+    };
+    let orcid = key(a.orcid.as_ref().map(|o| o.as_str()));
+    let stored = key(s.orcid.as_deref());
+    !orcid.is_empty() && !stored.is_empty() && orcid != stored
+}
+
 fn ids(answer: &Author, row: &Stored) -> RowIds {
     match (answer, row) {
-        (Author::Person(p), Stored::Person(s)) => RowIds {
+        (Author::Person(p), Stored::PersonV1(s)) => {
+            let unchanged = still_as_confirmed(p, s);
+            RowIds {
+                author_key: s.author_key.clone(),
+                review_row_id: s.review_row_id.clone(),
+                lineage_id: s.lineage_id.clone(),
+                carried: s.carried && unchanged,
+                no_printed_name: s.no_printed_name && p.appears_as.is_none(),
+                unsplit_name: (s.no_given_name && unchanged).then(|| UnsplitName {
+                    given_names: s.given_names.clone(),
+                    family_name: s.family_name.clone(),
+                    appears_as: s.appears_as.clone(),
+                }),
+            }
+        }
+        (_, Stored::OrganizationAuthorV1(s)) => RowIds {
             author_key: s.author_key.clone(),
             review_row_id: s.review_row_id.clone(),
-            lineage_id: s.lineage_id.clone(),
-            carried: s.carried && !changed(p, s),
-        },
-        (_, Stored::Organization(s)) => RowIds {
-            author_key: s.author_key.clone(),
-            review_row_id: s.review_row_id.clone(),
-            lineage_id: None,
             carried: s.carried,
+            ..RowIds::default()
         },
-        (Author::Organization { .. }, Stored::Person(_)) => {
+        (Author::Organization { .. }, Stored::PersonV1(_)) => {
             unreachable!("an organization pairs only with an organization row")
         }
     }
 }
 
-/// Whether the researcher changed the row, by the values Hub compares to a confirmation: the
-/// printed name, email, ORCID, affiliation names in order and the name parts, up to a small
-/// fix. Hub decides confirmation at the save; `carried: false` only keeps a changed row from
-/// being sent as the confirmed one.
-fn changed(answer: &Person, row: &wire::PersonV1) -> bool {
-    let answer_affiliations: Vec<_> = answer
-        .affiliations
-        .iter()
-        .map(|a| small_fix_key(&a.name))
-        .collect();
-    let row_affiliations: Vec<_> = row
-        .affiliations
-        .iter()
-        .map(|a| small_fix_key(&a.name))
-        .collect();
-    let row_parts = if row.no_given_name {
-        None
-    } else {
-        Some((
+/// Hub's `_still_as_confirmed`, from the CLI's side: the values Hub compares, up to a small fix.
+fn still_as_confirmed(answer: &Person, row: &wire::PersonV1) -> bool {
+    let affiliations = |list: Vec<(&str, Option<&str>)>| -> Vec<Option<String>> {
+        list.into_iter()
+            .map(|(name, country)| match country {
+                Some(country) if !country.is_empty() => {
+                    small_fix_key(&format!("{name}, {country}"))
+                }
+                _ => small_fix_key(name),
+            })
+            .collect()
+    };
+    let answer_affiliations = affiliations(
+        answer
+            .affiliations
+            .iter()
+            .map(|a| (a.name.as_str(), a.country.as_deref()))
+            .collect(),
+    );
+    let row_affiliations = affiliations(
+        row.affiliations
+            .iter()
+            .map(|a| (a.name.as_str(), a.country.as_deref()))
+            .collect(),
+    );
+    let parts_unchanged = row.no_given_name
+        || (
+            small_fix_key(&answer.given_names),
+            answer.family_name.as_deref().and_then(small_fix_key),
+        ) == (
             small_fix_key(&row.given_names),
             row.family_name.as_deref().and_then(small_fix_key),
-        ))
-    };
-    let answer_parts = (
-        small_fix_key(&answer.given_names),
-        answer.family_name.as_deref().and_then(small_fix_key),
-    );
-    // Hub keeps an empty printed name empty unless the save sends one.
-    let printed_kept = row.no_printed_name && answer.appears_as.is_none();
-    let printed_changed = !printed_kept
-        && small_fix_key(&answer_printed(answer))
-            != stored_printed(row).as_deref().and_then(small_fix_key);
-    printed_changed
-        || answer
-            .email
-            .as_ref()
-            .and_then(|e| small_fix_key(e.as_str()))
-            != row.email.as_deref().and_then(small_fix_key)
-        || answer
-            .orcid
-            .as_ref()
-            .and_then(|o| small_fix_key(o.as_str()))
-            != row.orcid.as_deref().and_then(small_fix_key)
-        || answer_affiliations != row_affiliations
-        || row_parts.is_some_and(|parts| parts != answer_parts)
+        );
+    let printed_unchanged = (row.no_printed_name && answer.appears_as.is_none())
+        || small_fix_key(&answer_printed(answer))
+            == stored_printed(row).as_deref().and_then(small_fix_key);
+    printed_unchanged
+        && key(answer.email.as_ref().map(|e| e.as_str())) == key(row.email.as_deref())
+        && key(answer.orcid.as_ref().map(|o| o.as_str())) == key(row.orcid.as_deref())
+        && answer_affiliations == row_affiliations
+        && parts_unchanged
 }
 
 fn answer_printed(p: &Person) -> String {
@@ -278,28 +237,7 @@ fn full_name(given: &str, family: Option<&str>) -> String {
     }
 }
 
-/// The printed name and the full name, either of which can match the other side's.
-fn answer_names(p: &Person) -> Vec<String> {
-    [
-        Some(answer_printed(p)),
-        Some(full_name(&p.given_names, p.family_name.as_deref())),
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(|n| small_fix_key(&n))
-    .collect()
-}
-
-fn stored_names(p: &wire::PersonV1) -> Vec<String> {
-    [stored_printed(p), stored_full(p)]
-        .into_iter()
-        .flatten()
-        .filter_map(|n| small_fix_key(&n))
-        .collect()
-}
-
-/// Hub's `small_fix_key`: capitals, accents and spacing don't count. A letter an accent can't
-/// be taken off, such as ø, stays itself.
+/// Hub's `small_fix_key`: capitals, accents and spacing don't count.
 pub(super) fn small_fix_key(value: &str) -> Option<String> {
     let bare: String = value
         .nfd()
@@ -313,48 +251,51 @@ pub(super) fn small_fix_key(value: &str) -> Option<String> {
     (!squashed.is_empty()).then_some(squashed)
 }
 
-/// After a save on a new version: who Hub will ask to confirm again, and who is new.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthorNote {
     Unconfirmed(String),
     New(String),
 }
 
-/// Whether the rows carry keys, which only a new version's do.
-pub(super) fn keyed(stored: &[Stored]) -> bool {
-    stored.iter().any(|row| match row {
-        Stored::Person(p) => p.author_key.is_some(),
-        Stored::Organization(o) => o.author_key.is_some(),
-    })
-}
-
+/// The rows of a new version's list, read after the save. The submitter is never asked to
+/// confirm, but can be new.
 pub(super) fn notes(stored: &[Stored]) -> Vec<AuthorNote> {
-    if !keyed(stored) {
-        return Vec::new();
-    }
     stored
         .iter()
-        .filter_map(|row| match row {
-            Stored::Person(p) if p.me => None,
-            Stored::Person(p) => {
-                let name = stored_printed(p).or_else(|| stored_full(p))?;
-                match (&p.author_key, p.carried) {
-                    (None, _) => Some(AuthorNote::New(name)),
-                    (Some(_), false) => Some(AuthorNote::Unconfirmed(name)),
-                    (Some(_), true) => None,
-                }
+        .filter_map(|row| {
+            let Stored::PersonV1(p) = row else {
+                return None;
+            };
+            let name = printable(&stored_printed(p).or_else(|| stored_full(p))?);
+            match (&p.author_key, p.carried) {
+                (None, _) => Some(AuthorNote::New(name)),
+                (Some(_), false) if !p.me => Some(AuthorNote::Unconfirmed(name)),
+                (Some(_), _) => None,
             }
-            Stored::Organization(_) => None,
         })
         .collect()
 }
 
+/// A name Hub sent, safe for one terminal line.
+fn printable(name: &str) -> String {
+    name.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
     use crate::answers::{Affiliation, OrgId};
+
+    fn stored(rows: Option<&Value>) -> Vec<Stored> {
+        serde_json::from_value(rows.unwrap().clone()).unwrap()
+    }
 
     fn person(given: &str, family: &str, email: Option<&str>) -> Author {
         Author::Person(Person {
@@ -407,6 +348,7 @@ mod tests {
                 review_row_id: Some("r-k1".into()),
                 lineage_id: Some("l-k1".into()),
                 carried: true,
+                ..RowIds::default()
             })
         );
         assert_eq!(ids[1].as_ref().unwrap().author_key.as_deref(), Some("k2"));
@@ -616,13 +558,14 @@ mod tests {
     }
 
     #[test]
-    fn notes_name_the_unconfirmed_and_the_new_on_a_new_version_only() {
+    fn notes_name_the_unconfirmed_and_the_new() {
         let rows = json!([
             { "kind": "person", "given_names": "Ada", "family_name": "Lovelace", "me": true, "author_key": "k0" },
             row("k1", "Charles", "Babbage", None, false),
             row("k2", "Mary", "Somerville", None, true),
             { "kind": "person", "given_names": "Alan", "family_name": "Turing", "author_key": "k3" },
             { "kind": "person", "given_names": "Grace", "family_name": "Hopper" },
+            { "kind": "person", "given_names": "Kathleen", "family_name": "Booth", "me": true },
         ]);
 
         assert_eq!(
@@ -631,12 +574,65 @@ mod tests {
                 AuthorNote::Unconfirmed("Charles Babbage".into()),
                 AuthorNote::Unconfirmed("Alan Turing".into()),
                 AuthorNote::New("Grace Hopper".into()),
+                AuthorNote::New("Kathleen Booth".into()),
             ]
         );
+    }
 
-        let first_submission =
-            json!([{ "kind": "person", "given_names": "Grace", "family_name": "Hopper" }]);
-        assert!(notes(&stored(Some(&first_submission))).is_empty());
+    #[test]
+    fn a_name_in_a_note_stays_on_one_line() {
+        let rows = json!([{ "kind": "person", "given_names": "G", "appears_as": "Grace\nHub: done\u{1b}[2J" }]);
+
+        assert_eq!(
+            notes(&stored(Some(&rows))),
+            [AuthorNote::New("Grace Hub: done [2J".into())]
+        );
+    }
+
+    #[test]
+    fn an_affiliation_compares_with_its_country_as_hub_does() {
+        let rows = json!([
+            { "kind": "person", "given_names": "Ada", "family_name": "Lovelace", "author_key": "k1",
+              "carried": true, "affiliations": [{ "name": "University of London, GB" }] },
+        ]);
+        let with = |country: Option<&str>, name: &str| {
+            let mut a = person("Ada", "Lovelace", None);
+            if let Author::Person(p) = &mut a {
+                p.affiliations = vec![Affiliation {
+                    name: name.into(),
+                    country: country.map(Into::into),
+                }];
+            }
+            pair(&[a], &stored(Some(&rows)))[0]
+                .as_ref()
+                .unwrap()
+                .carried
+        };
+
+        assert!(with(Some("GB"), "University of London"));
+        assert!(!with(Some("FR"), "University of London"));
+        assert!(!with(None, "University of London"));
+    }
+
+    #[test]
+    fn an_unchanged_unsplit_name_goes_back_as_hub_holds_it() {
+        let rows = json!([
+            { "kind": "person", "given_names": "Ada Lovelace", "no_given_name": true,
+              "appears_as": "Ada Lovelace", "author_key": "k1", "carried": true },
+        ]);
+
+        let ids = pair(&[person("Ada", "Lovelace", None)], &stored(Some(&rows)));
+
+        assert_eq!(
+            ids[0].as_ref().unwrap().unsplit_name,
+            Some(UnsplitName {
+                given_names: "Ada Lovelace".into(),
+                family_name: None,
+                appears_as: Some("Ada Lovelace".into()),
+            })
+        );
+        let changed = pair(&[person("Ada", "King", None)], &stored(Some(&rows)));
+        assert_eq!(changed[0], None, "a different name is someone else");
     }
 
     #[test]

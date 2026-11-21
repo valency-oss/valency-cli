@@ -513,18 +513,8 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 .await?;
             self.ui.say("Saved your answers");
             turns.saved = true;
-            // The notes only report what Hub decided; a failed read skips them, not finalize.
-            if metadata.continues_authors()
-                && let Ok((saved, _)) = self.hub.metadata(id).await
-            {
-                for note in saved.author_notes() {
-                    self.ui.say(&match note {
-                        AuthorNote::Unconfirmed(name) => {
-                            format!("{name}'s entry is unconfirmed on this version.")
-                        }
-                        AuthorNote::New(name) => format!("{name} is new on this version."),
-                    });
-                }
+            if self.pointer.borrow().work.is_some() && metadata.authors_editable() {
+                self.say_author_notes(id).await;
             }
             self.hub.finalize(id, self.answers).await
         }
@@ -541,6 +531,22 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
             Err(err) => return Err(err.into()),
         }
         Ok(())
+    }
+
+    /// On a new version, after the save: whose entry Hub holds unconfirmed, and who is new.
+    /// The notes only report what Hub decided, so a failed read skips them and nothing else.
+    async fn say_author_notes(&self, id: SubmissionId) {
+        let Ok((saved, _)) = self.hub.metadata(id).await else {
+            return;
+        };
+        for note in saved.author_notes() {
+            self.ui.say(&match note {
+                AuthorNote::Unconfirmed(name) => {
+                    format!("{name}'s entry is unconfirmed on this version.")
+                }
+                AuthorNote::New(name) => format!("{name} is new on this version."),
+            });
+        }
     }
 
     fn settle(&self, outcome: Outcome, turns: &Turns) -> Result<Outcome, CliError> {

@@ -225,7 +225,6 @@ pub fn metadata(title: &str) -> (Metadata, Etag) {
     Metadata::from_read(read).expect("a valid metadata read")
 }
 
-/// A metadata read with these author rows, as Hub sends them.
 pub fn metadata_with_authors(authors: Value) -> (Metadata, Etag) {
     let read = json!({
         "metadata": { "title": "Parsed title", "authors": authors },
