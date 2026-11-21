@@ -817,6 +817,18 @@
           }
         ],
         "properties": {
+          "cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`submission_cap_reached`: the most submissions an account may create in 24 hours.",
+            "title": "Cap"
+          },
           "code": {
             "title": "Code",
             "type": "string"
@@ -3036,7 +3048,7 @@
     },
     "/api/cli/v1/submissions": {
       "post": {
-        "description": "Hub checks the manifest with ingest's archive limits, then authorizes\none upload of exactly these bytes. 422 `archive_unsafe` carries `paths`\nand `reason` (`too_many_files`, `file_too_large`, `total_too_large`,\n`path_unsafe` or `duplicate_path`); 409 `duplicate_file` carries `match`, an\n`IntegrityMatchV1`; 413 `archive_too_large` carries `max_bytes`.",
+        "description": "Hub checks the manifest with ingest's archive limits, then authorizes\none upload of exactly these bytes. 422 `archive_unsafe` carries `paths`\nand `reason` (`too_many_files`, `file_too_large`, `total_too_large`,\n`path_unsafe` or `duplicate_path`); 409 `duplicate_file` carries `match`, an\n`IntegrityMatchV1`; 413 `archive_too_large` carries `max_bytes`. 429\n`submission_cap_reached` carries `cap`, the most submissions an account\nmay create in 24 hours, and Retry-After.",
         "operationId": "create_submission_api_cli_v1_submissions_post",
         "requestBody": {
           "content": {
@@ -3128,6 +3140,24 @@
               }
             },
             "description": "`cli_upgrade_required`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`submission_cap_reached`",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds to wait before trying again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           },
           "503": {
             "content": {
