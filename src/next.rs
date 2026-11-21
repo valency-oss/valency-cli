@@ -127,6 +127,11 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
         ),
 
         "rate_limited" => RATE_LIMITED,
+        "submission_cap_reached" => researcher(
+            "Wait as long as the message says, until Hub takes new submissions from this account \
+             again, then run the same command again.",
+            false,
+        ),
         "hub_unreachable" => agent(
             "Wait a minute, then run the same command again. If it keeps failing, check the \
              network and any proxy.",
@@ -335,6 +340,17 @@ mod tests {
             .filter(|code| for_code(code, None) == UNKNOWN)
             .collect();
         assert!(missing.is_empty(), "{missing:?}");
+    }
+
+    #[test]
+    fn the_submission_cap_is_the_researchers_to_wait_out() {
+        let next = for_code("submission_cap_reached", Some(429));
+        assert_eq!((next.who, next.retry), (Who::Researcher, false));
+        assert!(
+            next.step.contains("Wait as long as the message says"),
+            "{}",
+            next.step
+        );
     }
 
     #[test]

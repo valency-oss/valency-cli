@@ -371,3 +371,40 @@ async fn cloudflares_rate_limit_is_waited_out_then_reported() {
          Wait a minute or two, then run the same command again.\n"
     );
 }
+
+#[tokio::test]
+async fn the_submission_cap_exits_1_with_the_wait_and_creates_once() {
+    let server = MockServer::start().await;
+    reply(&server, "POST", "check", 204, None).await;
+    Mock::given(method("POST"))
+        .and(path("/api/cli/v1/submissions"))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .insert_header("retry-after", "18000")
+                .set_body_json(json!({ "error": {
+                    "code": "submission_cap_reached",
+                    "message": "This account has made the most submissions Hub takes in a day.",
+                    "cap": 1000,
+                }})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let dir = folder("");
+
+    let out = valency(&server, &dir, &["submit", "--json"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("Submit again in 5 hours."),
+        "{}",
+        text(&out.stderr)
+    );
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["error"]["code"], "submission_cap_reached");
+    assert_eq!(body["error"]["retry_after"], 18000);
+    assert_eq!(body["error"]["retry"], false);
+    assert_eq!(body["error"]["who"], "researcher");
+}

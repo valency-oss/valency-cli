@@ -600,6 +600,9 @@ time, so a client treats one it doesn't know as a plain failure and shows
 `message`. Some codes carry one of the other fields.*/
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct ErrorBodyV1 {
+    ///`submission_cap_reached`: the most submissions an account may create in 24 hours.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub cap: ::std::option::Option<i64>,
     pub code: ::std::string::String,
     /**`request_invalid`, `answers_invalid` and `metadata_invalid`: every problem found.
     `identifier_on_valency`: the `related` entry Hub refused.*/

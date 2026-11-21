@@ -43,6 +43,10 @@ pub struct ApiError {
     /// On 409 `duplicate_file`.
     pub duplicate: Option<DuplicateMatch>,
     pub min_version: Option<String>,
+    /// `submission_cap_reached`: how many submissions Hub allows in 24 hours, and how long until
+    /// it takes this account's next one, from `Retry-After`.
+    pub cap: Option<i64>,
+    pub retry_after: Option<Duration>,
     pub body: Value,
 }
 
@@ -107,6 +111,14 @@ impl HubError {
 
     fn bare_json(&self) -> Value {
         match self {
+            HubError::Api(err) if err.code == "submission_cap_reached" => {
+                // The message carries the wait in words, which `next` points the researcher to.
+                let mut body = err.body.clone();
+                if let Some(body) = body.as_object_mut() {
+                    body.insert("message".into(), self.to_string().into());
+                }
+                json!({ "error": body })
+            }
             HubError::Api(err) | HubError::Unauthorized(err) | HubError::UpgradeRequired(err) => {
                 json!({ "error": err.body })
             }
@@ -123,17 +135,21 @@ impl HubError {
         }
     }
 
-    /// Cloudflare's rate limit answers `{"error": "rate limited"}`, with a string, so a 429 is
-    /// read from its status alone.
+    /// Hub's error code comes first: a 429 `submission_cap_reached` is a refusal to wait out,
+    /// not a rate limit to retry. Any other 429 is a rate limit, whatever its body: Cloudflare's
+    /// is `{"error": "rate limited"}`, with a string.
     pub(super) fn from_response(status: u16, body: &[u8], retry_after: Option<Duration>) -> Self {
-        if status == 429 {
-            return HubError::RateLimited { retry_after };
-        }
         let raw = serde_json::from_slice::<Value>(body).ok();
         let parsed = raw.as_ref().and_then(|raw| {
             let envelope = serde_json::from_value::<wire::ErrorV1>(raw.clone()).ok()?;
             Some((envelope.error, raw.get("error")?.clone()))
         });
+        let capped = parsed
+            .as_ref()
+            .is_some_and(|(wire, _)| wire.code == "submission_cap_reached");
+        if status == 429 && !capped {
+            return HubError::RateLimited { retry_after };
+        }
         let Some((wire, body_json)) = parsed else {
             let detail = match raw.as_ref().and_then(|raw| raw.get("error")?.as_str()) {
                 Some(text) => text.to_owned(),
@@ -144,7 +160,13 @@ impl HubError {
         if wire.code == "rate_limited" {
             return HubError::RateLimited { retry_after };
         }
-        let err = Box::new(ApiError::from_wire(status, wire, body_json));
+        let mut err = Box::new(ApiError::from_wire(status, wire, body_json));
+        if capped {
+            err.retry_after = retry_after;
+            if let (Some(wait), Some(body)) = (retry_after, err.body.as_object_mut()) {
+                body.insert("retry_after".into(), wait.as_secs().into());
+            }
+        }
         match status {
             401 => HubError::Unauthorized(err),
             426 => HubError::UpgradeRequired(err),
@@ -167,6 +189,22 @@ impl fmt::Display for HubError {
                 }
                 for path in &err.paths {
                     write!(f, "\n  {path}")?;
+                }
+                if err.code == "submission_cap_reached" {
+                    if let Some(cap) = err.cap {
+                        write!(
+                            f,
+                            " Hub takes {cap} new submissions per account in 24 hours."
+                        )?;
+                    }
+                    match err.retry_after {
+                        Some(wait) => write!(f, " Submit again in {}.", in_words(wait))?,
+                        None => write!(
+                            f,
+                            " Hub counts the last 24 hours, so submit again once your oldest \
+                             submission in them is 24 hours old."
+                        )?,
+                    }
                 }
                 write_field_errors(f, &err.errors)
             }
@@ -224,6 +262,8 @@ impl ApiError {
             submission_status: wire.submission_status.map(SubmissionState::from),
             duplicate: wire.match_.map(DuplicateMatch::from),
             min_version: wire.min_version,
+            cap: wire.cap,
+            retry_after: None,
             body,
         }
     }
@@ -293,5 +333,34 @@ pub(super) fn snippet(body: &[u8]) -> String {
         Some((end, _)) => format!("{}…", &text[..end]),
         None if text.is_empty() => "an empty body".to_owned(),
         None => text,
+    }
+}
+
+/// `Retry-After` is the least Hub needs, so the minutes round up, never down.
+fn in_words(wait: Duration) -> String {
+    let minutes = wait.as_secs().div_ceil(60).max(1);
+    let (hours, minutes) = (minutes / 60, minutes % 60);
+    let unit = |n: u64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    match (hours, minutes) {
+        (0, m) => unit(m, "minute"),
+        (h, 0) => unit(h, "hour"),
+        (h, m) => format!("{} {}", unit(h, "hour"), unit(m, "minute")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wait_reads_in_words_rounded_up() {
+        let words = |seconds| in_words(Duration::from_secs(seconds));
+        assert_eq!(words(0), "1 minute");
+        assert_eq!(words(59), "1 minute");
+        assert_eq!(words(61), "2 minutes");
+        assert_eq!(words(3600), "1 hour");
+        assert_eq!(words(8940), "2 hours 29 minutes");
+        assert_eq!(words(8941), "2 hours 30 minutes");
+        assert_eq!(words(5 * 3600), "5 hours");
     }
 }
