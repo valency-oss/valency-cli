@@ -1379,3 +1379,288 @@ async fn declining_after_a_discard_shows_no_dead_link() {
 
     assert_eq!(outcome, Outcome::Declined { review_url: None });
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_new_version_keeps_each_authors_key_and_says_who_hub_will_ask() {
+    let dir = folder(&work_pointer());
+    let held = json!([
+        { "kind": "person", "given_names": "Ada", "family_name": "Lovelace", "me": true,
+          "email": "ada@example.edu", "author_key": "k-ada", "carried": true },
+        { "kind": "person", "given_names": "Charles", "family_name": "Babbage",
+          "email": "cb@example.org", "author_key": "k-cb", "carried": true },
+        { "kind": "organization", "organization": "O_7f3k2m9q", "author_key": "k-org", "carried": true },
+    ]);
+    let after_save = json!([
+        { "kind": "person", "given_names": "Ada", "family_name": "Lovelace", "me": true,
+          "author_key": "k-ada", "carried": false },
+        { "kind": "person", "given_names": "Charles", "family_name": "Babbage",
+          "author_key": "k-cb", "carried": false },
+        { "kind": "person", "given_names": "Grace", "family_name": "Hopper" },
+    ]);
+    let hub = creates(FakeHub::default())
+        .work_replies([Ok(work(None))])
+        .metadata_replies([
+            Ok(fake::metadata_with_authors(held)),
+            Ok(fake::metadata_with_authors(after_save)),
+        ])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Ok(status(Finalized))])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+    let ui = Script::answering([true]);
+
+    let outcome = run(&hub, &dir, &ui).await.unwrap();
+
+    assert_eq!(outcome, finalized(FinalizedBy::ThisRun));
+    let Call::SaveMetadata { metadata, .. } =
+        calls_named(&hub, |c| matches!(c, Call::SaveMetadata { .. })).remove(0)
+    else {
+        unreachable!()
+    };
+    let keys: Vec<_> = metadata["authors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["author_key"].as_str())
+        .collect();
+    assert_eq!(keys, [Some("k-ada"), Some("k-cb"), Some("k-org")]);
+    assert_eq!(
+        calls_named(&hub, |c| matches!(c, Call::Metadata(_))).len(),
+        2
+    );
+    let lines = ui.lines.borrow();
+    let saved = lines
+        .iter()
+        .position(|l| l == "Saved your answers")
+        .unwrap();
+    assert_eq!(
+        lines[saved + 1..saved + 3],
+        [
+            "Charles Babbage's entry is unconfirmed on this version.".to_owned(),
+            "Grace Hopper is new on this version.".to_owned(),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_first_submission_reads_its_metadata_once() {
+    let dir = folder("");
+    let hub = finishes(creates(FakeHub::default()))
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+
+    run(&hub, &dir, &Script::default()).await.unwrap();
+
+    assert_eq!(
+        calls_named(&hub, |c| matches!(c, Call::Metadata(_))).len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn hub_refusing_a_key_names_the_author() {
+    let dir = folder(&submission_pointer());
+    let refusal = fake::api_error_body(
+        422,
+        json!({ "error": {
+            "code": "metadata_invalid",
+            "message": "Some metadata needs fixing. Each error names the field.",
+            "errors": [{ "path": "authors[1].author_key", "code": "author_key_invalid",
+                         "message": "This key isn't one of the previous version's authors." }],
+        }}),
+    );
+    let hub = FakeHub::default()
+        .metadata_replies([Ok(fake::metadata_with_authors(json!([])))])
+        .save_metadata_replies([Err(refusal)])
+        .submission_replies(states([ReadyToFinalize]));
+
+    let err = run(&hub, &dir, &Script::answering([true]))
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.code(), "metadata_invalid");
+    assert!(err.to_string().contains("authors[1].author_key"), "{err}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_notes_read_still_finalizes() {
+    let dir = folder(&format!(
+        "[hub]\nsubmission = \"{SUBMISSION}\"\nwork = \"{WORK}\"\n"
+    ));
+    let held = json!([
+        { "kind": "person", "given_names": "Charles", "family_name": "Babbage",
+          "email": "cb@example.org", "author_key": "k-cb", "carried": true },
+    ]);
+    let hub = FakeHub::default()
+        .metadata_replies([
+            Ok(fake::metadata_with_authors(held)),
+            Err(fake::api_error(503, "hub_unavailable")),
+        ])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Ok(status(Finalized))])
+        .submission_replies(states([ReadyToFinalize]));
+
+    let outcome = run(&hub, &dir, &Script::answering([true])).await.unwrap();
+
+    assert_eq!(outcome, finalized(FinalizedBy::ThisRun));
+    assert_eq!(
+        calls_named(&hub, |c| matches!(c, Call::Metadata(_))).len(),
+        2
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_version_with_a_wholly_new_byline_names_everyone_new() {
+    let dir = folder(&format!(
+        "[hub]\nsubmission = \"{SUBMISSION}\"\nwork = \"{WORK}\"\n"
+    ));
+    let held = json!([
+        { "kind": "person", "given_names": "Mary", "family_name": "Somerville", "author_key": "k-ms", "carried": true },
+    ]);
+    let after_save = json!([
+        { "kind": "person", "given_names": "Ada", "family_name": "Lovelace", "me": true },
+        { "kind": "person", "given_names": "Charles", "family_name": "Babbage" },
+    ]);
+    let hub = FakeHub::default()
+        .metadata_replies([
+            Ok(fake::metadata_with_authors(held)),
+            Ok(fake::metadata_with_authors(after_save)),
+        ])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Ok(status(Finalized))])
+        .submission_replies(states([ReadyToFinalize]));
+    let ui = Script::answering([true]);
+
+    run(&hub, &dir, &ui).await.unwrap();
+
+    let lines = ui.lines.borrow();
+    assert!(
+        lines.contains(&"Ada Lovelace is new on this version.".to_owned()),
+        "{lines:?}"
+    );
+    assert!(
+        lines.contains(&"Charles Babbage is new on this version.".to_owned()),
+        "{lines:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_printed_name_saves_twice_so_hub_keeps_the_name_parts() {
+    let dir = folder("");
+    let parsed = json!([
+        { "kind": "person", "given_names": "Ada", "family_name": "Lovelace",
+          "appears_as": "Ada Lovelace", "review_row_id": "r-ada", "lineage_id": "l-ada" },
+    ]);
+    let after_first = json!([
+        { "kind": "person", "given_names": "", "no_given_name": true, "appears_as": "A. Lovelace",
+          "email": "ada@example.edu", "review_row_id": "r-ada", "lineage_id": "l-ada" },
+    ]);
+    let hub = creates(FakeHub::default())
+        .metadata_replies([
+            Ok(fake::metadata_with_authors(parsed)),
+            Ok(fake::metadata_with_authors(after_first)),
+        ])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Ok(status(Finalized))])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+
+    run(&hub, &dir, &Script::default()).await.unwrap();
+
+    let saves = calls_named(&hub, |c| matches!(c, Call::SaveMetadata { .. }));
+    assert_eq!(saves.len(), 2);
+    let Call::SaveMetadata { metadata, .. } = &saves[1] else {
+        unreachable!()
+    };
+    let ada = &metadata["authors"][0];
+    assert_eq!(
+        (ada["given_names"].as_str(), ada["family_name"].as_str()),
+        (Some("Ada"), Some("Lovelace"))
+    );
+    assert_eq!(ada["review_row_id"], "r-ada");
+    assert_eq!(ada["no_given_name"], false);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_second_save_sends_the_answers_name_parts_even_on_a_confirmed_row() {
+    let dir = folder(&format!(
+        "[hub]\nsubmission = \"{SUBMISSION}\"\nwork = \"{WORK}\"\n"
+    ));
+    let held = json!([
+        { "kind": "person", "given_names": "Ada", "family_name": "Lovelace", "appears_as": "Ada Lovelace",
+          "email": "ada@example.edu", "orcid": "0000-0002-1825-0097", "me": true,
+          "affiliations": [{ "name": "University of London", "country": "GB" }],
+          "author_key": "k-ada", "review_row_id": "r-ada", "carried": true },
+    ]);
+    let cleared = json!([
+        { "kind": "person", "given_names": "A. Lovelace", "no_given_name": true, "appears_as": "A. Lovelace",
+          "email": "ada@example.edu", "orcid": "0000-0002-1825-0097", "me": true,
+          "affiliations": [{ "name": "University of London", "country": "GB" }],
+          "author_key": "k-ada", "review_row_id": "r-ada", "carried": true },
+    ]);
+    let hub = FakeHub::default()
+        .metadata_replies([
+            Ok(fake::metadata_with_authors(held)),
+            Ok(fake::metadata_with_authors(cleared)),
+        ])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Ok(status(Finalized))])
+        .submission_replies(states([ReadyToFinalize]));
+
+    run(&hub, &dir, &Script::answering([true])).await.unwrap();
+
+    let saves = calls_named(&hub, |c| matches!(c, Call::SaveMetadata { .. }));
+    let Call::SaveMetadata { metadata, .. } = &saves[1] else {
+        unreachable!()
+    };
+    let ada = &metadata["authors"][0];
+    assert_eq!(
+        (ada["given_names"].as_str(), ada["family_name"].as_str()),
+        (Some("Ada"), Some("Lovelace"))
+    );
+    assert_eq!(ada["no_given_name"], false);
+    assert_eq!(ada["author_key"], "k-ada");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_second_save_restores_only_the_rows_hub_cleared() {
+    let dir = folder(&format!(
+        "[hub]\nsubmission = \"{SUBMISSION}\"\nwork = \"{WORK}\"\n"
+    ));
+    let ada = |given: &str, no_given: bool, printed: &str| {
+        json!({ "kind": "person", "given_names": given, "family_name": if no_given { None } else { Some("Lovelace") },
+                "no_given_name": no_given, "appears_as": printed,
+                "email": "ada@example.edu", "orcid": "0000-0002-1825-0097", "me": true,
+                "affiliations": [{ "name": "University of London", "country": "GB" }],
+                "author_key": "k-ada", "review_row_id": "r-ada", "carried": true })
+    };
+    let charles = json!({ "kind": "person", "given_names": "Charles Babbage", "no_given_name": true,
+                          "appears_as": "Charles Babbage", "email": "cb@example.org",
+                          "affiliations": [{ "name": "Analytical Engines Ltd" }],
+                          "author_key": "k-cb", "review_row_id": "r-cb", "carried": true });
+    let hub = FakeHub::default()
+        .metadata_replies([
+            Ok(fake::metadata_with_authors(json!([
+                ada("Ada", false, "Ada Lovelace"),
+                charles.clone()
+            ]))),
+            Ok(fake::metadata_with_authors(json!([
+                ada("A. Lovelace", true, "A. Lovelace"),
+                charles
+            ]))),
+        ])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Ok(status(Finalized))])
+        .submission_replies(states([ReadyToFinalize]));
+
+    run(&hub, &dir, &Script::answering([true])).await.unwrap();
+
+    let saves = calls_named(&hub, |c| matches!(c, Call::SaveMetadata { .. }));
+    assert_eq!(saves.len(), 2);
+    let Call::SaveMetadata { metadata, .. } = &saves[1] else {
+        unreachable!()
+    };
+    let authors = metadata["authors"].as_array().unwrap();
+    assert_eq!(authors[0]["given_names"], "Ada");
+    assert_eq!(authors[0]["no_given_name"], false);
+    assert_eq!(authors[1]["given_names"], "Charles Babbage");
+    assert_eq!(authors[1]["no_given_name"], true);
+    assert_eq!(authors[1]["carried"], true);
+}

@@ -283,7 +283,7 @@
             "type": "boolean"
           },
           "authors": {
-            "description": "In byline order.",
+            "description": "In byline order. The check ignores each row's `author_key` and `carried`: they\ncount only on a new version's metadata, read and saved through `submissions/{id}`.",
             "items": {
               "discriminator": {
                 "mapping": {
@@ -628,7 +628,7 @@
         "type": "object"
       },
       "Disposition": {
-        "description": "Client action implied by a FailureCode.\n\nA total function of FailureCode, defined here beside the enum rather\nthan in any API layer: the arXiv ingester classifies run-summary\nfailures with it, the hub `Submission` wire shape carries it as the\nderived `disposition` field, and external contracts surface it rather\nthan defining their own grouping. One taxonomy, one mapping — adding\na FailureCode means adding one entry here, not updating every client.\n\nThis is the *only* sanctioned grouping of FailureCode. A client that\nneeds a coarser outcome than the code enum reads this; it\ndoes not switch on codes, and it does not define a parallel class.\n\nFull disposition-mapping rationale lives in the valency-hub repo at\ndocs/specs/2026-07-20-single-shot-submission-and-arxiv-staging-ingestion-design.md\n§ 2.3 (this package is cloned into other repos, so the spec is named\nby repo + path rather than assumed local).\n\nThe axis is *what makes the submission succeed next time*, not whose\nfault the failure was — the two don't always coincide, and conflating\nthem produces copy that misattributes blame.\n\n- RETRY: the same request can succeed unchanged. The run failed on our\n  side or never reported back; back off and retry.\n- FIX_AND_RESUBMIT: the same bytes will fail again, but a corrected or\n  different submission can succeed. Usually the input is defective\n  (malformed archive, unresolvable LaTeX root, wrong declared format,\n  unsupported format), but NOT always: `parser_failed` is our parser's\n  limitation and the document may be perfectly good — it sits here\n  because a different export is the way forward, not because the\n  submitter erred. Consumers must not render this class as \"your file\n  is bad.\"\n- REJECTED: we made a content-policy decision and refused what was\n  sent. Resubmitting the same content is refused identically, so this\n  is never a retry — but it does not mean there is no way forward: the\n  two unsafe-content codes are correctable at source (a flat PDF\n  re-export, a tarball re-packaged without unsafe entries),\n  `duplicate_blocked` points at the work that already holds the paper,\n  and the two malware-scan codes ask for a clean or unprotected copy.\n  What separates it from FIX_AND_RESUBMIT is *why* we stopped — a\n  judgment about content rather than a mechanical defect — which is\n  what warrants a distinct user-facing outcome and a support-escalation\n  path.",
+        "description": "Client action implied by a FailureCode.\n\nA total function of FailureCode, defined here beside the enum rather\nthan in any API layer: the arXiv ingester classifies run-summary\nfailures with it, the hub `Submission` wire shape carries it as the\nderived `disposition` field, and external contracts surface it rather\nthan defining their own grouping. One taxonomy, one mapping — adding\na FailureCode means adding one entry here, not updating every client.\n\nThis is the *only* sanctioned grouping of FailureCode. A client that\nneeds a coarser outcome than the code enum reads this; it\ndoes not switch on codes, and it does not define a parallel class.\n\nFull disposition-mapping rationale lives in the valency-hub repo at\ndocs/specs/2026-07-20-single-shot-submission-and-arxiv-staging-ingestion-design.md\n§ 2.3 (this package is cloned into other repos, so the spec is named\nby repo + path rather than assumed local).\n\nThe axis is *what makes the submission succeed next time*, not whose\nfault the failure was — the two don't always coincide, and conflating\nthem produces copy that misattributes blame.\n\n- RETRY: the same request can succeed unchanged. The run failed on our\n  side or never reported back; back off and retry.\n- FIX_AND_RESUBMIT: the same bytes will fail again, but a corrected or\n  different submission can succeed. Usually the input is defective\n  (malformed archive, unresolvable LaTeX root, wrong declared format,\n  unsupported format), but NOT always: `parser_failed` is our parser's\n  limitation and the document may be perfectly good — it sits here\n  because a different export is the way forward, not because the\n  submitter erred. Consumers must not render this class as \"your file\n  is bad.\"\n- REJECTED: we made a content-policy decision and refused what was\n  sent. Resubmitting the same content is refused identically, so this\n  is never a retry — but it does not mean there is no way forward: the\n  two unsafe-content codes are correctable at source (a flat PDF\n  re-export, a tarball re-packaged without unsafe entries),\n  `duplicate_blocked` points at the work that already holds the paper,\n  the two malware-scan codes ask for a clean or unprotected copy, and\n  `version_bounds_exceeded` is answered by uploading the right file or by\n  submitting the paper as a new work.\n  What separates it from FIX_AND_RESUBMIT is *why* we stopped — a\n  judgment about content rather than a mechanical defect — which is\n  what warrants a distinct user-facing outcome and a support-escalation\n  path.",
         "enum": [
           "retry",
           "fix_and_resubmit",
@@ -833,7 +833,7 @@
                 "type": "null"
               }
             ],
-            "description": "`request_invalid`, `answers_invalid` and `metadata_invalid`: every problem found.",
+            "description": "`request_invalid`, `answers_invalid` and `metadata_invalid`: every problem found.\n`identifier_on_valency`: the `related` entry Hub refused.",
             "title": "Errors"
           },
           "match": {
@@ -1085,6 +1085,41 @@
         "title": "FieldsV1",
         "type": "object"
       },
+      "FieldsWithoutPrimaryV1": {
+        "description": "Fields saved before a primary was chosen.",
+        "examples": [
+          {
+            "secondary": [
+              "climatology"
+            ],
+            "topics": [
+              "ocean-heat-content"
+            ]
+          }
+        ],
+        "properties": {
+          "secondary": {
+            "items": {
+              "maxLength": 128,
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Secondary",
+            "type": "array"
+          },
+          "topics": {
+            "items": {
+              "maxLength": 128,
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Topics",
+            "type": "array"
+          }
+        },
+        "title": "FieldsWithoutPrimaryV1",
+        "type": "object"
+      },
       "FileV1": {
         "additionalProperties": false,
         "description": "The archive about to be uploaded, and the files inside it.",
@@ -1103,10 +1138,10 @@
         ],
         "properties": {
           "manifest": {
+            "description": "Every file in the archive. Hub applies ingest's limits to it, so a list\nover its file limit is `archive_unsafe`.",
             "items": {
               "$ref": "#/components/schemas/ManifestEntryV1"
             },
-            "maxItems": 1000,
             "minItems": 1,
             "title": "Manifest",
             "type": "array"
@@ -1761,6 +1796,17 @@
               }
             ]
           },
+          "fields_without_primary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FieldsWithoutPrimaryV1"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set instead of `fields` when Hub holds secondary fields or topics but no primary.\nA save keeps them when it sends them back; `fields` wins when both are sent."
+          },
           "keywords": {
             "items": {
               "maxLength": 100,
@@ -1885,7 +1931,7 @@
         "type": "object"
       },
       "OrganizationAuthorV1": {
-        "description": "An organization on the byline: one the submitter belongs to.",
+        "description": "An organization on the byline: one the submitter belongs to, or one a new version\nkeeps from the previous version.",
         "examples": [
           {
             "kind": "organization",
@@ -1893,6 +1939,25 @@
           }
         ],
         "properties": {
+          "author_key": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On a new version, the organization on the previous version this row keeps. A row\nwithout one adds the organization, which only a member may do.",
+            "title": "Author Key"
+          },
+          "carried": {
+            "default": false,
+            "description": "On a new version, the previous version's row, kept.",
+            "title": "Carried",
+            "type": "boolean"
+          },
           "kind": {
             "const": "organization",
             "title": "Kind",
@@ -1902,6 +1967,19 @@
             "description": "The organization's `O_` identifier, from `whoami`.",
             "title": "Organization",
             "type": "string"
+          },
+          "review_row_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hub's id for this row while the submission is in review. A row the CLI adds leaves\nit out.",
+            "title": "Review Row Id"
           }
         },
         "required": [
@@ -1999,8 +2077,27 @@
                 "type": "null"
               }
             ],
-            "description": "The name as printed on the paper. Defaults to \"given family\".",
+            "description": "The name as printed on the paper. Defaults to \"given family\". On a row Hub\nalready holds, changing it without changing the name parts clears them: they're\ntaken to be the old name's.",
             "title": "Appears As"
+          },
+          "author_key": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On a new version, the person on the previous version this row continues. A row\nwithout one is a new person.",
+            "title": "Author Key"
+          },
+          "carried": {
+            "default": false,
+            "description": "On a new version, this row is the previous version's as its person confirmed it.\nHub works this out again at every save and at finalize, so an edit to the row makes it\nunconfirmed. Send it as read, or false on a row you changed: if the\nconfirmation has stopped holding since the read, a row sent as carried goes back to\nthe previous version's values.",
+            "title": "Carried",
+            "type": "boolean"
           },
           "email": {
             "anyOf": [
@@ -2012,7 +2109,7 @@
                 "type": "null"
               }
             ],
-            "description": "Required for every co-author.",
+            "description": "Required for every co-author, except on a row a new version keeps by its\n`author_key`: a confirmed person's, or one the previous version had no email for.",
             "title": "Email"
           },
           "family_name": {
@@ -2039,10 +2136,35 @@
             "title": "Kind",
             "type": "string"
           },
+          "lineage_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The parsed author this row came from, which a later parse of the file adds to.",
+            "title": "Lineage Id"
+          },
           "me": {
             "default": false,
             "description": "The submitter. Exactly one person is `me`, unless the submitter signs for an\norganization on the byline.",
             "title": "Me",
+            "type": "boolean"
+          },
+          "no_given_name": {
+            "default": false,
+            "description": "Hub holds no given name for this author, such as a name it hasn't split.\n`given_names` then repeats the printed name, or the family name, and a save ignores it.",
+            "title": "No Given Name",
+            "type": "boolean"
+          },
+          "no_printed_name": {
+            "default": false,
+            "description": "Hub holds an empty printed name for this author. A save keeps it empty instead of\nderiving one from the name parts, unless a nonempty `appears_as` is sent.",
+            "title": "No Printed Name",
             "type": "boolean"
           },
           "orcid": {
@@ -2056,6 +2178,19 @@
               }
             ],
             "title": "Orcid"
+          },
+          "review_row_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hub's id for this row while the submission is in review. A row the CLI adds leaves\nit out.",
+            "title": "Review Row Id"
           }
         },
         "required": [
@@ -2315,7 +2450,7 @@
         ],
         "properties": {
           "head": {
-            "description": "The file's first 64 KiB, as UTF-8 text.",
+            "description": "The file's first 64 KiB, as UTF-8 text: at most 65,536 bytes once encoded.",
             "maxLength": 65536,
             "title": "Head",
             "type": "string"
@@ -2569,7 +2704,7 @@
                 "type": "null"
               }
             ],
-            "description": "A submission for this work that isn't finalized yet.",
+            "description": "A new version of this work still in progress: neither finalized nor failed.",
             "title": "Open Submission Id"
           },
           "raw_sha256": {
@@ -2695,16 +2830,6 @@
             },
             "description": "`cli_upgrade_required`"
           },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorV1"
-                }
-              }
-            },
-            "description": "`not_implemented`"
-          },
           "503": {
             "content": {
               "application/json": {
@@ -2799,16 +2924,6 @@
               }
             },
             "description": "`cli_upgrade_required`"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorV1"
-                }
-              }
-            },
-            "description": "`not_implemented`"
           },
           "503": {
             "content": {
@@ -2921,7 +3036,7 @@
     },
     "/api/cli/v1/submissions": {
       "post": {
-        "description": "Hub checks the manifest with ingest's archive limits, then authorizes\none upload of exactly these bytes. 422 `archive_unsafe` carries `paths`\nand `reason`; 409 `duplicate_file` carries `match`, an `IntegrityMatchV1`;\n413 `archive_too_large` carries `max_bytes`.",
+        "description": "Hub checks the manifest with ingest's archive limits, then authorizes\none upload of exactly these bytes. 422 `archive_unsafe` carries `paths`\nand `reason` (`too_many_files`, `file_too_large`, `total_too_large`,\n`path_unsafe` or `duplicate_path`); 409 `duplicate_file` carries `match`, an\n`IntegrityMatchV1`; 413 `archive_too_large` carries `max_bytes`.",
         "operationId": "create_submission_api_cli_v1_submissions_post",
         "requestBody": {
           "content": {
@@ -3014,16 +3129,6 @@
             },
             "description": "`cli_upgrade_required`"
           },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorV1"
-                }
-              }
-            },
-            "description": "`not_implemented`"
-          },
           "503": {
             "content": {
               "application/json": {
@@ -3043,7 +3148,7 @@
     },
     "/api/cli/v1/submissions/{submission_id}": {
       "delete": {
-        "description": "Discards an unfinished submission. 409 `wrong_status` once finalized.",
+        "description": "Discards an unfinished submission, as the web's delete does. 409\n`wrong_status` once finalized.",
         "operationId": "discard_submission_api_cli_v1_submissions__submission_id__delete",
         "parameters": [
           {
@@ -3099,7 +3204,7 @@
                 }
               }
             },
-            "description": "`wrong_status`"
+            "description": "`conflict`, `wrong_status`"
           },
           "413": {
             "content": {
@@ -3130,16 +3235,6 @@
               }
             },
             "description": "`cli_upgrade_required`"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorV1"
-                }
-              }
-            },
-            "description": "`not_implemented`"
           },
           "503": {
             "content": {
@@ -3242,16 +3337,6 @@
               }
             },
             "description": "`cli_upgrade_required`"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorV1"
-                }
-              }
-            },
-            "description": "`not_implemented`"
           },
           "503": {
             "content": {
@@ -3394,16 +3479,6 @@
             },
             "description": "`etag_required`"
           },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorV1"
-                }
-              }
-            },
-            "description": "`not_implemented`"
-          },
           "503": {
             "content": {
               "application/json": {
@@ -3423,7 +3498,7 @@
     },
     "/api/cli/v1/submissions/{submission_id}/finalize": {
       "post": {
-        "description": "Finalizes the submission into an unpublished draft, as the wizard does.\nThe researcher previews and publishes it on Hub.",
+        "description": "Finalizes the submission into an unpublished draft, as the wizard does.\nThe researcher previews and publishes it on Hub. 422 `answers_invalid`\nnames the answers in this request Hub refused; 422 `metadata_invalid`, a\nsaved field finalize needs, such as `fields.primary` or `license`.",
         "operationId": "finalize_api_cli_v1_submissions__submission_id__finalize_post",
         "parameters": [
           {
@@ -3496,7 +3571,7 @@
                 }
               }
             },
-            "description": "`wrong_status`"
+            "description": "`conflict`, `identifier_on_valency`, `wrong_status`"
           },
           "413": {
             "content": {
@@ -3516,7 +3591,7 @@
                 }
               }
             },
-            "description": "`answers_invalid`, `finalize_refused`, `request_invalid`"
+            "description": "`answers_invalid`, `finalize_refused`, `metadata_invalid`, `request_invalid`"
           },
           "426": {
             "content": {
@@ -3527,16 +3602,6 @@
               }
             },
             "description": "`cli_upgrade_required`"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorV1"
-                }
-              }
-            },
-            "description": "`not_implemented`"
           },
           "503": {
             "content": {
@@ -3557,7 +3622,7 @@
     },
     "/api/cli/v1/submissions/{submission_id}/metadata": {
       "get": {
-        "description": "The metadata as Hub parsed it, or as last saved, with its etag. 409\n`wrong_status`, carrying `submission_status`, unless the submission is\n`ready_to_finalize`.",
+        "description": "The metadata as Hub parsed it, or as last saved, with its etag. 409\n`wrong_status`, carrying `submission_status`, unless the submission is\n`ready_to_finalize`. 409 `author_unnamed` names a stored author with no name,\nwhich the researcher fixes on Hub.",
         "operationId": "get_metadata_api_cli_v1_submissions__submission_id__metadata_get",
         "parameters": [
           {
@@ -3620,7 +3685,7 @@
                 }
               }
             },
-            "description": "`wrong_status`"
+            "description": "`author_unnamed`, `wrong_status`"
           },
           "413": {
             "content": {
@@ -3651,16 +3716,6 @@
               }
             },
             "description": "`cli_upgrade_required`"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorV1"
-                }
-              }
-            },
-            "description": "`not_implemented`"
           },
           "503": {
             "content": {
@@ -3773,7 +3828,7 @@
     },
     "/api/cli/v1/works/{work_id}": {
       "get": {
-        "description": "A work the caller created. 404 for anyone else's.",
+        "description": "A work the caller created, removed or not. 404 for anyone else's.",
         "operationId": "get_work_api_cli_v1_works__work_id__get",
         "parameters": [
           {
@@ -3857,16 +3912,6 @@
               }
             },
             "description": "`cli_upgrade_required`"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorV1"
-                }
-              }
-            },
-            "description": "`not_implemented`"
           },
           "503": {
             "content": {

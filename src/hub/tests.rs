@@ -48,6 +48,7 @@ fn parsers() -> BTreeMap<String, Parse> {
         FieldErrorV1,
         FieldRefV1,
         FieldsV1,
+        FieldsWithoutPrimaryV1,
         FileV1,
         FinalizeV1,
         IntegrityMatchV1,
