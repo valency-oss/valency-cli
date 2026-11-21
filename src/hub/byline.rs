@@ -253,8 +253,10 @@ fn save_clears_parts(answer: &Person, row: &wire::PersonV1) -> bool {
     };
     let held = row.review_row_id.is_some() || row.lineage_id.is_some();
     let row_given = (!row.no_given_name).then_some(row.given_names.as_str());
-    let printed_changed = stored_printed(row)
-        .is_none_or(|printed| squash(&printed) != squash(&answer_printed(answer)));
+    let printed_kept = row.no_printed_name && answer.appears_as.is_none();
+    let printed_changed = !printed_kept
+        && stored_printed(row)
+            .is_none_or(|printed| squash(&printed) != squash(&answer_printed(answer)));
     held && printed_changed
         && (
             part(Some(&answer.given_names)),
@@ -708,6 +710,15 @@ mod tests {
         assert!(
             !clears(held("Ada Lovelace", None)),
             "Hub can't match the row, so it's new"
+        );
+        let empty_printed = json!([{ "kind": "person", "given_names": "Ada", "family_name": "Lovelace",
+                                     "no_printed_name": true, "review_row_id": "r1" }]);
+        assert!(
+            !save_clears_name_parts(
+                &[person("Ada", "Lovelace", None)],
+                &stored(Some(&empty_printed))
+            ),
+            "Hub keeps an empty printed name empty"
         );
         assert!(
             !save_clears_name_parts(

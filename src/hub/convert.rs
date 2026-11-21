@@ -43,6 +43,16 @@ impl Metadata {
 
     /// A list or text the answers leave out keeps Hub's value.
     pub fn with_answers(&self, answers: &Answers) -> Metadata {
+        self.overlay(answers, false)
+    }
+
+    /// As `with_answers`, with every person's name parts from the answers: the save after one
+    /// that cleared them.
+    pub fn with_answers_restoring_name_parts(&self, answers: &Answers) -> Metadata {
+        self.overlay(answers, true)
+    }
+
+    fn overlay(&self, answers: &Answers, answer_parts: bool) -> Metadata {
         let mut out = self.clone();
         let mut set = |key: &str, value: Value| {
             out.json.insert(key.to_owned(), value);
@@ -54,7 +64,12 @@ impl Metadata {
             set("abstract", text.as_str().into());
         }
         if !self.authors_read_only {
-            let rows = byline::pair(&answers.authors, &self.authors);
+            let mut rows = byline::pair(&answers.authors, &self.authors);
+            if answer_parts {
+                for ids in rows.iter_mut().flatten() {
+                    ids.unsplit_name = None;
+                }
+            }
             let authors: Vec<wire::MetadataV1AuthorsItem> = answers
                 .authors
                 .iter()

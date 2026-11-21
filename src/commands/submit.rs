@@ -511,14 +511,13 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
             self.hub
                 .save_metadata(id, &metadata.with_answers(self.answers), &etag)
                 .await?;
+            turns.saved = true;
             if metadata.save_clears_name_parts(self.answers) {
                 let (saved, etag) = self.hub.metadata(id).await?;
-                self.hub
-                    .save_metadata(id, &saved.with_answers(self.answers), &etag)
-                    .await?;
+                let restored = saved.with_answers_restoring_name_parts(self.answers);
+                self.hub.save_metadata(id, &restored, &etag).await?;
             }
             self.ui.say("Saved your answers");
-            turns.saved = true;
             if self.pointer.borrow().work.is_some() && metadata.authors_editable() {
                 self.say_author_notes(id).await;
             }

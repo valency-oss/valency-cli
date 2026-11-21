@@ -1577,3 +1577,44 @@ async fn a_new_printed_name_saves_twice_so_hub_keeps_the_name_parts() {
     assert_eq!(ada["review_row_id"], "r-ada");
     assert_eq!(ada["no_given_name"], false);
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_second_save_sends_the_answers_name_parts_even_on_a_confirmed_row() {
+    let dir = folder(&format!(
+        "[hub]\nsubmission = \"{SUBMISSION}\"\nwork = \"{WORK}\"\n"
+    ));
+    let held = json!([
+        { "kind": "person", "given_names": "Ada", "family_name": "Lovelace", "appears_as": "Ada Lovelace",
+          "email": "ada@example.edu", "orcid": "0000-0002-1825-0097", "me": true,
+          "affiliations": [{ "name": "University of London", "country": "GB" }],
+          "author_key": "k-ada", "review_row_id": "r-ada", "carried": true },
+    ]);
+    let cleared = json!([
+        { "kind": "person", "given_names": "A. Lovelace", "no_given_name": true, "appears_as": "A. Lovelace",
+          "email": "ada@example.edu", "orcid": "0000-0002-1825-0097", "me": true,
+          "affiliations": [{ "name": "University of London", "country": "GB" }],
+          "author_key": "k-ada", "review_row_id": "r-ada", "carried": true },
+    ]);
+    let hub = FakeHub::default()
+        .metadata_replies([
+            Ok(fake::metadata_with_authors(held)),
+            Ok(fake::metadata_with_authors(cleared)),
+        ])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Ok(status(Finalized))])
+        .submission_replies(states([ReadyToFinalize]));
+
+    run(&hub, &dir, &Script::answering([true])).await.unwrap();
+
+    let saves = calls_named(&hub, |c| matches!(c, Call::SaveMetadata { .. }));
+    let Call::SaveMetadata { metadata, .. } = &saves[1] else {
+        unreachable!()
+    };
+    let ada = &metadata["authors"][0];
+    assert_eq!(
+        (ada["given_names"].as_str(), ada["family_name"].as_str()),
+        (Some("Ada"), Some("Lovelace"))
+    );
+    assert_eq!(ada["no_given_name"], false);
+    assert_eq!(ada["author_key"], "k-ada");
+}
