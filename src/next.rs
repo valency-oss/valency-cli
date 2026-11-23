@@ -319,8 +319,8 @@ pub fn for_finalize_refused(reason: Option<&str>) -> Next {
             "Open the submission on Hub and go to its last step, \"Review & submit\". Answer \
              the question under \"Before you finalize\", finish whatever the page marks as \
              needed, then press Finalize submission there: Hub records the answer only when it \
-             finalizes. If you asked Valency for the matching paper, wait for their reply \
-             instead.",
+             finalizes. Then run the same command again; it links this folder to the paper. If \
+             you asked Valency for the matching paper, wait for their reply instead.",
             false,
         ),
         _ => for_code("finalize_refused", None),

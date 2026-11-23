@@ -275,6 +275,11 @@ pub enum SkillCommand {
     },
 }
 
+/// What a `finalize_refused` for `integrity_response_required` means, in place of Hub's
+/// "Answer it on Hub, then finalize again", which reads as "run the command again".
+const INTEGRITY_QUESTION: &str = "Hub thinks this paper may duplicate a paper already on Hub, \
+                                  and asks you about it before it finalizes (finalize_refused).";
+
 #[derive(Debug)]
 pub enum CliError {
     Pack(PackError),
@@ -406,6 +411,9 @@ impl CliError {
             CliError::FinalizeRefused { err, review_url } => {
                 let mut error = err.body.as_object().cloned().unwrap_or_default();
                 error.insert("review_url".into(), review_url.as_str().into());
+                if err.reason.as_deref() == Some(next::INTEGRITY_RESPONSE_REQUIRED) {
+                    error.insert("message".into(), INTEGRITY_QUESTION.into());
+                }
                 self.next().add_to(&mut error);
                 return serde_json::json!({ "error": error });
             }
@@ -454,9 +462,7 @@ impl fmt::Display for CliError {
                 if err.reason.as_deref() == Some(next::INTEGRITY_RESPONSE_REQUIRED) {
                     write!(
                         f,
-                        "Hub thinks this paper may duplicate a paper already on Hub, and asks you \
-                         about it before it finalizes (finalize_refused).\n  reason: {}\n\
-                         The submission: {review_url}",
+                        "{INTEGRITY_QUESTION}\n  reason: {}\nThe submission: {review_url}",
                         next::INTEGRITY_RESPONSE_REQUIRED
                     )
                 } else {
@@ -723,6 +729,7 @@ mod tests {
         let json = err.json();
         let error = &json["error"];
         assert_eq!(error["code"], "finalize_refused");
+        assert_eq!(error["message"], INTEGRITY_QUESTION);
         assert_eq!(error["reason"], "integrity_response_required");
         assert_eq!(error["review_url"], url);
         assert_eq!(error["who"], "researcher");
@@ -750,9 +757,14 @@ mod tests {
              https://hub.valency.io/submit/x"
         );
         assert_eq!(err.next(), next::for_code("finalize_refused", None));
+        let json = err.json();
         assert_eq!(
-            err.json()["error"]["review_url"],
+            json["error"]["review_url"],
             "https://hub.valency.io/submit/x"
+        );
+        assert_eq!(
+            json["error"]["message"],
+            "Hub has a question about this submission. Answer it on Hub, then finalize again."
         );
     }
 
