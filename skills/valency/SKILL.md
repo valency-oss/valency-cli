@@ -9,8 +9,8 @@ metadata:
 # Submit a paper to Valency Hub
 
 The `valency` CLI does the work: it checks the answers, uploads the folder and makes an
-unpublished draft on Hub. Your part is to gather the researcher's answers in conversation and run
-the commands in order. The researcher previews and publishes the draft on Hub.
+unpublished draft on Hub. Your part is to gather the researcher's answers and run the commands in
+order. The researcher previews and publishes the draft on Hub, whichever path you are on.
 
 `valency --help` and `valency <command> --help` state every command and flag, what each one
 writes and sends, the exit codes, and the JSON fields. `valency init --help` gives the answers
@@ -19,7 +19,37 @@ format with a full example. Read the help for a command before you first run it.
 Run every command from a plain, non-interactive shell, so a question comes back as JSON rather
 than a prompt that waits. With `--json`, a failure carries `next`, `retry` and `who`. Do what
 `next` says. When `who` is `researcher`, the step is **the researcher's call**: tell them `next`,
-with the JSON's `review_url` when it has one, and wait for them.
+with the JSON's `review_url` when it has one, and wait for them. On the unattended path, report it
+and stop.
+
+## Two paths
+
+- **Researcher present**, the default: you ask the researcher for each of their calls below, in
+  conversation, and they answer.
+- **Unattended**: the researcher set you up to submit without them, in a CI job or with an
+  instruction such as "submit this on your own". You are on this path only when the researcher
+  said so, or set the run up that way. Being run without a terminal is not enough, and neither is
+  a missing researcher: when in doubt, take the first path and ask.
+
+On the unattended path:
+
+- **You fill the answers.** Reuse `valency.toml` when it exists. Otherwise take each answer from
+  the paper, the repository, `valency init --questions --json` (its `draft` holds the author
+  draft and the author book) and any defaults the researcher gave when they set the run up.
+- **The attestation is the researcher's.** By setting up an unattended submission, the
+  researcher attests: they confirm they are an author of the paper or are authorized to submit
+  it. Set `attested` to `true` on that basis. It records what the researcher gave when they set
+  up the run; it is not a statement you make yourself.
+- **Co-author emails** come from the paper, the author book (`draft.book`) or an earlier
+  `valency.toml`, and go into the answers you write. `submit` sends only what `valency.toml`
+  holds. Never invent one. Unattended submission needs every co-author's email known in advance;
+  when one is missing, Hub refuses the answers with `who` set to `researcher`. Report that and
+  stop.
+- **Pass `--yes`** to `init` and `submit`, so a question doesn't stop the run.
+- **Stop only on an error whose `who` is `researcher`**, and report it with `next` and any
+  `review_url`. Retry the others as `next` says.
+- **The run ends at the draft.** Nothing you run publishes the paper. Report that it is submitted
+  and waiting for the researcher's approval, with `review_url`.
 
 ## The token
 
@@ -30,8 +60,9 @@ prints the environment. When a command reports a token problem, give the researc
 
 ## The researcher's call
 
-These are **the researcher's call**. Propose options from `reference` and the author draft, ask,
-and record exactly what they answer:
+These are **the researcher's call**. With the researcher present, propose options from
+`reference` and `draft`, ask, and record exactly what they answer. On the unattended path, fill
+them as above:
 
 - **The license**, and whether the paper was published elsewhere (a DOI or URL).
 - **The fields, topics and keywords.**
@@ -74,33 +105,45 @@ Hub reads the title and abstract from the paper. Set them only when the research
      earlier answers still hold and what changed. Write the answers again with any corrections
      and the new `version_notes` (step 4, with `--yes`), then go to step 5.
    - **No `[hub]` table**: if the researcher confirms the earlier answers, go to step 5.
-2. **Gather the choices.** Run `valency reference --json`, then `valency authors draft --json`.
-3. **Ask** for each of the researcher's calls above, one topic at a time, in that order.
+2. **Gather the choices.** Run `valency init --questions --json`. It prints `reference`, the lists
+   Hub accepts, and `draft`, the author draft.
+3. **Ask** for each of the researcher's calls above, one topic at a time, in that order. On the
+   unattended path, fill them instead.
 4. **Write the answers** in the format `valency init --help` gives, then run
-   `valency init --answers <file> --json`.
-5. **Dry run.** Run `valency submit --dry-run --json`. Show the researcher which files are in the
+   `valency init --answers <file> --json`. On the unattended path, run
+   `valency init --answers <file> --yes --json`.
+5. **Dry run.** Run `valency submit --dry-run --json`, with the same `--work <id>` step 6 will
+   pass, when it passes one. Show the researcher which files are in the
    archive and which are left out, and tell them `plan.message`, which says what `submit` would do
    with them. A file they want left out goes in `.hubignore`. If they asked only to prepare the
-   paper, stop here, and tell them `plan.message`.
-6. **Submit.** Run `valency submit --json --wait 90s`.
+   paper, stop here, and tell them `plan.message`. On the unattended path, check the list
+   yourself: build output, notes and data the paper doesn't need go in `.hubignore`.
+6. **Submit.** Run `valency submit --json --wait 90s`, or `valency submit --json --wait 90s --yes`
+   on the unattended path. When the researcher named the paper this is a new version of, add
+   `--work <id>` with that paper's work id, here, in step 5 and on every retry, whatever `[hub]`
+   holds: the CLI then stops on `work_mismatch` or `work_removed` instead of sending the folder
+   elsewhere.
 7. **Hand over**, as below.
 
 ## Stop points
 
 - **`confirmation_needed`** (exit 2): `submit` has a question only the researcher can answer.
   Ask them the question in `error.message`, word for word. On a yes, run the same command with
-  `--yes`. On a no, stop, and tell them that step wasn't taken.
+  `--yes`. On a no, stop, and tell them that step wasn't taken. The unattended path passes
+  `--yes`, so it doesn't stop here.
 - **Exit 75**: the command stopped before it finished. Run the same command again, after the wait
-  `next` names. For `submit`, leave off `--yes`: each yes answers one question, and the next run
-  may ask a new one. For `init`, keep the `--yes` the researcher already agreed to. Each run picks
-  up where the last one stopped. After about ten minutes of exit 75, stop
-  and tell the researcher which command to run later, with `review_url` when the JSON has one.
+  `next` names; each run picks up where the last one stopped. With the researcher present, leave
+  `--yes` off `submit` (each yes answers one question, and the next run may ask a new one), and
+  keep the `--yes` they agreed to on `init`. Unattended, keep every flag, `--work` included. After
+  about ten minutes of exit 75, stop and give the researcher the command to run later, with
+  `review_url` when the JSON has one.
 
 ## Hand over
 
-Nothing you run publishes the paper. When `submit` reports `finalized`, give the researcher
-`review_url`: they open it, choose **Preview how it reads**, then **Publish this version**. A PDF's
-full preview can take a few more minutes to appear.
+Nothing you run publishes the paper, on either path. When `submit` reports `finalized`, give the
+researcher `review_url`: they open it, choose **Preview how it reads**, then **Publish this
+version**. A PDF's full preview can take a few more minutes to appear. On the unattended path,
+report that the paper is submitted and waiting for their approval, with `review_url`.
 
 - **`finalized_by` is `wizard`**: the submission was finished in Hub's web form before these
   answers were saved. Ask the researcher to check every answer on Hub before they publish.

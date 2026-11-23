@@ -165,6 +165,23 @@ impl Pointer {
             work: self.work.map(|w| w.0),
         }
     }
+
+    /// `--work`: a folder with no `[hub]` table, such as a fresh CI checkout, goes on as if
+    /// `[hub]` named that paper. It writes nothing; the run writes `[hub]` once it acts.
+    fn with_work(self, work: Option<WorkId>) -> Result<Pointer, CliError> {
+        match work {
+            None => Ok(self),
+            Some(id) if self.work == Some(id) => Ok(self),
+            Some(id) if self == Pointer::default() => Ok(Pointer {
+                submission: None,
+                work: Some(id),
+            }),
+            Some(id) => Err(CliError::WorkMismatch {
+                flag: id.0,
+                hub: self.to_toml(),
+            }),
+        }
+    }
 }
 
 pub async fn submit(
@@ -173,10 +190,11 @@ pub async fn submit(
     ui: &impl Ui,
     interrupt: impl Future<Output = ()>,
     wait_deadline: Option<Instant>,
+    work: Option<WorkId>,
 ) -> Result<Outcome, CliError> {
     let toml = root.join("valency.toml");
     let answers = valency_toml::read(&toml)?;
-    let pointer = Pointer::from_toml(answers.hub.as_ref());
+    let pointer = Pointer::from_toml(answers.hub.as_ref()).with_work(work)?;
     tokio::pin!(interrupt);
     let folder = root.to_owned();
     let packed = tokio::select! {
@@ -196,6 +214,7 @@ pub async fn submit(
         pointer: RefCell::new(pointer),
         review_url: RefCell::new(None),
         wait_deadline,
+        explicit_work: work,
     };
     let result = tokio::select! {
         outcome = run.drive() => outcome,
@@ -217,6 +236,8 @@ struct Run<'a, H, U> {
     pointer: RefCell<Pointer>,
     review_url: RefCell<Option<String>>,
     wait_deadline: Option<Instant>,
+    /// `--work`: the researcher named this paper, so Hub's answers about it stand as they are.
+    explicit_work: Option<WorkId>,
 }
 
 #[derive(Default)]
@@ -325,6 +346,13 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                     turns.confirmed_version = Some(target);
                     self.create(Some(target), &mut turns).await?;
                 }
+                Step::ConfirmNewPaper { title } if self.explicit_work.is_some() => {
+                    let work = self.pointer.borrow().work.expect("a removed work was read");
+                    return Err(CliError::WorkRemoved {
+                        work: work.0,
+                        title,
+                    });
+                }
                 Step::ConfirmNewPaper { title } => {
                     let question = format!(
                         "\"{title}\" was removed from Hub. Submit this folder again as a new paper?"
@@ -341,7 +369,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
 
     async fn read(&self) -> Result<Remote, CliError> {
         let pointer = *self.pointer.borrow();
-        let remote = read(self.hub, pointer).await?;
+        let remote = read(self.hub, pointer, self.explicit_work).await?;
         if let Remote::Submission(status) = &remote {
             *self.review_url.borrow_mut() = Some(status.review_url.clone());
         }
@@ -622,8 +650,13 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
     }
 }
 
-/// Where `[hub]` points, with GETs only.
-async fn read(hub: &impl HubApi, pointer: Pointer) -> Result<Remote, CliError> {
+/// Where `[hub]` points, with GETs only. A work `--work` named that Hub doesn't have is Hub's own
+/// error, not a stale `[hub]` table.
+async fn read(
+    hub: &impl HubApi,
+    pointer: Pointer,
+    explicit_work: Option<WorkId>,
+) -> Result<Remote, CliError> {
     if let Some(id) = pointer.submission {
         return match hub.submission(id).await {
             Ok(status) => Ok(Remote::Submission(status)),
@@ -634,7 +667,9 @@ async fn read(hub: &impl HubApi, pointer: Pointer) -> Result<Remote, CliError> {
     if let Some(id) = pointer.work {
         return match hub.work(id).await {
             Ok(work) => Ok(Remote::Work(work)),
-            Err(err) if not_found(&err) => Ok(Remote::Gone(Gone::Work(id))),
+            Err(err) if not_found(&err) && explicit_work != Some(id) => {
+                Ok(Remote::Gone(Gone::Work(id)))
+            }
             Err(err) => Err(err.into()),
         };
     }

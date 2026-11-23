@@ -188,6 +188,60 @@ async fn the_author_book_and_config_folder_are_left_alone() {
     assert_eq!(written, [books[0].clone()]);
 }
 
+fn dry_run_with(dir: &TempDir, server: &MockServer, args: &[&str]) -> std::process::Output {
+    Command::cargo_bin("valency")
+        .unwrap()
+        .current_dir(dir.path())
+        .args(["submit", "--dry-run"])
+        .args(args)
+        .env("VALENCY_HUB_URL", server.uri())
+        .env("VALENCY_TOKEN", "tok_good")
+        .output()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn work_flag_plans_a_new_version_for_a_folder_with_no_hub_table() {
+    let dir = folder();
+    let server = hub(204, None).await;
+    on_hub(&server, &dir).await;
+    let toml = dir.path().join("valency.toml");
+    let answers = fs::read_to_string(&toml).unwrap();
+    fs::write(&toml, &answers[..answers.find("[hub]").unwrap()]).unwrap();
+    let before = fs::read(&toml).unwrap();
+
+    let out = dry_run_with(&dir, &server, &["--work", WORK, "--json"]);
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["plan"]["action"], "new_version");
+    let requests = server.received_requests().await.unwrap();
+    let sent: Value = serde_json::from_slice(&requests[1].body).unwrap();
+    assert_eq!(sent["target"], WORK);
+    assert_eq!(fs::read(&toml).unwrap(), before);
+}
+
+#[tokio::test]
+async fn work_flag_against_another_paper_exits_2_naming_both() {
+    let dir = folder();
+    let server = hub(204, None).await;
+    on_hub(&server, &dir).await;
+    let other = "5e0b7d4a-1f63-4d7a-9c21-3f9a6c128b4e";
+
+    let out = dry_run_with(&dir, &server, &["--work", other]);
+
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.starts_with(&format!(
+            "--work {other} doesn't match valency.toml's [hub] table, which names work {WORK} \
+             (work_mismatch)."
+        )),
+        "{stderr}"
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
 #[test]
 fn dry_run_refuses_wait_and_yes() {
     for flag in [&["--wait", "90s"][..], &["--yes"]] {
@@ -230,8 +284,8 @@ async fn hubs_refusal_is_printed_per_field_and_exits_1() {
         [
             "Some answers need fixing. (answers_invalid)",
             "  authors[1].email: Co-authors need an email. (missing)",
-            "Fix each answer that errors[].path names, or the line and column the message \
-             names, then run the same command again.",
+            "Ask the researcher for the email of each co-author errors[].path names, add them \
+             to the answers, then run the same command again.",
         ]
     );
 
@@ -241,7 +295,7 @@ async fn hubs_refusal_is_printed_per_field_and_exits_1() {
     let error = passed_through["error"].as_object_mut().unwrap();
     error.insert("next".into(), json!(lines.last().unwrap()));
     error.insert("retry".into(), json!(false));
-    error.insert("who".into(), json!("agent"));
+    error.insert("who".into(), json!("researcher"));
     assert_eq!(
         serde_json::from_slice::<Value>(&out.stdout).unwrap(),
         passed_through

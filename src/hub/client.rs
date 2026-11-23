@@ -542,7 +542,7 @@ mod tests {
         err.next()
             .add_to(with_next["error"].as_object_mut().unwrap());
         assert_eq!(err.json(), with_next);
-        assert_eq!(err.json()["error"]["who"], "agent");
+        assert_eq!(err.json()["error"]["who"], "researcher");
         assert_eq!(
             err.to_string(),
             "Some answers need fixing. Each error names the field. (answers_invalid)\n  \
@@ -586,7 +586,7 @@ mod tests {
         assert!(
             err.next()
                 .step
-                .starts_with("Update valency with valency self update."),
+                .starts_with("Update valency with valency upgrade."),
             "{}",
             err.next().step
         );

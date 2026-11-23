@@ -68,12 +68,12 @@ async fn a_command_without_a_terminal_neither_checks_nor_asks() {
 }
 
 #[tokio::test]
-async fn self_update_says_when_this_is_the_latest_release() {
+async fn upgrade_says_when_this_is_the_latest_release() {
     let server = releases(VERSION).await;
     let home = installed_home();
 
     let output = valency(home.path(), &server)
-        .args(["self", "update", "--json"])
+        .args(["upgrade", "--json"])
         .output()
         .unwrap();
 
@@ -87,19 +87,19 @@ async fn self_update_says_when_this_is_the_latest_release() {
 }
 
 #[tokio::test]
-async fn self_update_without_a_receipt_refuses() {
+async fn upgrade_without_a_receipt_refuses() {
     let server = releases("99.0.0").await;
     let home = TempDir::new().unwrap();
 
     let output = valency(home.path(), &server)
-        .args(["self", "update", "--json"])
+        .args(["upgrade", "--json"])
         .output()
         .unwrap();
 
     assert_eq!(output.status.code(), Some(1));
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
     let error = &reply["error"];
-    assert_eq!(error["code"], "self_update_unavailable");
+    assert_eq!(error["code"], "upgrade_unavailable");
     assert_eq!(error["next"], "Update valency the way you installed it.");
     assert_eq!(
         (&error["retry"], &error["who"]),

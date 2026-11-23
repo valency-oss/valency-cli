@@ -40,7 +40,7 @@ impl UpdateCheck {
         let command_may_ask = !matches!(
             cli.command,
             Command::Skill { .. }
-                | Command::SelfManage { .. }
+                | Command::Upgrade
                 | Command::Init {
                     answers: Some(_),
                     ..
@@ -565,7 +565,7 @@ pub enum UpdateError {
 impl UpdateError {
     pub fn code(&self) -> &'static str {
         match self {
-            UpdateError::Unavailable(_) => "self_update_unavailable",
+            UpdateError::Unavailable(_) => "upgrade_unavailable",
             UpdateError::Check(_) => "update_check_failed",
             UpdateError::Install(_) => "update_failed",
         }

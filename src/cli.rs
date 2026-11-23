@@ -4,13 +4,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
+use uuid::Uuid;
 
+use crate::answers::HubPointer;
 use crate::archive::PackError;
 use crate::authors_book::AuthorsBook;
 use crate::commands;
 use crate::commands::init::{AnswersError, AnswersSource};
 use crate::exit::Exit;
-use crate::hub::{Hub, HubError, UploadError};
+use crate::hub::{Hub, HubError, UploadError, WorkId};
 use crate::next::{self, Next};
 use crate::output::{errln, outln};
 use crate::ui::{PromptError, Terminal};
@@ -58,10 +60,15 @@ fn init_help() -> String {
          Without --answers, it asks the questions at a terminal. It first sends Hub the start of each\n\
          .tex file (the first 64 KiB of up to 16 files) to draft the author list. When Hub refuses\n\
          those answers, it saves them in .valency-answers.json in this folder; init --answers on\n\
-         that file removes it once valency.toml is written.",
+         that file removes it once valency.toml is written.\n\n\
+         With --questions, writes nothing. It reads Hub's lists, your account and your author book,\n\
+         and sends Hub the start of each .tex file to draft the author list. With --json, it prints\n\
+         {\"reference\": {...}, \"draft\": {...}}: everything an agent asks the researcher about.\n\
+         Without --json, it lists the same on stderr.",
         Some(
             "Exit 2: no terminal and no --answers (not_a_terminal), or valency.toml exists with no \
-             --yes\nand no terminal to ask on (valency_toml_exists).",
+             --yes\nand no terminal to ask on (valency_toml_exists). --questions needs no terminal, \
+             and exits 2\nonly with --answers or --yes.",
         ),
     )
 }
@@ -75,31 +82,28 @@ With --dry-run, writes nothing and sends no files: it lists the files, has Hub c
 and says what submit would do. Hub reads the paper only after the upload, so a dry run can't tell
 whether Hub will find a duplicate or fail to parse it.
 
+With --work WORK_ID, a folder whose valency.toml has no [hub] table, such as a fresh CI checkout,
+sends a new version of that paper, as if [hub] named it; once submit acts, it writes [hub] as
+usual. A paper this token can't see or add a version to fails with Hub's own error, and a paper
+removed from Hub stops it (work_removed): --work never sends a new paper.
+
+In CI or a script, run submit --yes --json --wait DURATION. The README's Automation and CI
+section shows a full job.
+
 With --json, status is finalized, unchanged, failed or incomplete. Failed and incomplete
 results carry next, retry and who beside status. With --dry-run, status is ready, and plan
 gives the action submit would take, whether it may ask a question first, and a
 message.
 
 Exit 2: submit needs a yes, with no terminal and no --yes (confirmation_needed). The question
-is the error's message.
+is the error's message. Also when --work names another paper than valency.toml's [hub] table,
+or [hub] holds a submission for a new paper (work_mismatch).
 Exit 75: stopped before it finished, at the --wait limit, on Ctrl-C, or because Hub is rate
 limiting requests. Run the same command again: it asks Hub where the submission stands and
 does only what is left. At a terminal, it also exits 75 after valency updated itself; run the
 same command again on the new version.";
 
-fn reference_help() -> String {
-    with_rate_limit_exit("Writes nothing. Reads the lists from Hub.", None)
-}
-
-fn authors_draft_help() -> String {
-    with_rate_limit_exit(
-        "Writes nothing. Sends Hub the start of each .tex file (the first 64 KiB of up to 16\n\
-         files), and Hub reads the author list from it.",
-        None,
-    )
-}
-
-const SELF_UPDATE_HELP: &str = "\
+const UPGRADE_HELP: &str = "\
 When a newer release exists, writes it over this copy by running that release's installer into
 the folder valency's install receipt names. The installer also updates your shell profiles or
 user Path when the receipt says it changed them at install, and on Windows the old copy stays
@@ -109,7 +113,7 @@ github.com/valency-oss/valency-cli.
 With --json, prints {\"current\": \"0.1.0\", \"latest\": \"0.2.0\", \"updated\": true}, where current is
 the version that ran. A failure prints the usual {\"error\": {...}}.
 
-Exit 1 when valency can't update itself (self_update_unavailable), can't find the latest
+Exit 1 when valency can't update itself (upgrade_unavailable), can't find the latest
 release (update_check_failed) or the installer fails (update_failed). It exits 2 only for bad
 arguments, and never exits 75.";
 
@@ -152,6 +156,11 @@ pub enum Command {
         /// Replace an existing valency.toml; its [hub] table is kept
         #[arg(long)]
         yes: bool,
+
+        /// Print what the questions need, from Hub and your author book, and write nothing:
+        /// the licenses, fields, topics, credit roles and AI templates, and the author draft
+        #[arg(long, conflicts_with_all = ["answers", "yes"])]
+        questions: bool,
     },
 
     /// Submit this folder to Hub, or finish a submission an earlier run started
@@ -171,16 +180,11 @@ pub enum Command {
         /// removed from Hub again as a new paper
         #[arg(long)]
         yes: bool,
-    },
 
-    /// List the licenses, credit roles, fields, topics and AI templates Hub accepts
-    #[command(after_help = reference_help())]
-    Reference,
-
-    /// Work with the author list
-    Authors {
-        #[command(subcommand)]
-        command: AuthorsCommand,
+        /// Send this folder as a new version of the paper with this work id, when valency.toml
+        /// has no [hub] table, as in a fresh CI checkout
+        #[arg(long, value_name = "WORK_ID")]
+        work: Option<Uuid>,
     },
 
     /// Print the agent skill's instructions, or install the skill
@@ -190,19 +194,9 @@ pub enum Command {
         command: Option<SkillCommand>,
     },
 
-    /// Manage this copy of valency
-    #[command(name = "self")]
-    SelfManage {
-        #[command(subcommand)]
-        command: SelfCommand,
-    },
-}
-
-#[derive(Debug, Subcommand)]
-pub enum SelfCommand {
     /// Update valency to the latest release, with the installer that installed it
-    #[command(after_help = SELF_UPDATE_HELP)]
-    Update,
+    #[command(after_help = UPGRADE_HELP)]
+    Upgrade,
 }
 
 impl Command {
@@ -212,13 +206,6 @@ impl Command {
             Command::Init { yes: true, .. } | Command::Submit { yes: true, .. }
         )
     }
-}
-
-#[derive(Debug, Subcommand)]
-pub enum AuthorsCommand {
-    /// Draft the author list from the paper, your Hub account and your author book
-    #[command(after_help = authors_draft_help())]
-    Draft,
 }
 
 #[derive(Debug, Subcommand)]
@@ -256,6 +243,14 @@ pub enum CliError {
     ConfirmationNeeded(String),
     NotATerminal,
     ValencyTomlExists,
+    WorkMismatch {
+        flag: Uuid,
+        hub: HubPointer,
+    },
+    WorkRemoved {
+        work: Uuid,
+        title: String,
+    },
     TokenCannotSubmit,
     NotAttested,
     Answers(AnswersError),
@@ -318,6 +313,8 @@ impl CliError {
             CliError::ConfirmationNeeded(_) => "confirmation_needed",
             CliError::NotATerminal => "not_a_terminal",
             CliError::ValencyTomlExists => "valency_toml_exists",
+            CliError::WorkMismatch { .. } => "work_mismatch",
+            CliError::WorkRemoved { .. } => "work_removed",
             CliError::TokenCannotSubmit => "token_permission",
             CliError::NotAttested => "not_attested",
             CliError::Answers(err) => err.code(),
@@ -389,6 +386,25 @@ impl fmt::Display for CliError {
                 f,
                 "There's no terminal to ask the questions on (not_a_terminal)."
             ),
+            CliError::WorkMismatch { flag, hub } => {
+                let holds = match (hub.work, hub.submission) {
+                    (Some(work), _) => format!("names work {work}"),
+                    (None, Some(submission)) => {
+                        format!("names submission {submission}, for a new paper")
+                    }
+                    (None, None) => "is empty".to_owned(),
+                };
+                write!(
+                    f,
+                    "--work {flag} doesn't match valency.toml's [hub] table, which {holds} \
+                     (work_mismatch)."
+                )
+            }
+            CliError::WorkRemoved { work, title } => write!(
+                f,
+                "\"{title}\" ({work}), the paper --work names, was removed from Hub \
+                 (work_removed)."
+            ),
             CliError::ValencyTomlExists => {
                 write!(f, "valency.toml already exists (valency_toml_exists).")
             }
@@ -418,10 +434,20 @@ pub async fn run(cli: Cli) -> Exit {
 async fn command(cli: Cli) -> Exit {
     let yes = cli.command.yes();
     let result = match cli.command {
-        Command::Init { answers, yes } => init(answers, yes, cli.json).await,
-        Command::Submit { dry_run: true, .. } => {
+        Command::Init {
+            questions: true, ..
+        } => questions(cli.json).await,
+        Command::Init { answers, yes, .. } => init(answers, yes, cli.json).await,
+        Command::Submit {
+            dry_run: true,
+            work,
+            ..
+        } => {
+            let work = work.map(WorkId);
             let dry_run = match Hub::from_env() {
-                Ok(hub) => commands::submit::dry_run::dry_run(&hub, Path::new("."), cli.json).await,
+                Ok(hub) => {
+                    commands::submit::dry_run::dry_run(&hub, Path::new("."), cli.json, work).await
+                }
                 Err(err) => Err(err),
             };
             match dry_run {
@@ -429,7 +455,9 @@ async fn command(cli: Cli) -> Exit {
                 Err(err) => Err(err),
             }
         }
-        Command::Submit { wait, yes, .. } => {
+        Command::Submit {
+            wait, yes, work, ..
+        } => {
             let deadline = wait.and_then(|wait| tokio::time::Instant::now().checked_add(wait));
             let ui = Terminal::new(yes);
             let submitted = match Hub::from_env() {
@@ -439,7 +467,9 @@ async fn command(cli: Cli) -> Exit {
                             std::future::pending::<()>().await;
                         }
                     };
-                    commands::submit::submit(&hub, Path::new("."), &ui, interrupt, deadline).await
+                    let work = work.map(WorkId);
+                    commands::submit::submit(&hub, Path::new("."), &ui, interrupt, deadline, work)
+                        .await
                 }
                 Err(err) => Err(err),
             };
@@ -448,13 +478,6 @@ async fn command(cli: Cli) -> Exit {
                 Err(err) => Err(err),
             }
         }
-        Command::Reference => match Hub::from_env() {
-            Ok(hub) => commands::reference::reference(&hub, cli.json).await,
-            Err(err) => Err(err),
-        },
-        Command::Authors {
-            command: AuthorsCommand::Draft,
-        } => authors_draft(cli.json).await,
         Command::Skill { command: None } => commands::skill::print(cli.json),
         Command::Skill {
             command: Some(SkillCommand::Install { global, .. }),
@@ -466,9 +489,7 @@ async fn command(cli: Cli) -> Exit {
             };
             commands::skill::install(scope, cli.json)
         }
-        Command::SelfManage {
-            command: SelfCommand::Update,
-        } => commands::self_update::self_update(cli.json).await,
+        Command::Upgrade => commands::upgrade::upgrade(cli.json).await,
     };
     match result {
         Ok(()) => Exit::Ok,
@@ -493,9 +514,9 @@ async fn init(answers: Option<PathBuf>, yes: bool, json: bool) -> Result<(), Cli
     commands::init::init(&hub, root, &ui, book, ready, json, Some(&install_skill)).await
 }
 
-async fn authors_draft(json: bool) -> Result<(), CliError> {
+async fn questions(json: bool) -> Result<(), CliError> {
     let hub = Hub::from_env()?;
-    commands::authors::authors_draft(&hub, Path::new("."), AuthorsBook::open(), json).await
+    commands::questions::questions(&hub, Path::new("."), AuthorsBook::open(), json).await
 }
 
 async fn report(err: &CliError, json: bool, yes: bool) -> Exit {
@@ -587,6 +608,14 @@ mod tests {
             CliError::ConfirmationNeeded("?".into()),
             CliError::NotATerminal,
             CliError::ValencyTomlExists,
+            CliError::WorkMismatch {
+                flag: uuid::Uuid::nil(),
+                hub: HubPointer::default(),
+            },
+            CliError::WorkRemoved {
+                work: uuid::Uuid::nil(),
+                title: "x".into(),
+            },
             CliError::TokenCannotSubmit,
             CliError::NotAttested,
             answers(AnswersSource::Stdin),
