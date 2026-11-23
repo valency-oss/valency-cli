@@ -309,6 +309,22 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
     }
 }
 
+/// The `finalize_refused` reason for an unanswered integrity question.
+pub const INTEGRITY_RESPONSE_REQUIRED: &str = "integrity_response_required";
+
+/// What a `finalize_refused` asks of the researcher, by Hub's `reason`.
+pub fn for_finalize_refused(reason: Option<&str>) -> Next {
+    match reason {
+        Some(INTEGRITY_RESPONSE_REQUIRED) => researcher(
+            "Open the submission (review_url), go to the last step, \"Review & submit\", and \
+             answer Hub's question under \"Before you finalize\". Then run the same command \
+             again to finalize.",
+            false,
+        ),
+        _ => for_code("finalize_refused", None),
+    }
+}
+
 /// What the next run does with the same archive, by what Hub's `duplicate_file` matched.
 pub fn for_duplicate(relationship: crate::hub::error::MatchRelationship) -> Next {
     use crate::hub::error::MatchRelationship as M;
