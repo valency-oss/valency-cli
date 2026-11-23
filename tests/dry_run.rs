@@ -282,8 +282,8 @@ async fn hubs_refusal_is_printed_per_field_and_exits_1() {
     assert_eq!(
         lines[7..],
         [
-            "Some answers need fixing. (answers_invalid)",
-            "  authors[1].email: Co-authors need an email. (missing)",
+            "Some answers need fixing (answers_invalid).",
+            "  authors[1].email: Co-authors need an email (missing).",
             "Ask the researcher for the email of each co-author errors[].path names, add them \
              to the answers, then run the same command again.",
         ]

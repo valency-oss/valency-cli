@@ -198,7 +198,7 @@ pub async fn init(
             let entries = book.as_ref().map_or(&[][..], AuthorsBook::entries);
             let draft = authors::draft(hub, root, &me.user, entries).await?;
             ui.say(&authors::found_line(&draft));
-            prompts::ask_all(ui, &reference, draft, &me.user)?
+            prompts::ask_all(ui, &reference, draft, &me.user, target.is_some())?
         }
     };
     answers.hub = kept_hub;
@@ -624,8 +624,8 @@ mod tests {
 
         assert_eq!(
             err.to_string(),
-            "Some answers need fixing. Each error names the field. (answers_invalid)\n  \
-             authors[1].email: Co-authors need an email. (missing)"
+            "Some answers need fixing. Each error names the field (answers_invalid).\n  \
+             authors[1].email: Co-authors need an email (missing)."
         );
         assert!(!folder.toml().exists());
         assert!(folder.book_names().is_empty());
@@ -730,7 +730,10 @@ mod tests {
             .unwrap_err();
 
         assert!(matches!(err, CliError::ValencyToml(_)), "{err:?}");
-        assert!(err.to_string().ends_with("(valency_toml_invalid)"), "{err}");
+        assert!(
+            err.to_string().ends_with("(valency_toml_invalid)."),
+            "{err}"
+        );
         assert!(hub.calls().is_empty());
     }
 
@@ -814,7 +817,6 @@ mod tests {
             ("Do you have code", Pick("No")),
             ("Author 1 of 1", Pick("Keep")),
             ("Add another author?", Pick("No")),
-            ("Version notes", Type("")),
             ("I am an author", Yes),
         ]
     }

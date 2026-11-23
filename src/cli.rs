@@ -12,6 +12,7 @@ use crate::authors_book::AuthorsBook;
 use crate::commands;
 use crate::commands::init::{AnswersError, AnswersSource};
 use crate::exit::Exit;
+use crate::hub::error::coded;
 use crate::hub::{Hub, HubError, UploadError, WorkId};
 use crate::next::{self, Next};
 use crate::output::{errln, outln};
@@ -91,10 +92,11 @@ removed from Hub stops it (work_removed): --work never sends a new paper.
 In CI or a script, run submit --yes --json --wait DURATION. The README's Automation and CI
 section shows a full job.
 
-With --json, status is finalized, unchanged, failed or incomplete. Failed and incomplete
-results carry next, retry and who beside status. With --dry-run, status is ready, and plan
-gives the action submit would take, whether it may ask a question first, and a
-message.
+With --json, status is finalized, unchanged, failed or incomplete. Failed and incomplete results
+carry next, retry and who beside status. unchanged has linked: true when Hub already had these
+files as one of your papers and this run linked the folder to it (exit 0). With --dry-run,
+status is ready, and plan gives the action submit would take, whether it may ask a question
+first, and a message.
 
 Exit 2: submit needs a yes, with no terminal and no --yes (confirmation_needed). The question
 is the error's message. Also when --work names another paper than valency.toml's [hub] table,
@@ -406,7 +408,7 @@ impl CliError {
 impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CliError::Pack(err) => err.fmt(f),
+            CliError::Pack(err) => f.write_str(&coded(&err.to_string(), err.code())),
             CliError::TokenMissing => write!(f, "VALENCY_TOKEN isn't set (cli_token_missing)."),
             CliError::TokenMalformed => write!(
                 f,
@@ -424,7 +426,7 @@ impl fmt::Display for CliError {
                 f,
                 "There's no valency.toml in this folder (valency_toml_missing)."
             ),
-            CliError::ValencyToml(err) => write!(f, "{err} ({})", self.code()),
+            CliError::ValencyToml(err) => f.write_str(&coded(&err.to_string(), self.code())),
             CliError::TomlWrite { path, source } => write!(
                 f,
                 "Couldn't update {} (valency_toml_unwritable): {source}",
@@ -476,7 +478,7 @@ impl fmt::Display for CliError {
                 "valency.toml needs the attestation (not_attested), so it wasn't written."
             ),
             CliError::Answers(err) => err.fmt(f),
-            CliError::Prompt(err) => write!(f, "{err} ({})", self.code()),
+            CliError::Prompt(err) => f.write_str(&coded(&err.to_string(), self.code())),
             CliError::Update(err) => err.fmt(f),
             CliError::SkillInstall { path, source } => write!(
                 f,
@@ -692,6 +694,7 @@ mod tests {
             CliError::TokenMalformed,
             CliError::HubUrlInvalid("x".into()),
             CliError::Hub(HubError::Network("x".into())),
+            CliError::Hub(HubError::Untrusted("x".into())),
             CliError::Hub(HubError::RateLimited { retry_after: None }),
             CliError::Hub(HubError::Unexpected {
                 status: 200,
@@ -774,5 +777,29 @@ mod tests {
         ] {
             assert_ne!(next::for_code(code, None), next::UNKNOWN, "{code}");
         }
+    }
+
+    #[test]
+    fn a_file_too_large_reads_in_sizes_and_is_the_researchers_call() {
+        let err = CliError::Pack(PackError::FileTooLarge {
+            path: "data/simulation.h5".into(),
+            size: 110_100_480,
+            limit: 104_857_600,
+        });
+        assert_eq!(
+            err.to_string(),
+            "data/simulation.h5 is 110.1 MB, over Hub's limit of 104.9 MB per file \
+             (file_too_large)."
+        );
+        assert_eq!(err.next().who, next::Who::Researcher);
+        let just_over = CliError::Pack(PackError::FileTooLarge {
+            path: "fig.tif".into(),
+            size: 104_857_601,
+            limit: 104_857_600,
+        });
+        assert_eq!(
+            just_over.to_string(),
+            "fig.tif is 1 byte over Hub's limit of 104.9 MB per file (file_too_large)."
+        );
     }
 }

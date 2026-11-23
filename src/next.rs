@@ -137,6 +137,12 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
              again, then run the same command again.",
             false,
         ),
+        "tls_untrusted" => researcher(
+            "Install the system's CA certificates (on Debian or Ubuntu, apt-get install \
+             ca-certificates), or, behind a proxy that inspects TLS, add its CA certificate to \
+             the system's trust store. Then run the same command again.",
+            false,
+        ),
         "hub_unreachable" => agent(
             "Wait a minute, then run the same command again. If it keeps failing, check the \
              network and any proxy.",
@@ -208,14 +214,14 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
             false,
         ),
 
-        "file_too_large" => agent(
-            "List the file in .hubignore if the paper doesn't need it, then run the same command \
-             again.",
+        "file_too_large" => researcher(
+            "Ask the researcher whether the paper needs the file. If it doesn't, list it in \
+             .hubignore, then run the same command again.",
             false,
         ),
-        "archive_too_large" => agent(
-            "List large files the paper doesn't need in .hubignore, then run the same command \
-             again.",
+        "archive_too_large" => researcher(
+            "Ask the researcher which large files the paper doesn't need, list them in .hubignore, \
+             then run the same command again.",
             false,
         ),
         "too_many_files" => agent(
@@ -303,38 +309,95 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
     }
 }
 
+/// What the next run does with the same archive, by what Hub's `duplicate_file` matched.
+pub fn for_duplicate(relationship: crate::hub::error::MatchRelationship) -> Next {
+    use crate::hub::error::MatchRelationship as M;
+    match relationship {
+        M::OwnSubmission => researcher(
+            "One of your submissions on Hub already has these files (--json names it in \
+             `match`). Finish or discard it on Hub; until then, Hub refuses the same files \
+             again.",
+            false,
+        ),
+        M::SameAsCurrentVersion => agent(
+            "Nothing changed since the version on Hub (--json names it in `match`), so there is \
+             nothing to send.",
+            false,
+        ),
+        M::OwnWork => researcher(
+            "These files are already on Hub in one of your papers (--json names it in `match`), \
+             so the next run is refused the same way. If that is this folder's paper, change the \
+             paper first; if not, check that valency.toml's [hub] table or --work names the paper \
+             you meant.",
+            false,
+        ),
+        M::OtherWork | M::Unknown => for_code("duplicate_file", None),
+    }
+}
+
+/// A `fix_and_resubmit` failure whose fix needs the researcher: another export of their file,
+/// a shorter paper, a change to the paper's own source, or one of their answers. The rest are
+/// mechanical, such as converting figures or naming the root file, and an agent can do them, as
+/// it can for a code this CLI doesn't know yet. The names are Hub's `FailureCode` values
+/// (`DISPOSITION_BY_FAILURE_CODE` in Hub's `pipeline_contracts`), which the vendored
+/// contract doesn't list; Hub carrying who fixes a failure on the wire would replace this list.
+fn fix_needs_researcher(code: &str) -> bool {
+    code.starts_with("consistency_")
+        || matches!(
+            code,
+            "invalid_pdf" | "parser_failed" | "document_too_large" | "invalid_latex"
+        )
+}
+
+fn disposition_and_code(failure: Option<&crate::hub::Failure>) -> (crate::hub::Disposition, &str) {
+    failure.map_or((crate::hub::Disposition::Unknown, ""), |f| {
+        (f.disposition, f.code.as_str())
+    })
+}
+
 /// `status` only reads: the way forward is `submit`, whose first run clears the failed
 /// submission from `[hub]` and whose next sends the folder again.
-pub fn for_failure_seen_by_status(disposition: crate::hub::Disposition) -> Next {
+pub fn for_failure_seen_by_status(failure: Option<&crate::hub::Failure>) -> Next {
     use crate::hub::Disposition;
-    match disposition {
-        Disposition::Retry => agent(
+    match disposition_and_code(failure) {
+        (Disposition::Retry, _) => agent(
             "The failure was on Hub's side. Run valency submit to clear it from valency.toml, \
              then run valency submit again to send the folder.",
             false,
         ),
-        Disposition::FixAndResubmit => agent(
+        (Disposition::FixAndResubmit, code) if fix_needs_researcher(code) => researcher(
+            "Ask the researcher to fix the paper for what failure.code names, then run valency \
+             submit to clear the failure from valency.toml, and valency submit again to send the \
+             folder.",
+            false,
+        ),
+        (Disposition::FixAndResubmit, _) => agent(
             "Fix the paper for what failure.code names, then run valency submit to clear the \
              failure from valency.toml, and valency submit again to send the folder.",
             false,
         ),
-        other => for_failure(other),
+        _ => for_failure(failure),
     }
 }
 
-pub fn for_failure(disposition: crate::hub::Disposition) -> Next {
+pub fn for_failure(failure: Option<&crate::hub::Failure>) -> Next {
     use crate::hub::Disposition;
-    match disposition {
-        Disposition::Retry => agent(AGAIN, true),
-        Disposition::FixAndResubmit => agent(
+    match disposition_and_code(failure) {
+        (Disposition::Retry, _) => agent(AGAIN, true),
+        (Disposition::FixAndResubmit, code) if fix_needs_researcher(code) => researcher(
+            "Ask the researcher to fix the paper for what failure.code names, then run the same \
+             command again.",
+            false,
+        ),
+        (Disposition::FixAndResubmit, _) => agent(
             "Fix the paper for what failure.code names, then run the same command again.",
             false,
         ),
-        Disposition::Rejected => researcher(
+        (Disposition::Rejected, _) => researcher(
             "Open the submission's review link; it says why Hub refused this paper.",
             false,
         ),
-        Disposition::Unknown => researcher(
+        (Disposition::Unknown, _) => researcher(
             "Open the submission's review link to see what happened.",
             false,
         ),
@@ -397,5 +460,40 @@ mod tests {
         assert_eq!(for_code("brand_new", Some(503)), agent(WAIT, true));
         assert_eq!(for_code("brand_new", Some(422)).who, Who::Researcher);
         assert!(!for_code("brand_new", None).retry);
+    }
+
+    #[test]
+    fn a_fix_is_the_researchers_only_when_it_changes_their_paper_or_answers() {
+        use crate::hub::{Disposition, Failure};
+        let fix = |code: &str| {
+            for_failure(Some(&Failure {
+                code: code.into(),
+                disposition: Disposition::FixAndResubmit,
+            }))
+            .who
+        };
+        for code in [
+            "latex_no_root",
+            "postscript_figures_unsupported",
+            "brand_new_code",
+        ] {
+            assert_eq!(fix(code), Who::Agent, "{code}");
+        }
+        for code in [
+            "document_too_large",
+            "invalid_pdf",
+            "consistency_invalid_license",
+        ] {
+            assert_eq!(fix(code), Who::Researcher, "{code}");
+        }
+        let seen_by_status = |code: &str| {
+            for_failure_seen_by_status(Some(&Failure {
+                code: code.into(),
+                disposition: Disposition::FixAndResubmit,
+            }))
+            .who
+        };
+        assert_eq!(seen_by_status("invalid_pdf"), Who::Researcher);
+        assert_eq!(seen_by_status("latex_no_root"), Who::Agent);
     }
 }

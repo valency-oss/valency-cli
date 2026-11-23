@@ -152,5 +152,5 @@ report that the paper is submitted and waiting for their approval, with `review_
 - **`finalized_by` is `wizard_after_save`**: the answers were saved, but the web form finished the
   submission first. Ask the researcher to check the AI use and the code, data or proofs on Hub
   before they publish.
-- **`unchanged`**: the paper's files match the version already on Hub, so nothing was sent,
-  including any answers changed since. Tell the researcher, naming the paper by its `title`.
+- **`unchanged`**: nothing was sent, answers included: the files match the version on Hub. Name
+  the paper by its `title`; with `linked`, say the folder is now linked to it.
