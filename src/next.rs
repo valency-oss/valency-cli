@@ -269,6 +269,10 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
              delete the [hub] table from valency.toml, then run the same command again.",
             false,
         ),
+        "dir_invalid" => agent(
+            "Give the paper's folder as DIR, or leave DIR off to use the current folder.",
+            false,
+        ),
         "work_removed" => researcher(
             "Ask the researcher which paper this folder is. To submit it as a new paper, leave \
              off --work.",
@@ -296,6 +300,25 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
             Some(500..) => agent(WAIT, true),
             _ => UNKNOWN,
         },
+    }
+}
+
+/// `status` only reads: the way forward is `submit`, whose first run clears the failed
+/// submission from `[hub]` and whose next sends the folder again.
+pub fn for_failure_seen_by_status(disposition: crate::hub::Disposition) -> Next {
+    use crate::hub::Disposition;
+    match disposition {
+        Disposition::Retry => agent(
+            "The failure was on Hub's side. Run valency submit to clear it from valency.toml, \
+             then run valency submit again to send the folder.",
+            false,
+        ),
+        Disposition::FixAndResubmit => agent(
+            "Fix the paper for what failure.code names, then run valency submit to clear the \
+             failure from valency.toml, and valency submit again to send the folder.",
+            false,
+        ),
+        other => for_failure(other),
     }
 }
 

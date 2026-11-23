@@ -6,7 +6,12 @@
 valency init                answer the submission questions; writes valency.toml
 valency submit --dry-run    list the files, check valency.toml with Hub, say what submit would do
 valency submit              submit the folder; run it again to finish a stopped submit
+valency status              say where the paper stands on Hub; changes nothing
 ```
+
+Each of these takes the paper's folder as an optional last argument, `DIR`, and then runs as if
+started there: `valency submit works/ice-trends`. File flags such as `--answers` still resolve from
+the folder you run `valency` in.
 
 The CLI is not usable yet. `valency init` asks the submission questions and writes
 `valency.toml`. For an agent, `valency init --questions --json` prints what Hub accepts and the
@@ -137,6 +142,12 @@ happens on Hub: the run ends with a draft waiting for the researcher's approval,
 - **Updates.** The daily update check stays quiet when `CI` is set, as it is on GitHub Actions,
   or with `--json`, `--yes` or `VALENCY_NO_UPDATE_CHECK`.
 
+- **Status.** `valency status --json` reads where the paper stands without changing anything:
+  `status` is `processing`, `in_review`, `failed` and so on, with `review_url`. Once `submit` has
+  finalized, `[hub]` names the paper, and `status` reports `on_hub`: Hub's CLI API doesn't yet say
+  whether that version is published, so report `submit`'s own `review_url`. It exits 0 whenever
+  Hub answers, and 1 when Hub doesn't have the paper `[hub]` names.
+
 A job that runs again should send a new version of the same paper, not a new paper. Either:
 
 - (a) submit once, then commit `valency.toml` with the `[hub]` table `submit` wrote, or
@@ -194,6 +205,28 @@ jobs:
             sleep 120  # 75 can mean Hub is rate limiting; its next step says to wait
           done
           exit 75
+```
+
+A repository that holds several papers can submit each from its root, with the paper's folder as
+`DIR`. Each folder keeps its own `valency.toml`, ignore files and `[hub]` table:
+
+```yaml
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        paper: [works/ice-trends, works/tide-engines]
+    steps:
+      # checkout, build and install valency as above, then stage the paper's folder
+      - run: valency submit "$STAGED/${{ matrix.paper }}" --yes --json --wait 10m
+        env:
+          VALENCY_TOKEN: ${{ secrets.VALENCY_TOKEN }}
+          STAGED: ${{ runner.temp }}/papers
+      - run: valency status "$STAGED/${{ matrix.paper }}" --json
+        env:
+          VALENCY_TOKEN: ${{ secrets.VALENCY_TOKEN }}
+          STAGED: ${{ runner.temp }}/papers
 ```
 
 ## Configuration

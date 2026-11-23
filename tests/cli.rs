@@ -57,6 +57,10 @@ fn each_command_says_what_it_writes() {
         ),
         (&["upgrade"], "writes it over this copy"),
         (
+            &["status"],
+            "Writes nothing. Reads valency.toml's [hub] table",
+        ),
+        (
             &["submit"],
             "With --work WORK_ID, a folder whose valency.toml has no [hub] table",
         ),
@@ -70,7 +74,7 @@ fn each_command_says_what_it_writes() {
 
 #[test]
 fn commands_that_reach_hub_say_what_exit_75_means() {
-    for args in [&["init"][..], &["submit"]] {
+    for args in [&["init"][..], &["submit"], &["status"]] {
         let help = help(args);
         assert!(
             help.contains("Exit 75") && help.to_lowercase().contains("run the same command again"),
@@ -83,7 +87,7 @@ fn commands_that_reach_hub_say_what_exit_75_means() {
 fn yes_belongs_to_init_and_submit_only() {
     assert!(help(&["init"]).contains("Replace an existing valency.toml"));
     assert!(help(&["submit"]).contains("Answer yes to submit's question"));
-    for args in [&["skill"][..], &["upgrade"]] {
+    for args in [&["skill"][..], &["upgrade"], &["status"]] {
         assert!(!help(args).contains("--yes"), "{args:?}");
         valency().args(args).arg("--yes").assert().code(2);
     }
@@ -183,4 +187,17 @@ fn json_error_is_one_object_on_stdout_with_the_next_step() {
     assert_eq!(body["error"]["next"], stderr.lines().last().unwrap());
     assert_eq!(body["error"]["retry"], false);
     assert_eq!(body["error"]["who"], "researcher");
+}
+
+#[test]
+fn status_without_a_hub_table_needs_no_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = valency()
+        .current_dir(dir.path())
+        .args(["status", "--json"])
+        .assert()
+        .code(0);
+    let body: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(body["status"], "not_submitted");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }

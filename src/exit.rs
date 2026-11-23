@@ -48,7 +48,8 @@ impl From<&CliError> for Exit {
             | CliError::SkillInstall { .. } => Exit::Error,
             CliError::NotATerminal
             | CliError::ValencyTomlExists
-            | CliError::WorkMismatch { .. } => Exit::Usage,
+            | CliError::WorkMismatch { .. }
+            | CliError::DirInvalid { .. } => Exit::Usage,
         }
     }
 }
