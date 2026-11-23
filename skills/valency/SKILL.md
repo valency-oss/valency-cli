@@ -41,9 +41,10 @@ On the unattended path:
   it. Set `attested` to `true` on that basis. It records what the researcher gave when they set
   up the run; it is not a statement you make yourself.
 - **Co-author emails** come from the paper, the author book (`draft.book`) or an earlier
-  `valency.toml`. Never invent one. Unattended submission needs every co-author's email known in
-  advance; when one is missing, Hub refuses the answers with `who` set to `researcher`. Report
-  that and stop.
+  `valency.toml`, and go into the answers you write. `submit` sends only what `valency.toml`
+  holds. Never invent one. Unattended submission needs every co-author's email known in advance;
+  when one is missing, Hub refuses the answers with `who` set to `researcher`. Report that and
+  stop.
 - **Pass `--yes`** to `init` and `submit`, so a question doesn't stop the run.
 - **Stop only on an error whose `who` is `researcher`**, and report it with `next` and any
   `review_url`. Retry the others as `next` says.
@@ -118,8 +119,10 @@ Hub reads the title and abstract from the paper. Set them only when the research
    paper, stop here, and tell them `plan.message`. On the unattended path, check the list
    yourself: build output, notes and data the paper doesn't need go in `.hubignore`.
 6. **Submit.** Run `valency submit --json --wait 90s`, or `valency submit --json --wait 90s --yes`
-   on the unattended path. When the folder has no `[hub]` table but the researcher named the paper
-   it is a new version of, add `--work <id>` with that paper's work id, here and in step 5.
+   on the unattended path. When the researcher named the paper this is a new version of, add
+   `--work <id>` with that paper's work id, here, in step 5 and on every retry, whatever `[hub]`
+   holds: the CLI then stops on `work_mismatch` or `work_removed` instead of sending the folder
+   elsewhere.
 7. **Hand over**, as below.
 
 ## Stop points

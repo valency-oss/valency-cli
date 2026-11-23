@@ -16,9 +16,9 @@ const WAIT: &str = "Wait a minute, then run the same command again.";
 const MOVED_ON: &str = "Run the same command again; it reads where the submission stands now.";
 const ANSWERS: &str = "Fix each answer that errors[].path names, or the line and column the \
                        message names, then run the same command again.";
-const NEW_PAPER: &str = "To send this folder as a separate new paper, delete the [hub] table \
-                         from valency.toml, or from the answers when they carry one, then run the \
-                         same command again.";
+const NEW_PAPER: &str = "To send this folder as a separate new paper, leave off --work, delete \
+                         the [hub] table from valency.toml, or from the answers when they carry \
+                         one, then run the command again.";
 const WHICH_HUB: &str = "Check that VALENCY_HUB_URL is unset or names the Hub you meant, and that \
                          VALENCY_TOKEN is a token for the account you meant.";
 const NEW_TOKEN: &str = if cfg!(windows) {

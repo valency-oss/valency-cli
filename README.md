@@ -124,9 +124,11 @@ happens on Hub: the run ends with a draft waiting for the researcher's approval,
 - **Attestation.** `attested = true` is the researcher's confirmation that they are an author of
   the paper or are authorized to submit it. The person who sets up an unattended run gives it by
   setting the run up.
-- **Co-author emails.** Hub needs every co-author's email. An unattended run can't ask for one, so
-  put them in `valency.toml` or the author book in advance. Otherwise Hub refuses the answers,
-  and the error's `who` is `researcher`.
+- **Co-author emails.** Hub needs every co-author's email, and `submit` sends only what
+  `valency.toml` holds. An unattended run can't ask for one, so put them in `valency.toml` or
+  `answers.json` in advance; an agent writing the answers can copy known emails from the author
+  book, which `valency init --questions --json` shows. Otherwise Hub refuses the answers, and the
+  error's `who` is `researcher`.
 - **Submit** with `valency submit --yes --json --wait 10m`. `--yes` answers submit's question,
   and `--json` prints one result object.
 - **Exit codes.** 0: finalized or unchanged. 1: failed; the JSON's `next` and `who` say what to
