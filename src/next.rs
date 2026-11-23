@@ -258,6 +258,12 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
              then run the same command again.",
             false,
         ),
+        "work_mismatch" => researcher(
+            "Ask the researcher which paper this folder is. To go on with the one valency.toml \
+             names, leave off --work. To send it as a new version of the --work paper instead, \
+             delete the [hub] table from valency.toml, then run the same command again.",
+            false,
+        ),
         "duplicate_file" => researcher(
             "Look at the submission or paper on Hub that already has this archive (--json names \
              it in `match`) before sending this folder again; Hub refuses the same archive the \

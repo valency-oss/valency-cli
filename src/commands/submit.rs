@@ -165,6 +165,23 @@ impl Pointer {
             work: self.work.map(|w| w.0),
         }
     }
+
+    /// `--work`: a folder with no `[hub]` table, such as a fresh CI checkout, goes on as if
+    /// `[hub]` named that paper. It writes nothing; the run writes `[hub]` once it acts.
+    fn with_work(self, work: Option<WorkId>) -> Result<Pointer, CliError> {
+        match work {
+            None => Ok(self),
+            Some(id) if self.work == Some(id) => Ok(self),
+            Some(id) if self == Pointer::default() => Ok(Pointer {
+                submission: None,
+                work: Some(id),
+            }),
+            Some(id) => Err(CliError::WorkMismatch {
+                flag: id.0,
+                hub: self.to_toml(),
+            }),
+        }
+    }
 }
 
 pub async fn submit(
@@ -173,10 +190,11 @@ pub async fn submit(
     ui: &impl Ui,
     interrupt: impl Future<Output = ()>,
     wait_deadline: Option<Instant>,
+    work: Option<WorkId>,
 ) -> Result<Outcome, CliError> {
     let toml = root.join("valency.toml");
     let answers = valency_toml::read(&toml)?;
-    let pointer = Pointer::from_toml(answers.hub.as_ref());
+    let pointer = Pointer::from_toml(answers.hub.as_ref()).with_work(work)?;
     tokio::pin!(interrupt);
     let folder = root.to_owned();
     let packed = tokio::select! {

@@ -55,7 +55,7 @@ fn sha(dir: &TempDir) -> Sha256 {
 }
 
 async fn run(hub: &FakeHub, dir: &TempDir, ui: &Script) -> Result<Outcome, CliError> {
-    submit(hub, dir.path(), ui, std::future::pending(), None).await
+    submit(hub, dir.path(), ui, std::future::pending(), None, None).await
 }
 
 fn creates(hub: FakeHub) -> FakeHub {
@@ -321,7 +321,7 @@ async fn the_wait_polls_every_2_s_backing_off_to_5_s() {
     let start = Instant::now();
     let interrupt = tokio::time::sleep(Duration::from_secs(30));
 
-    submit(&hub, dir.path(), &Script::default(), interrupt, None)
+    submit(&hub, dir.path(), &Script::default(), interrupt, None, None)
         .await
         .unwrap();
 
@@ -337,7 +337,9 @@ async fn ctrl_c_during_the_parse_stops_with_the_link_and_keeps_the_pointer() {
     let ui = Script::default();
     let ctrl_c = tokio::time::sleep(Duration::from_secs(10));
 
-    let outcome = submit(&hub, dir.path(), &ui, ctrl_c, None).await.unwrap();
+    let outcome = submit(&hub, dir.path(), &ui, ctrl_c, None, None)
+        .await
+        .unwrap();
 
     let url = status(Processing).review_url;
     assert_eq!(
@@ -376,6 +378,7 @@ async fn the_wait_limit_stops_the_run() {
         &Script::default(),
         std::future::pending(),
         Some(deadline),
+        None,
     )
     .await
     .unwrap();
@@ -408,6 +411,7 @@ async fn the_wait_limit_never_cuts_an_upload_or_a_question_short() {
         &Script::default(),
         std::future::pending(),
         Some(start),
+        None,
     )
     .await
     .unwrap();
@@ -438,6 +442,7 @@ async fn the_wait_limit_never_cuts_an_upload_or_a_question_short() {
         &Script::answering([true]),
         std::future::pending(),
         Some(Instant::now()),
+        None,
     )
     .await
     .unwrap();
@@ -657,7 +662,7 @@ async fn a_discard_that_races_the_upload_reads_hub_again() {
         ));
     let interrupt = tokio::time::sleep(Duration::from_secs(40));
 
-    let outcome = submit(&hub, dir.path(), &Script::default(), interrupt, None)
+    let outcome = submit(&hub, dir.path(), &Script::default(), interrupt, None, None)
         .await
         .unwrap();
 
@@ -734,6 +739,98 @@ async fn a_changed_folder_asks_then_submits_a_new_version() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn work_flag_sends_a_folder_with_no_hub_table_as_a_new_version() {
+    let dir = folder("");
+    let hub = finishes(creates(FakeHub::default()))
+        .work_replies([Ok(work(Some(Sha256::from_hex(&"b".repeat(64)).unwrap())))])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize, Finalized]));
+    let ui = Script::answering([true]);
+
+    let outcome = submit(
+        &hub,
+        dir.path(),
+        &ui,
+        std::future::pending(),
+        None,
+        Some(WORK),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(outcome, finalized(FinalizedBy::ThisRun));
+    let calls = hub.calls();
+    assert_eq!(calls[..2], [Call::Work(WORK), Call::Check(Some(WORK))]);
+    assert_eq!(
+        calls[2],
+        Call::Create {
+            sha256: sha(&dir).to_string(),
+            target: Some(WORK)
+        }
+    );
+    assert_eq!(
+        pointer(&dir),
+        HubPointer {
+            submission: None,
+            work: Some(WORK.0)
+        }
+    );
+}
+
+#[tokio::test]
+async fn work_flag_against_another_hub_table_is_a_usage_error_naming_both() {
+    let other = WorkId(Uuid::from_u128(0x0bad));
+    for hub_table in [work_pointer(), submission_pointer()] {
+        let dir = folder(&hub_table);
+        let before = fs::read(dir.path().join("valency.toml")).unwrap();
+        let hub = FakeHub::default();
+
+        let err = submit(
+            &hub,
+            dir.path(),
+            &Script::default(),
+            std::future::pending(),
+            None,
+            Some(other),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(err.code(), "work_mismatch");
+        assert_eq!(Exit::from(&err), Exit::Usage);
+        let message = err.to_string();
+        assert!(message.contains(&other.to_string()), "{message}");
+        let named = if hub_table.contains("work") {
+            WORK.0
+        } else {
+            SUBMISSION.0
+        };
+        assert!(message.contains(&named.to_string()), "{message}");
+        assert!(hub.calls().is_empty());
+        assert_eq!(fs::read(dir.path().join("valency.toml")).unwrap(), before);
+    }
+}
+
+#[tokio::test]
+async fn work_flag_matching_the_hub_table_changes_nothing() {
+    let dir = folder(&work_pointer());
+    let hub = FakeHub::default().work_replies([Ok(work(Some(sha(&dir))))]);
+
+    let outcome = submit(
+        &hub,
+        dir.path(),
+        &Script::default(),
+        std::future::pending(),
+        None,
+        Some(WORK),
+    )
+    .await
+    .unwrap();
+
+    assert!(matches!(outcome, Outcome::Unchanged { .. }), "{outcome:?}");
+    assert_eq!(hub.calls(), [Call::Work(WORK)]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_new_version_in_flight_keeps_its_work_in_the_pointer() {
     let dir = folder(&work_pointer());
     let hub = creates(FakeHub::default())
@@ -746,6 +843,7 @@ async fn a_new_version_in_flight_keeps_its_work_in_the_pointer() {
         dir.path(),
         &Script::answering([true]),
         interrupt,
+        None,
         None,
     )
     .await
@@ -1260,6 +1358,7 @@ async fn a_short_wait_still_gets_past_an_upload_an_earlier_run_left() {
         &Script::default(),
         std::future::pending(),
         Some(deadline),
+        None,
     )
     .await
     .unwrap();
@@ -1337,6 +1436,7 @@ async fn the_wait_limit_returns_once_an_earlier_upload_arrives() {
         &ui,
         std::future::pending(),
         Some(deadline),
+        None,
     )
     .await
     .unwrap();

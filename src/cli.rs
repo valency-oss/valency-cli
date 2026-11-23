@@ -4,13 +4,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
+use uuid::Uuid;
 
+use crate::answers::HubPointer;
 use crate::archive::PackError;
 use crate::authors_book::AuthorsBook;
 use crate::commands;
 use crate::commands::init::{AnswersError, AnswersSource};
 use crate::exit::Exit;
-use crate::hub::{Hub, HubError, UploadError};
+use crate::hub::{Hub, HubError, UploadError, WorkId};
 use crate::next::{self, Next};
 use crate::output::{errln, outln};
 use crate::ui::{PromptError, Terminal};
@@ -80,13 +82,18 @@ With --dry-run, writes nothing and sends no files: it lists the files, has Hub c
 and says what submit would do. Hub reads the paper only after the upload, so a dry run can't tell
 whether Hub will find a duplicate or fail to parse it.
 
+With --work WORK_ID, a folder whose valency.toml has no [hub] table, such as a fresh CI checkout,
+sends a new version of that paper, as if [hub] named it; once submit acts, it writes [hub] as
+usual. A paper this token can't add a version to fails with Hub's own error.
+
 With --json, status is finalized, unchanged, failed or incomplete. Failed and incomplete
 results carry next, retry and who beside status. With --dry-run, status is ready, and plan
 gives the action submit would take, whether it may ask a question first, and a
 message.
 
 Exit 2: submit needs a yes, with no terminal and no --yes (confirmation_needed). The question
-is the error's message.
+is the error's message. Also when --work names another paper than valency.toml's [hub] table,
+or [hub] holds a submission for a new paper (work_mismatch).
 Exit 75: stopped before it finished, at the --wait limit, on Ctrl-C, or because Hub is rate
 limiting requests. Run the same command again: it asks Hub where the submission stands and
 does only what is left. At a terminal, it also exits 75 after valency updated itself; run the
@@ -169,6 +176,11 @@ pub enum Command {
         /// removed from Hub again as a new paper
         #[arg(long)]
         yes: bool,
+
+        /// Send this folder as a new version of the paper with this work id, when valency.toml
+        /// has no [hub] table, as in a fresh CI checkout
+        #[arg(long, value_name = "WORK_ID")]
+        work: Option<Uuid>,
     },
 
     /// Print the agent skill's instructions, or install the skill
@@ -227,6 +239,10 @@ pub enum CliError {
     ConfirmationNeeded(String),
     NotATerminal,
     ValencyTomlExists,
+    WorkMismatch {
+        flag: Uuid,
+        hub: HubPointer,
+    },
     TokenCannotSubmit,
     NotAttested,
     Answers(AnswersError),
@@ -289,6 +305,7 @@ impl CliError {
             CliError::ConfirmationNeeded(_) => "confirmation_needed",
             CliError::NotATerminal => "not_a_terminal",
             CliError::ValencyTomlExists => "valency_toml_exists",
+            CliError::WorkMismatch { .. } => "work_mismatch",
             CliError::TokenCannotSubmit => "token_permission",
             CliError::NotAttested => "not_attested",
             CliError::Answers(err) => err.code(),
@@ -360,6 +377,20 @@ impl fmt::Display for CliError {
                 f,
                 "There's no terminal to ask the questions on (not_a_terminal)."
             ),
+            CliError::WorkMismatch { flag, hub } => {
+                let holds = match (hub.work, hub.submission) {
+                    (Some(work), _) => format!("names work {work}"),
+                    (None, Some(submission)) => {
+                        format!("names submission {submission}, for a new paper")
+                    }
+                    (None, None) => "is empty".to_owned(),
+                };
+                write!(
+                    f,
+                    "--work {flag} doesn't match valency.toml's [hub] table, which {holds} \
+                     (work_mismatch)."
+                )
+            }
             CliError::ValencyTomlExists => {
                 write!(f, "valency.toml already exists (valency_toml_exists).")
             }
@@ -393,9 +424,16 @@ async fn command(cli: Cli) -> Exit {
             questions: true, ..
         } => questions(cli.json).await,
         Command::Init { answers, yes, .. } => init(answers, yes, cli.json).await,
-        Command::Submit { dry_run: true, .. } => {
+        Command::Submit {
+            dry_run: true,
+            work,
+            ..
+        } => {
+            let work = work.map(WorkId);
             let dry_run = match Hub::from_env() {
-                Ok(hub) => commands::submit::dry_run::dry_run(&hub, Path::new("."), cli.json).await,
+                Ok(hub) => {
+                    commands::submit::dry_run::dry_run(&hub, Path::new("."), cli.json, work).await
+                }
                 Err(err) => Err(err),
             };
             match dry_run {
@@ -403,7 +441,9 @@ async fn command(cli: Cli) -> Exit {
                 Err(err) => Err(err),
             }
         }
-        Command::Submit { wait, yes, .. } => {
+        Command::Submit {
+            wait, yes, work, ..
+        } => {
             let deadline = wait.and_then(|wait| tokio::time::Instant::now().checked_add(wait));
             let ui = Terminal::new(yes);
             let submitted = match Hub::from_env() {
@@ -413,7 +453,9 @@ async fn command(cli: Cli) -> Exit {
                             std::future::pending::<()>().await;
                         }
                     };
-                    commands::submit::submit(&hub, Path::new("."), &ui, interrupt, deadline).await
+                    let work = work.map(WorkId);
+                    commands::submit::submit(&hub, Path::new("."), &ui, interrupt, deadline, work)
+                        .await
                 }
                 Err(err) => Err(err),
             };
@@ -552,6 +594,10 @@ mod tests {
             CliError::ConfirmationNeeded("?".into()),
             CliError::NotATerminal,
             CliError::ValencyTomlExists,
+            CliError::WorkMismatch {
+                flag: uuid::Uuid::nil(),
+                hub: HubPointer::default(),
+            },
             CliError::TokenCannotSubmit,
             CliError::NotAttested,
             answers(AnswersSource::Stdin),

@@ -56,6 +56,10 @@ fn each_command_says_what_it_writes() {
             "With --questions, writes nothing. It reads Hub's lists, your account and your author book",
         ),
         (&["upgrade"], "writes it over this copy"),
+        (
+            &["submit"],
+            "With --work WORK_ID, a folder whose valency.toml has no [hub] table",
+        ),
         (&["skill"], "Writes nothing"),
         (&["skill", "install"], "Writes .agents/skills/valency"),
     ] {
