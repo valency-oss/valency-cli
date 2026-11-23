@@ -151,6 +151,11 @@ async fn with_dir_the_answers_file_resolves_from_here_and_valency_toml_lands_in_
         .unwrap();
 
     assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("then run valency submit works/ice-trends."),
+        "{stderr}"
+    );
     assert!(paper.join("valency.toml").exists());
     assert!(!repo.path().join("valency.toml").exists());
     assert!(repo.path().join("answers.json").exists());

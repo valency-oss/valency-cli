@@ -224,7 +224,13 @@ pub async fn init(
     if let Some(saved) = saved_answers {
         forget_saved_interview(ui, &saved);
     }
-    ui.say("Wrote valency.toml. Check it, then run valency submit.");
+    ui.say(&match &dir {
+        Some(dir) => format!(
+            "Wrote valency.toml. Check it, then run valency submit {}.",
+            dir.display()
+        ),
+        None => "Wrote valency.toml. Check it, then run valency submit.".to_owned(),
+    });
     if let (true, Some(install), Some(book)) = (interviewed, install_skill, &book) {
         offer_skill(ui, root, book, install);
     }

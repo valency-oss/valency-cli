@@ -112,11 +112,11 @@ Hub reads the title and abstract from the paper. Set them only when the research
 4. **Write the answers** in the format `valency init --help` gives, then run
    `valency init --answers <file> --json`. On the unattended path, run
    `valency init --answers <file> --yes --json`.
-5. **Dry run.** Run `valency submit --dry-run --json`, with the same `--work <id>` step 6 will
-   pass, when it passes one. Show the researcher which files are in the archive and which are left
-   out, and tell them `plan.message`, which says what `submit` would do with them. A file they want left out goes in `.hubignore`. If they asked only to prepare the
-   paper, stop here, and tell them `plan.message`. On the unattended path, check the list
-   yourself: build output, notes and data the paper doesn't need go in `.hubignore`.
+5. **Dry run.** Run `valency submit --dry-run --json`, with step 6's `--work <id>` if any. Show
+   the researcher the files in the archive and those left out, and tell them `plan.message`: what
+   `submit` would do. A file they want left out goes in `.hubignore`. If they asked only to prepare
+   the paper, stop here. Unattended, check the list yourself: build output, notes and data the
+   paper doesn't need go in `.hubignore`.
 6. **Submit.** Run `valency submit --json --wait 90s`, or `valency submit --json --wait 90s --yes`
    on the unattended path. When the researcher named the paper this is a new version of, add
    `--work <id>` with that paper's work id, here, in step 5 and on every retry, whatever `[hub]`
@@ -124,8 +124,8 @@ Hub reads the title and abstract from the paper. Set them only when the research
    elsewhere.
 7. **Hand over**, as below. `valency status --json` says where the paper stands at any time.
 
-In a repository with several papers, run each command from the root with the paper's folder as
-DIR, as in `valency submit works/ice-trends --json`; it acts as if run in that folder.
+With several papers in one repository, give the paper's folder as DIR from the root, as in
+`valency submit works/ice-trends --json`; the command runs as if started there.
 
 ## Stop points
 
