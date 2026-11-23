@@ -213,14 +213,17 @@ fn every_suppression_rule_turns_the_check_off() {
         let cli = Cli::try_parse_from([&["valency"], args].concat()).unwrap();
         UpdateCheck::decide(&cli, &|name| env.contains(&name), terminal).allowed
     };
-    assert!(gate(&["check"], &[], true), "a person at a terminal");
+    assert!(
+        gate(&["submit", "--dry-run"], &[], true),
+        "a person at a terminal"
+    );
     assert!(gate(&["init"], &[], true), "the interactive init");
     for env in ["VALENCY_NO_UPDATE_CHECK", "CI", "BUILD_NUMBER", "RUN_ID"] {
-        assert!(!gate(&["check"], &[env], true), "{env}");
+        assert!(!gate(&["submit", "--dry-run"], &[env], true), "{env}");
     }
-    assert!(!gate(&["check"], &[], false), "no terminal");
+    assert!(!gate(&["submit", "--dry-run"], &[], false), "no terminal");
     for args in [
-        &["check", "--json"][..],
+        &["submit", "--dry-run", "--json"][..],
         &["submit", "--yes"],
         &["init", "--answers", "answers.json"],
         &["skill"],

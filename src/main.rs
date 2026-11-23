@@ -6,10 +6,7 @@ mod commands;
 mod config;
 mod duration;
 mod exit;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "init, check and submit call the rest")
-)]
+#[cfg_attr(not(test), expect(dead_code, reason = "init and submit call the rest"))]
 mod hub;
 mod next;
 mod output;

@@ -10,7 +10,6 @@ use uuid::Uuid;
 use crate::answers::{Answers, HubPointer};
 use crate::archive::{self, Packed, Sha256};
 use crate::cli::CliError;
-use crate::commands::check::decimal_size;
 use crate::exit::Exit;
 use crate::hub::error::{ApiError, MatchRelationship};
 use crate::hub::{
@@ -21,6 +20,10 @@ use crate::next::{self, Next};
 use crate::output::outln;
 use crate::ui::Ui;
 use crate::valency_toml;
+
+pub mod dry_run;
+
+use dry_run::decimal_size;
 
 const PARSING: &str = "Hub is parsing your paper (usually 30 to 90 seconds)…";
 const CHECKING_UPLOAD: &str = "Checking whether Hub got the upload an earlier run started…";
@@ -338,24 +341,11 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
 
     async fn read(&self) -> Result<Remote, CliError> {
         let pointer = *self.pointer.borrow();
-        if let Some(id) = pointer.submission {
-            return match self.hub.submission(id).await {
-                Ok(status) => {
-                    *self.review_url.borrow_mut() = Some(status.review_url.clone());
-                    Ok(Remote::Submission(status))
-                }
-                Err(err) if not_found(&err) => Ok(Remote::Gone(Gone::Submission(id))),
-                Err(err) => Err(err.into()),
-            };
+        let remote = read(self.hub, pointer).await?;
+        if let Remote::Submission(status) = &remote {
+            *self.review_url.borrow_mut() = Some(status.review_url.clone());
         }
-        if let Some(id) = pointer.work {
-            return match self.hub.work(id).await {
-                Ok(work) => Ok(Remote::Work(work)),
-                Err(err) if not_found(&err) => Ok(Remote::Gone(Gone::Work(id))),
-                Err(err) => Err(err.into()),
-            };
-        }
-        Ok(Remote::Nothing)
+        Ok(remote)
     }
 
     async fn create(&self, target: Option<WorkId>, turns: &mut Turns) -> Result<(), CliError> {
@@ -630,6 +620,25 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
             review_url: self.review_url.borrow().clone(),
         }
     }
+}
+
+/// Where `[hub]` points, with GETs only.
+async fn read(hub: &impl HubApi, pointer: Pointer) -> Result<Remote, CliError> {
+    if let Some(id) = pointer.submission {
+        return match hub.submission(id).await {
+            Ok(status) => Ok(Remote::Submission(status)),
+            Err(err) if not_found(&err) => Ok(Remote::Gone(Gone::Submission(id))),
+            Err(err) => Err(err.into()),
+        };
+    }
+    if let Some(id) = pointer.work {
+        return match hub.work(id).await {
+            Ok(work) => Ok(Remote::Work(work)),
+            Err(err) if not_found(&err) => Ok(Remote::Gone(Gone::Work(id))),
+            Err(err) => Err(err.into()),
+        };
+    }
+    Ok(Remote::Nothing)
 }
 
 fn not_found(err: &HubError) -> bool {
