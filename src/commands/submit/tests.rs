@@ -473,16 +473,15 @@ async fn a_duplicate_of_another_work_leaves_the_pointer_to_this_one() {
 }
 
 #[tokio::test(start_paused = true)]
-/// A run that watched Hub parse finishes without asking: the wizard opens only after the parse.
-/// One that finds the submission already in review asks, since anyone could have edited it there.
-async fn a_resumed_run_asks_only_when_it_finds_the_submission_already_in_review() {
+/// Hub's wizard takes answers while the files are still parsing, so a resumed run asks whether it
+/// watched the parse or not: Hub doesn't say whether anyone used the wizard.
+async fn a_resumed_run_asks_before_finishing() {
     for resumed_at in [vec![Uploaded], vec![Processing], vec![]] {
         let state = resumed_at.first().copied().unwrap_or(ReadyToFinalize);
         let dir = folder(&submission_pointer());
-        let asks = resumed_at.is_empty();
         let replies = resumed_at.into_iter().chain([ReadyToFinalize, Finalized]);
         let hub = finishes(FakeHub::default()).submission_replies(states(replies));
-        let ui = Script::answering(if asks { vec![true] } else { vec![] });
+        let ui = Script::answering([true]);
 
         let outcome = run(&hub, &dir, &ui).await.unwrap();
 
@@ -503,8 +502,7 @@ async fn a_resumed_run_asks_only_when_it_finds_the_submission_already_in_review(
         );
         let question = "Submission 00000000 is waiting in review on Hub. Finish it with the \
                         answers in valency.toml? Edits made in the Hub wizard will be replaced.";
-        let expected: &[&str] = if asks { &[question] } else { &[] };
-        assert_eq!(*ui.asked.borrow(), expected, "{state:?}");
+        assert_eq!(*ui.asked.borrow(), [question], "{state:?}");
         assert!(calls_named(&hub, |c| matches!(c, Call::Create { .. })).is_empty());
     }
 }
@@ -601,7 +599,7 @@ async fn a_run_that_finds_it_finalized_or_failed_reports_it() {
                 "Hub couldn't process the submission (latex_no_root): {}",
                 failed.review_url
             ),
-            "Ask the researcher to fix the paper for what failure.code names, then run the same command again."
+            "Fix the paper for what failure.code names, then run the same command again."
                 .to_owned(),
         ]
     );
@@ -609,8 +607,8 @@ async fn a_run_that_finds_it_finalized_or_failed_reports_it() {
         outcome.json(),
         json!({ "status": "failed", "review_url": failed.review_url,
                 "failure": { "code": "latex_no_root", "disposition": "fix_and_resubmit" },
-                "next": "Ask the researcher to fix the paper for what failure.code names, then run the same command again.",
-                "retry": false, "who": "researcher" })
+                "next": "Fix the paper for what failure.code names, then run the same command again.",
+                "retry": false, "who": "agent" })
     );
 }
 
@@ -1043,9 +1041,9 @@ async fn an_older_version_of_its_own_paper_is_refused_with_what_the_next_run_doe
         .create_replies([Err(duplicate("own_work", None, Some(WORK)))])
         .work_replies([Ok(work(None))]);
 
-    let err = run(&hub, &dir, &Script::answering([true]))
-        .await
-        .unwrap_err();
+    let ui = Script::default();
+
+    let err = run(&hub, &dir, &ui).await.unwrap_err();
 
     assert_eq!(err.code(), "duplicate_file");
     assert!(
@@ -1053,6 +1051,13 @@ async fn an_older_version_of_its_own_paper_is_refused_with_what_the_next_run_doe
             .step
             .contains("the next run is refused the same way")
     );
+    assert!(ui.asked.borrow().is_empty(), "no new-version question");
+    let creates = hub
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, Call::Create { .. }))
+        .count();
+    assert_eq!(creates, 1);
     assert_eq!(
         pointer(&dir),
         HubPointer {

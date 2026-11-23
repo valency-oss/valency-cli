@@ -790,5 +790,14 @@ mod tests {
              (file_too_large)."
         );
         assert_eq!(err.next().who, next::Who::Researcher);
+        let just_over = CliError::Pack(PackError::FileTooLarge {
+            path: "fig.tif".into(),
+            size: 104_857_601,
+            limit: 104_857_600,
+        });
+        assert_eq!(
+            just_over.to_string(),
+            "fig.tif is 1 byte over Hub's limit of 104.9 MB per file (file_too_large)."
+        );
     }
 }

@@ -165,11 +165,7 @@ impl Status {
 
     fn next_step(&self) -> Option<next::Next> {
         match self {
-            Status::Failed(_, failure) => Some(next::for_failure_seen_by_status(
-                failure
-                    .as_ref()
-                    .map_or(Disposition::Unknown, |f| f.disposition),
-            )),
+            Status::Failed(_, failure) => Some(next::for_failure_seen_by_status(failure.as_ref())),
             _ => None,
         }
     }
@@ -463,7 +459,7 @@ mod tests {
         assert_eq!(failed["failure"]["code"], "latex_no_root");
         assert_eq!(
             (&failed["who"], &failed["retry"]),
-            (&json!("researcher"), &json!(false))
+            (&json!("agent"), &json!(false))
         );
         let next = failed["next"].as_str().unwrap();
         assert!(

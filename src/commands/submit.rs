@@ -256,9 +256,9 @@ struct Turns {
     stale_seen_at: Option<Instant>,
     confirmed_version: Option<WorkId>,
     continuing_shown: bool,
-    /// This run saw Hub still parsing. The wizard opens only once the parse is done, so nobody
-    /// can have edited the submission there except in the moments between two polls.
-    watched_parse: bool,
+    /// Hub's `own_work` refusal, kept while the folder it linked is read again: unless the files
+    /// are that paper's current version, it is the answer, and a new version would only repeat it.
+    own_work: Option<Box<ApiError>>,
 }
 
 impl<H: HubApi, U: Ui> Run<'_, H, U> {
@@ -275,16 +275,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                     None => self.read().await?,
                 },
             };
-            if matches!(&remote, Remote::Submission(s)
-                if matches!(s.state, SubmissionState::Uploaded | SubmissionState::Processing))
-            {
-                turns.watched_parse = true;
-            }
-            let step = next_step(
-                &remote,
-                &self.packed.sha256,
-                turns.ours || turns.watched_parse,
-            );
+            let step = next_step(&remote, &self.packed.sha256, turns.ours);
             if !matches!(step, Step::Wait(_) | Step::Discard(_)) {
                 self.ui.done_waiting();
             }
@@ -343,6 +334,10 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                     turns.ours = true;
                     self.finish(id, &mut turns).await?;
                 }
+                Step::ConfirmNewVersion { .. } if turns.own_work.is_some() => {
+                    let refused = turns.own_work.take().expect("checked");
+                    return Err(CliError::Hub(HubError::Api(refused)));
+                }
                 Step::ConfirmNewVersion { target, .. }
                     if turns.confirmed_version == Some(target) =>
                 {
@@ -395,7 +390,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
             Ok(created) => created,
             Err(HubError::Api(err)) if err.code == "duplicate_file" => {
                 turns.duplicates += 1;
-                return self.adopt_duplicate(err, target, turns.duplicates);
+                return self.adopt_duplicate(err, target, turns);
             }
             Err(err) => return Err(err.into()),
         };
@@ -432,8 +427,9 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
         &self,
         err: Box<ApiError>,
         target: Option<WorkId>,
-        seen: u8,
+        turns: &mut Turns,
     ) -> Result<(), CliError> {
+        let seen = turns.duplicates;
         let refused = |err| Err(CliError::Hub(HubError::Api(err)));
         let Some(found) = err.duplicate.clone() else {
             return refused(err);
@@ -463,14 +459,16 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
             (MatchRelationship::OwnWork, _, Some((work, title)))
                 if seen == 1 && current.work.is_none() =>
             {
+                self.set_pointer(Pointer {
+                    submission: None,
+                    work: Some(work),
+                })?;
+                turns.own_work = Some(err);
                 self.ui.say(&format!(
                     "These files are already on Hub in your paper \"{title}\"; this folder is now \
                      linked to it."
                 ));
-                self.set_pointer(Pointer {
-                    submission: None,
-                    work: Some(work),
-                })
+                Ok(())
             }
             _ => refused(err),
         }
@@ -712,11 +710,7 @@ impl Outcome {
     fn next(&self) -> Option<Next> {
         match self {
             Outcome::Finalized { .. } | Outcome::Unchanged { .. } => None,
-            Outcome::Failed { failure, .. } => Some(next::for_failure(
-                failure
-                    .as_ref()
-                    .map_or(Disposition::Unknown, |f| f.disposition),
-            )),
+            Outcome::Failed { failure, .. } => Some(next::for_failure(failure.as_ref())),
             Outcome::Stopped {
                 why: Stop::RateLimited,
                 ..

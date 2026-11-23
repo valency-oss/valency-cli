@@ -151,13 +151,24 @@ impl fmt::Display for PackError {
             PackError::IgnoreFile { message } => {
                 write!(f, "cannot use an ignore file: {message}")
             }
-            PackError::FileTooLarge { path, size, limit } => write!(
-                f,
-                "{} is {}, over Hub's limit of {} per file",
-                path.display(),
-                decimal_size(*size),
-                decimal_size(*limit)
-            ),
+            PackError::FileTooLarge { path, size, limit } => {
+                let (size_shown, limit_shown) = (decimal_size(*size), decimal_size(*limit));
+                if size_shown == limit_shown {
+                    let over = size - limit;
+                    let unit = if over == 1 { "byte" } else { "bytes" };
+                    write!(
+                        f,
+                        "{} is {over} {unit} over Hub's limit of {limit_shown} per file",
+                        path.display()
+                    )
+                } else {
+                    write!(
+                        f,
+                        "{} is {size_shown}, over Hub's limit of {limit_shown} per file",
+                        path.display()
+                    )
+                }
+            }
             PackError::ArchiveTooLarge { limit } => {
                 write!(
                     f,

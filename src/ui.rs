@@ -90,9 +90,10 @@ impl Terminal {
     pub fn new(yes: bool) -> Self {
         let stderr = std::io::stderr().is_terminal();
         let spinner = stderr.then(|| {
-            let bar = ProgressBar::with_draw_target(None, ProgressDrawTarget::stderr());
+            let narrow = Box::new(NarrowStderr(console::Term::stderr()));
+            let bar = ProgressBar::with_draw_target(None, ProgressDrawTarget::term_like(narrow));
             bar.set_style(
-                ProgressStyle::with_template("{spinner} {msg}").expect("a valid template"),
+                ProgressStyle::with_template("{spinner} {wide_msg}").expect("a valid template"),
             );
             bar
         });
@@ -106,21 +107,61 @@ impl Terminal {
     }
 }
 
-/// Keeps the spinner on one line with room for the `^C` a terminal echoes at Ctrl-C. A full-width
-/// line would push the echo onto a line of its own, and clearing the spinner would clear that line
-/// instead, leaving the spinner behind.
-fn fit_spinner_line(line: &str, width: Option<usize>) -> String {
-    // The spinner and its space, the echoed `^C`, and one column spare.
-    const AROUND: usize = 2 + 2 + 1;
-    let Some(room) = width.map(|w| w.saturating_sub(AROUND)) else {
-        return line.to_owned();
-    };
-    if line.chars().count() <= room {
-        return line.to_owned();
+/// Stderr, reported narrower than it is. With `{wide_msg}`, indicatif cuts the message to fit
+/// and pads the one line out to the width its target gives, which leaves the cursor at the
+/// right margin; a full-width line pushes the `^C` a
+/// terminal echoes at Ctrl-C onto a line of its own, and clearing the spinner then clears that
+/// line instead. The spare columns keep the echo on the spinner's line, so both clear together.
+#[derive(Debug)]
+struct NarrowStderr(console::Term);
+
+/// `^C`, and one column more.
+const SPARE_COLUMNS: u16 = 3;
+
+fn narrowed(columns: u16) -> u16 {
+    columns.saturating_sub(SPARE_COLUMNS).max(1)
+}
+
+impl indicatif::TermLike for NarrowStderr {
+    fn width(&self) -> u16 {
+        narrowed(self.0.size().1)
     }
-    let mut fitted: String = line.chars().take(room.saturating_sub(1)).collect();
-    fitted.push('…');
-    fitted
+
+    fn height(&self) -> u16 {
+        self.0.size().0
+    }
+
+    fn move_cursor_up(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_up(n)
+    }
+
+    fn move_cursor_down(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_down(n)
+    }
+
+    fn move_cursor_right(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_right(n)
+    }
+
+    fn move_cursor_left(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_left(n)
+    }
+
+    fn write_line(&self, s: &str) -> std::io::Result<()> {
+        self.0.write_line(s)
+    }
+
+    fn write_str(&self, s: &str) -> std::io::Result<()> {
+        self.0.write_str(s)
+    }
+
+    fn clear_line(&self) -> std::io::Result<()> {
+        self.0.clear_line()
+    }
+
+    fn flush(&self) -> std::io::Result<()> {
+        self.0.flush()
+    }
 }
 
 impl Ui for Terminal {
@@ -141,10 +182,7 @@ impl Ui for Terminal {
         match &self.spinner {
             Some(bar) => {
                 bar.reset();
-                let width = console::Term::stderr()
-                    .size_checked()
-                    .map(|(_, cols)| usize::from(cols));
-                bar.set_message(fit_spinner_line(line, width));
+                bar.set_message(line.to_owned());
                 bar.enable_steady_tick(Duration::from_millis(120));
             }
             None => errln!("{line}"),
@@ -539,7 +577,7 @@ pub mod fake {
 
 #[cfg(test)]
 mod tests {
-    use super::{fit_spinner_line, is_yes};
+    use super::{SPARE_COLUMNS, is_yes, narrowed};
 
     #[test]
     fn only_y_or_yes_is_yes() {
@@ -552,18 +590,14 @@ mod tests {
     }
 
     #[test]
-    fn the_spinner_line_leaves_room_for_the_ctrl_c_echo() {
-        let line = "Hub is parsing your paper (usually 30 to 90 seconds)…";
-        for width in [20, 40, 56, 57, 58, 80] {
-            let fitted = fit_spinner_line(line, Some(width));
-            let used = 2 + fitted.chars().count() + 2;
-            assert!(used < width, "{width}: {used} columns, {fitted:?}");
-            if fitted != line {
-                assert!(fitted.ends_with('…'), "{fitted:?}");
-            }
+    fn the_spinner_draws_short_of_the_margin_to_leave_room_for_ctrl_c() {
+        for columns in [40_u16, 80, 200] {
+            assert_eq!(narrowed(columns) + SPARE_COLUMNS, columns);
+            assert!(
+                narrowed(columns) + 2 < columns,
+                "^C fits after a padded line"
+            );
         }
-        assert_eq!(fit_spinner_line(line, Some(200)), line);
-        assert_eq!(fit_spinner_line(line, None), line);
-        assert_eq!(fit_spinner_line(line, Some(3)), "…");
+        assert_eq!(narrowed(2), 1);
     }
 }

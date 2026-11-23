@@ -133,10 +133,9 @@ impl Plan {
                 review_url,
             } => format!(
                 "Would continue submission {submission}, with the files an earlier run uploaded: \
-                 wait for Hub to parse them, then finish it with the answers in valency.toml. If \
-                 Hub has finished before submit looks, it asks first, since the submission could \
-                 have been edited in the Hub wizard. Files changed since aren't sent. See it on \
-                 Hub: {review_url}"
+                 wait for Hub to parse them, then ask before finishing it with the answers in \
+                 valency.toml, replacing edits made in the Hub wizard. Files changed since aren't \
+                 sent. See it on Hub: {review_url}"
             ),
             Plan::FinishInReview {
                 submission,

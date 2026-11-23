@@ -21,7 +21,7 @@ members = ["xtask"]
 clap = { version = "4.6", features = ["derive"] }
 flate2 = "1.1"
 ignore = "0.4"
-console = { version = "0.16", default-features = false }
+console = { version = "0.16", default-features = false, features = ["std"] }
 indicatif = "0.18"
 jiff = { version = "1", default-features = false, features = ["serde", "std"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "system-proxy", "json", "multipart"] }
