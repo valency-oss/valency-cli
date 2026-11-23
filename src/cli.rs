@@ -92,11 +92,11 @@ removed from Hub stops it (work_removed): --work never sends a new paper.
 In CI or a script, run submit --yes --json --wait DURATION. The README's Automation and CI
 section shows a full job.
 
-With --json, status is finalized, unchanged, failed or incomplete. Failed and incomplete
-results carry next, retry and who beside status. unchanged has linked: true when Hub already
-had these files as one of your papers and this run linked the folder to it (exit 0). With --dry-run, status is ready, and plan
-gives the action submit would take, whether it may ask a question first, and a
-message.
+With --json, status is finalized, unchanged, failed or incomplete. Failed and incomplete results
+carry next, retry and who beside status. unchanged has linked: true when Hub already had these
+files as one of your papers and this run linked the folder to it (exit 0). With --dry-run,
+status is ready, and plan gives the action submit would take, whether it may ask a question
+first, and a message.
 
 Exit 2: submit needs a yes, with no terminal and no --yes (confirmation_needed). The question
 is the error's message. Also when --work names another paper than valency.toml's [hub] table,

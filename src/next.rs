@@ -338,7 +338,9 @@ pub fn for_duplicate(relationship: crate::hub::error::MatchRelationship) -> Next
 /// A `fix_and_resubmit` failure whose fix needs the researcher: another export of their file,
 /// a shorter paper, a change to the paper's own source, or one of their answers. The rest are
 /// mechanical, such as converting figures or naming the root file, and an agent can do them, as
-/// it can for a code this CLI doesn't know yet.
+/// it can for a code this CLI doesn't know yet. The names are Hub's `FailureCode` values
+/// (`DISPOSITION_BY_FAILURE_CODE` in valency-hub's `pipeline_contracts`), which the vendored
+/// contract doesn't list; Hub carrying who fixes a failure on the wire would replace this list.
 fn fix_needs_researcher(code: &str) -> bool {
     code.starts_with("consistency_")
         || matches!(

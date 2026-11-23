@@ -90,8 +90,9 @@ impl Terminal {
     pub fn new(yes: bool) -> Self {
         let stderr = std::io::stderr().is_terminal();
         let spinner = stderr.then(|| {
-            let narrow = Box::new(NarrowStderr(console::Term::stderr()));
-            let bar = ProgressBar::with_draw_target(None, ProgressDrawTarget::term_like(narrow));
+            let narrow = Box::new(NarrowStderr(console::Term::buffered_stderr()));
+            let target = ProgressDrawTarget::term_like_with_hz(narrow, 20);
+            let bar = ProgressBar::with_draw_target(None, target);
             bar.set_style(
                 ProgressStyle::with_template("{spinner} {wide_msg}").expect("a valid template"),
             );
