@@ -55,8 +55,8 @@ folder to your `PATH`. Open a new terminal, then run `valency --version`.
 
 The shell installer checks the download against the SHA-256 recorded in the release, but only when
 `sha256sum` is installed; without it, the installer says it skipped the check. The PowerShell
-installer does not check. Every platform archive has a GitHub artifact attestation. To check an
-archive you downloaded:
+installer does not check. Platform archives have a GitHub artifact attestation, except in releases
+made while the repository was private, which have none. To check an archive you downloaded:
 
 ```sh
 gh attestation verify valency-x86_64-pc-windows-msvc.zip --repo valency-oss/valency-cli
