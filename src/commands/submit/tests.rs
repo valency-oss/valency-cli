@@ -473,13 +473,16 @@ async fn a_duplicate_of_another_work_leaves_the_pointer_to_this_one() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_run_resumed_during_the_parse_asks_before_finishing() {
+/// A run that watched Hub parse finishes without asking: the wizard opens only after the parse.
+/// One that finds the submission already in review asks, since anyone could have edited it there.
+async fn a_resumed_run_asks_only_when_it_finds_the_submission_already_in_review() {
     for resumed_at in [vec![Uploaded], vec![Processing], vec![]] {
         let state = resumed_at.first().copied().unwrap_or(ReadyToFinalize);
         let dir = folder(&submission_pointer());
+        let asks = resumed_at.is_empty();
         let replies = resumed_at.into_iter().chain([ReadyToFinalize, Finalized]);
         let hub = finishes(FakeHub::default()).submission_replies(states(replies));
-        let ui = Script::answering([true]);
+        let ui = Script::answering(if asks { vec![true] } else { vec![] });
 
         let outcome = run(&hub, &dir, &ui).await.unwrap();
 
@@ -498,14 +501,10 @@ async fn a_run_resumed_during_the_parse_asks_before_finishing() {
             1,
             "{state:?}"
         );
-        assert_eq!(
-            *ui.asked.borrow(),
-            [
-                "Submission 00000000 is waiting in review on Hub. Finish it with the answers in \
-                 valency.toml? Edits made in the Hub wizard will be replaced."
-            ],
-            "{state:?}"
-        );
+        let question = "Submission 00000000 is waiting in review on Hub. Finish it with the \
+                        answers in valency.toml? Edits made in the Hub wizard will be replaced.";
+        let expected: &[&str] = if asks { &[question] } else { &[] };
+        assert_eq!(*ui.asked.borrow(), expected, "{state:?}");
         assert!(calls_named(&hub, |c| matches!(c, Call::Create { .. })).is_empty());
     }
 }
@@ -602,7 +601,7 @@ async fn a_run_that_finds_it_finalized_or_failed_reports_it() {
                 "Hub couldn't process the submission (latex_no_root): {}",
                 failed.review_url
             ),
-            "Fix the paper for what failure.code names, then run the same command again."
+            "Ask the researcher to fix the paper for what failure.code names, then run the same command again."
                 .to_owned(),
         ]
     );
@@ -610,8 +609,8 @@ async fn a_run_that_finds_it_finalized_or_failed_reports_it() {
         outcome.json(),
         json!({ "status": "failed", "review_url": failed.review_url,
                 "failure": { "code": "latex_no_root", "disposition": "fix_and_resubmit" },
-                "next": "Fix the paper for what failure.code names, then run the same command again.",
-                "retry": false, "who": "agent" })
+                "next": "Ask the researcher to fix the paper for what failure.code names, then run the same command again.",
+                "retry": false, "who": "researcher" })
     );
 }
 
@@ -1011,15 +1010,22 @@ async fn a_duplicate_of_the_current_version_is_unchanged() {
 }
 
 #[tokio::test]
-async fn a_duplicate_of_an_older_version_or_someone_elses_work_stops() {
+async fn a_folder_matching_its_own_paper_is_linked_and_read_again() {
     let dir = folder("");
     let hub = FakeHub::default()
         .check_replies([Ok(())])
-        .create_replies([Err(duplicate("own_work", None, Some(WORK)))]);
+        .create_replies([Err(duplicate("own_work", None, Some(WORK)))])
+        .work_replies([Ok(work(Some(sha(&dir))))]);
+    let ui = Script::default();
 
-    let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
+    let outcome = run(&hub, &dir, &ui).await.unwrap();
 
-    assert_eq!(err.code(), "duplicate_file");
+    assert!(matches!(outcome, Outcome::Unchanged { .. }), "{outcome:?}");
+    assert_eq!(
+        ui.lines.borrow()[0],
+        "These files are already on Hub in your paper \"Ocean heat uptake since 2005\"; this \
+         folder is now linked to it."
+    );
     assert_eq!(
         pointer(&dir),
         HubPointer {
@@ -1027,7 +1033,37 @@ async fn a_duplicate_of_an_older_version_or_someone_elses_work_stops() {
             work: Some(WORK.0)
         }
     );
+}
 
+#[tokio::test]
+async fn an_older_version_of_its_own_paper_is_refused_with_what_the_next_run_does() {
+    let dir = folder("");
+    let hub = FakeHub::default()
+        .check_replies([Ok(())])
+        .create_replies([Err(duplicate("own_work", None, Some(WORK)))])
+        .work_replies([Ok(work(None))]);
+
+    let err = run(&hub, &dir, &Script::answering([true]))
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.code(), "duplicate_file");
+    assert!(
+        err.next()
+            .step
+            .contains("the next run is refused the same way")
+    );
+    assert_eq!(
+        pointer(&dir),
+        HubPointer {
+            submission: None,
+            work: Some(WORK.0)
+        }
+    );
+}
+
+#[tokio::test]
+async fn someone_elses_work_stops_and_links_nothing() {
     let dir = folder("");
     let hub = FakeHub::default()
         .check_replies([Ok(())])
@@ -1355,7 +1391,7 @@ async fn an_unsafe_archive_names_each_path_and_why() {
     assert_eq!(err.code(), "archive_unsafe");
     assert_eq!(
         err.to_string(),
-        "Hub can't take some files in this archive. (archive_unsafe)\n  \
+        "Hub can't take some files in this archive (archive_unsafe).\n  \
          reason: duplicate_path\n  figs/a.png\n  Figs/a.png"
     );
     assert_eq!(

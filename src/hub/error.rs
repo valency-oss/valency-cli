@@ -118,6 +118,10 @@ impl HubError {
             {
                 next::COAUTHOR_EMAILS
             }
+            HubError::Api(err) if err.code == "duplicate_file" => match &err.duplicate {
+                Some(found) => next::for_duplicate(found.relationship),
+                None => next::for_code(self.code(), self.status()),
+            },
             _ => next::for_code(self.code(), self.status()),
         }
     }
@@ -140,7 +144,15 @@ impl HubError {
                 }
                 json!({ "error": body })
             }
-            HubError::Api(err) | HubError::Unauthorized(err) | HubError::UpgradeRequired(err) => {
+            HubError::Unauthorized(err) => {
+                // The same sentence stderr prints; Hub's code stays.
+                let mut body = err.body.clone();
+                if let Some(body) = body.as_object_mut() {
+                    body.insert("message".into(), self.to_string().into());
+                }
+                json!({ "error": body })
+            }
+            HubError::Api(err) | HubError::UpgradeRequired(err) => {
                 json!({ "error": err.body })
             }
             HubError::Unsendable(errors) => json!({ "error": {
@@ -203,7 +215,7 @@ impl fmt::Display for HubError {
                 if err.code == "token_permission" {
                     write!(f, "VALENCY_TOKEN can't do that (token_permission).")?;
                 } else {
-                    write!(f, "{} ({})", err.message, err.code)?;
+                    write!(f, "{}", coded(&err.message, &err.code))?;
                 }
                 if let Some(reason) = &err.reason {
                     write!(f, "\n  reason: {reason}")?;
@@ -255,9 +267,19 @@ impl fmt::Display for HubError {
     }
 }
 
+/// The one form for a message and its code: the code goes before the closing full stop, as in
+/// "Hub didn't accept VALENCY_TOKEN (cli_token_invalid)." A message with no stop gets one.
+pub(crate) fn coded(message: &str, code: &str) -> String {
+    let message = message.trim_end();
+    match message.char_indices().last() {
+        Some((i, stop @ ('.' | '!' | '?'))) => format!("{} ({code}){stop}", &message[..i]),
+        _ => format!("{message} ({code})."),
+    }
+}
+
 fn write_field_errors(f: &mut fmt::Formatter<'_>, errors: &[FieldError]) -> fmt::Result {
     for err in errors {
-        write!(f, "\n  {}: {} ({})", err.path, err.message, err.code)?;
+        write!(f, "\n  {}: {}", err.path, coded(&err.message, &err.code))?;
     }
     Ok(())
 }
@@ -372,6 +394,16 @@ fn in_words(wait: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_code_goes_before_the_closing_stop() {
+        assert_eq!(coded("Hub says no.", "x"), "Hub says no (x).");
+        assert_eq!(coded("Really? ", "x"), "Really (x)?");
+        assert_eq!(
+            coded("valency.toml:2:3: bad", "x"),
+            "valency.toml:2:3: bad (x)."
+        );
+    }
 
     #[test]
     fn missing_coauthor_emails_alone_are_the_researchers_to_give() {

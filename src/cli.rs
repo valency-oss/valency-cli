@@ -12,6 +12,7 @@ use crate::authors_book::AuthorsBook;
 use crate::commands;
 use crate::commands::init::{AnswersError, AnswersSource};
 use crate::exit::Exit;
+use crate::hub::error::coded;
 use crate::hub::{Hub, HubError, UploadError, WorkId};
 use crate::next::{self, Next};
 use crate::output::{errln, outln};
@@ -406,7 +407,7 @@ impl CliError {
 impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CliError::Pack(err) => err.fmt(f),
+            CliError::Pack(err) => f.write_str(&coded(&err.to_string(), err.code())),
             CliError::TokenMissing => write!(f, "VALENCY_TOKEN isn't set (cli_token_missing)."),
             CliError::TokenMalformed => write!(
                 f,
@@ -424,7 +425,7 @@ impl fmt::Display for CliError {
                 f,
                 "There's no valency.toml in this folder (valency_toml_missing)."
             ),
-            CliError::ValencyToml(err) => write!(f, "{err} ({})", self.code()),
+            CliError::ValencyToml(err) => f.write_str(&coded(&err.to_string(), self.code())),
             CliError::TomlWrite { path, source } => write!(
                 f,
                 "Couldn't update {} (valency_toml_unwritable): {source}",
@@ -476,7 +477,7 @@ impl fmt::Display for CliError {
                 "valency.toml needs the attestation (not_attested), so it wasn't written."
             ),
             CliError::Answers(err) => err.fmt(f),
-            CliError::Prompt(err) => write!(f, "{err} ({})", self.code()),
+            CliError::Prompt(err) => f.write_str(&coded(&err.to_string(), self.code())),
             CliError::Update(err) => err.fmt(f),
             CliError::SkillInstall { path, source } => write!(
                 f,
@@ -774,5 +775,20 @@ mod tests {
         ] {
             assert_ne!(next::for_code(code, None), next::UNKNOWN, "{code}");
         }
+    }
+
+    #[test]
+    fn a_file_too_large_reads_in_sizes_and_is_the_researchers_call() {
+        let err = CliError::Pack(PackError::FileTooLarge {
+            path: "data/simulation.h5".into(),
+            size: 110_100_480,
+            limit: 104_857_600,
+        });
+        assert_eq!(
+            err.to_string(),
+            "data/simulation.h5 is 110.1 MB, over Hub's limit of 104.9 MB per file \
+             (file_too_large)."
+        );
+        assert_eq!(err.next().who, next::Who::Researcher);
     }
 }

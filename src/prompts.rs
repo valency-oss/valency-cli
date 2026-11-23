@@ -23,11 +23,13 @@ fn tags(typed: &str) -> impl Iterator<Item = &str> {
     typed.split(',').map(str::trim).filter(|k| !k.is_empty())
 }
 
+/// `new_version`: `[hub]` names a paper already on Hub. Only a new version has version notes.
 pub fn ask_all(
     ui: &impl Ui,
     reference: &Reference,
     draft: Draft,
     user: &User,
+    new_version: bool,
 ) -> Result<Answers, CliError> {
     let license = license(ui, reference)?;
     let related = published_elsewhere(ui)?;
@@ -36,7 +38,11 @@ pub fn ask_all(
     let ai = ai(ui, reference)?;
     let ancillary = ancillary(ui)?;
     let authors = authors(ui, draft, user)?;
-    let version_notes = version_notes(ui)?;
+    let version_notes = if new_version {
+        version_notes(ui)?
+    } else {
+        None
+    };
     while !ui.yes_no(
         ATTESTATION,
         "Required to submit. This confirmation is recorded with your submission.",
@@ -794,7 +800,7 @@ mod tests {
         ]);
         let draft = draft_with(&[("Ada Lovelace", None), ("Charles Babbage", None)]);
 
-        let answers = ask_all(&ui, &two_fields(), draft, &fake::whoami(true).user).unwrap();
+        let answers = ask_all(&ui, &two_fields(), draft, &fake::whoami(true).user, true).unwrap();
 
         assert_eq!(
             ui.transcript(),
@@ -909,7 +915,14 @@ mod tests {
         ]);
         let draft = merge(None, &fake::whoami(true).user, &[]);
 
-        let err = ask_all(&ui, &fake::reference(), draft, &fake::whoami(true).user).unwrap_err();
+        let err = ask_all(
+            &ui,
+            &fake::reference(),
+            draft,
+            &fake::whoami(true).user,
+            true,
+        )
+        .unwrap_err();
 
         assert!(matches!(err, CliError::NotAttested), "{err:?}");
     }
@@ -1155,7 +1168,14 @@ mod tests {
     fn a_cancelled_prompt_stops_the_interview() {
         let ui = Script::new([("License", Cancel)]);
         let draft = merge(None, &fake::whoami(true).user, &[]);
-        let err = ask_all(&ui, &fake::reference(), draft, &fake::whoami(true).user).unwrap_err();
+        let err = ask_all(
+            &ui,
+            &fake::reference(),
+            draft,
+            &fake::whoami(true).user,
+            true,
+        )
+        .unwrap_err();
         assert!(
             matches!(err, CliError::Prompt(PromptError::Cancelled)),
             "{err:?}"

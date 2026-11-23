@@ -208,14 +208,14 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
             false,
         ),
 
-        "file_too_large" => agent(
-            "List the file in .hubignore if the paper doesn't need it, then run the same command \
-             again.",
+        "file_too_large" => researcher(
+            "Ask the researcher whether the paper needs the file. If it doesn't, list it in \
+             .hubignore, then run the same command again.",
             false,
         ),
-        "archive_too_large" => agent(
-            "List large files the paper doesn't need in .hubignore, then run the same command \
-             again.",
+        "archive_too_large" => researcher(
+            "Ask the researcher which large files the paper doesn't need, list them in .hubignore, \
+             then run the same command again.",
             false,
         ),
         "too_many_files" => agent(
@@ -303,6 +303,31 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
     }
 }
 
+/// What the next run does with the same archive, by what Hub's `duplicate_file` matched.
+pub fn for_duplicate(relationship: crate::hub::error::MatchRelationship) -> Next {
+    use crate::hub::error::MatchRelationship as M;
+    match relationship {
+        M::OwnSubmission => researcher(
+            "One of your submissions on Hub already has these files (--json names it in \
+             `match`). Finish or discard it on Hub; until then, Hub refuses the same files \
+             again.",
+            false,
+        ),
+        M::SameAsCurrentVersion => agent(
+            "Nothing changed since the version on Hub (--json names it in `match`), so there is \
+             nothing to send.",
+            false,
+        ),
+        M::OwnWork => researcher(
+            "These files match an earlier version of your paper named in `match`, so Hub won't \
+             take them as a new version: the next run is refused the same way. Change the paper \
+             first, then run the same command again.",
+            false,
+        ),
+        M::OtherWork | M::Unknown => for_code("duplicate_file", None),
+    }
+}
+
 /// `status` only reads: the way forward is `submit`, whose first run clears the failed
 /// submission from `[hub]` and whose next sends the folder again.
 pub fn for_failure_seen_by_status(disposition: crate::hub::Disposition) -> Next {
@@ -313,9 +338,10 @@ pub fn for_failure_seen_by_status(disposition: crate::hub::Disposition) -> Next 
              then run valency submit again to send the folder.",
             false,
         ),
-        Disposition::FixAndResubmit => agent(
-            "Fix the paper for what failure.code names, then run valency submit to clear the \
-             failure from valency.toml, and valency submit again to send the folder.",
+        Disposition::FixAndResubmit => researcher(
+            "Ask the researcher to fix the paper for what failure.code names, then run valency \
+             submit to clear the failure from valency.toml, and valency submit again to send the \
+             folder.",
             false,
         ),
         other => for_failure(other),
@@ -326,8 +352,9 @@ pub fn for_failure(disposition: crate::hub::Disposition) -> Next {
     use crate::hub::Disposition;
     match disposition {
         Disposition::Retry => agent(AGAIN, true),
-        Disposition::FixAndResubmit => agent(
-            "Fix the paper for what failure.code names, then run the same command again.",
+        Disposition::FixAndResubmit => researcher(
+            "Ask the researcher to fix the paper for what failure.code names, then run the same \
+             command again.",
             false,
         ),
         Disposition::Rejected => researcher(

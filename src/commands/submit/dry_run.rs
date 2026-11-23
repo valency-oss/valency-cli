@@ -133,9 +133,10 @@ impl Plan {
                 review_url,
             } => format!(
                 "Would continue submission {submission}, with the files an earlier run uploaded: \
-                 wait for Hub to parse them, then ask before finishing it with the answers in \
-                 valency.toml, replacing edits made in the Hub wizard. Files changed since aren't \
-                 sent. See it on Hub: {review_url}"
+                 wait for Hub to parse them, then finish it with the answers in valency.toml. If \
+                 Hub has finished before submit looks, it asks first, since the submission could \
+                 have been edited in the Hub wizard. Files changed since aren't sent. See it on \
+                 Hub: {review_url}"
             ),
             Plan::FinishInReview {
                 submission,
@@ -260,19 +261,7 @@ fn ready_json(packed: &Packed) -> Value {
     }})
 }
 
-pub(crate) fn decimal_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    if bytes < 1000 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64 / 1000.0;
-    let mut unit = 0;
-    while value >= 999.95 && unit + 1 < UNITS.len() {
-        value /= 1000.0;
-        unit += 1;
-    }
-    format!("{value:.1} {}", UNITS[unit])
-}
+pub(crate) use crate::archive::decimal_size;
 
 #[cfg(test)]
 mod tests {
@@ -559,9 +548,9 @@ mod tests {
         assert_eq!(Exit::from(&err), Exit::Error);
         assert_eq!(
             err.to_string(),
-            "Some answers need fixing. (answers_invalid)\n\
-             \x20 authors[1].email: Co-authors need an email. (missing)\n\
-             \x20 license: Hub has no license CC-BY-9. (license_unknown)"
+            "Some answers need fixing (answers_invalid).\n\
+             \x20 authors[1].email: Co-authors need an email (missing).\n\
+             \x20 license: Hub has no license CC-BY-9 (license_unknown)."
         );
     }
 
@@ -614,7 +603,7 @@ mod tests {
         assert_eq!(Exit::from(&err), Exit::Error);
         let message = err.to_string();
         assert!(message.contains("valency.toml:2:"), "{message}");
-        assert!(message.ends_with("(valency_toml_invalid)"), "{message}");
+        assert!(message.ends_with("(valency_toml_invalid)."), "{message}");
         assert!(hub.calls().is_empty());
     }
 

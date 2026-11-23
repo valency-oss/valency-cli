@@ -106,6 +106,23 @@ impl Terminal {
     }
 }
 
+/// Keeps the spinner on one line with room for the `^C` a terminal echoes at Ctrl-C. A full-width
+/// line would push the echo onto a line of its own, and clearing the spinner would clear that line
+/// instead, leaving the spinner behind.
+fn fit_spinner_line(line: &str, width: Option<usize>) -> String {
+    // The spinner and its space, the echoed `^C`, and one column spare.
+    const AROUND: usize = 2 + 2 + 1;
+    let Some(room) = width.map(|w| w.saturating_sub(AROUND)) else {
+        return line.to_owned();
+    };
+    if line.chars().count() <= room {
+        return line.to_owned();
+    }
+    let mut fitted: String = line.chars().take(room.saturating_sub(1)).collect();
+    fitted.push('…');
+    fitted
+}
+
 impl Ui for Terminal {
     fn say(&self, line: &str) {
         self.done_waiting();
@@ -124,7 +141,10 @@ impl Ui for Terminal {
         match &self.spinner {
             Some(bar) => {
                 bar.reset();
-                bar.set_message(line.to_owned());
+                let width = console::Term::stderr()
+                    .size_checked()
+                    .map(|(_, cols)| usize::from(cols));
+                bar.set_message(fit_spinner_line(line, width));
                 bar.enable_steady_tick(Duration::from_millis(120));
             }
             None => errln!("{line}"),
@@ -519,7 +539,7 @@ pub mod fake {
 
 #[cfg(test)]
 mod tests {
-    use super::is_yes;
+    use super::{fit_spinner_line, is_yes};
 
     #[test]
     fn only_y_or_yes_is_yes() {
@@ -529,5 +549,21 @@ mod tests {
         for no in ["", "\n", "n", "no", "yep", "sure"] {
             assert!(!is_yes(no), "{no:?}");
         }
+    }
+
+    #[test]
+    fn the_spinner_line_leaves_room_for_the_ctrl_c_echo() {
+        let line = "Hub is parsing your paper (usually 30 to 90 seconds)…";
+        for width in [20, 40, 56, 57, 58, 80] {
+            let fitted = fit_spinner_line(line, Some(width));
+            let used = 2 + fitted.chars().count() + 2;
+            assert!(used < width, "{width}: {used} columns, {fitted:?}");
+            if fitted != line {
+                assert!(fitted.ends_with('…'), "{fitted:?}");
+            }
+        }
+        assert_eq!(fit_spinner_line(line, Some(200)), line);
+        assert_eq!(fit_spinner_line(line, None), line);
+        assert_eq!(fit_spinner_line(line, Some(3)), "…");
     }
 }

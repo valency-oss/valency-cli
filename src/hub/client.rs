@@ -545,8 +545,8 @@ mod tests {
         assert_eq!(err.json()["error"]["who"], "researcher");
         assert_eq!(
             err.to_string(),
-            "Some answers need fixing. Each error names the field. (answers_invalid)\n  \
-             authors[1].email: Co-authors need an email. (missing)"
+            "Some answers need fixing. Each error names the field (answers_invalid).\n  \
+             authors[1].email: Co-authors need an email (missing)."
         );
     }
 
@@ -564,7 +564,8 @@ mod tests {
             err.to_string(),
             "Hub didn't accept VALENCY_TOKEN (cli_token_invalid)."
         );
-        assert_eq!(err.json()["error"]["message"], body["error"]["message"]);
+        assert_eq!(err.json()["error"]["message"], err.to_string());
+        assert_eq!(err.json()["error"]["code"], "cli_token_invalid");
         assert_eq!(err.json()["error"]["who"], "researcher");
     }
 
@@ -783,8 +784,8 @@ mod tests {
         );
         assert_eq!(
             err.to_string(),
-            "This account has made the most submissions Hub takes in a day. \
-             (submission_cap_reached) Hub takes 1000 new submissions per account in 24 hours. \
+            "This account has made the most submissions Hub takes in a day \
+             (submission_cap_reached). Hub takes 1000 new submissions per account in 24 hours. \
              Submit again in 5 hours."
         );
         let json = err.json();

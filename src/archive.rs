@@ -153,11 +153,17 @@ impl fmt::Display for PackError {
             }
             PackError::FileTooLarge { path, size, limit } => write!(
                 f,
-                "{} is {size} bytes, over Hub's limit of {limit} bytes per file",
-                path.display()
+                "{} is {}, over Hub's limit of {} per file",
+                path.display(),
+                decimal_size(*size),
+                decimal_size(*limit)
             ),
             PackError::ArchiveTooLarge { limit } => {
-                write!(f, "the archive is over Hub's limit of {limit} bytes")
+                write!(
+                    f,
+                    "the archive is over Hub's limit of {}",
+                    decimal_size(*limit)
+                )
             }
             PackError::TooManyFiles { kind, limit } => write!(
                 f,
@@ -173,6 +179,21 @@ impl fmt::Display for PackError {
             }
         }
     }
+}
+
+/// Sizes as the CLI prints them: decimal units, one place after the point.
+pub fn decimal_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1000 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1000.0;
+    let mut unit = 0;
+    while value >= 999.95 && unit + 1 < UNITS.len() {
+        value /= 1000.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
 }
 
 pub fn pack(root: &Path) -> Result<Packed, PackError> {

@@ -463,7 +463,7 @@ mod tests {
         assert_eq!(failed["failure"]["code"], "latex_no_root");
         assert_eq!(
             (&failed["who"], &failed["retry"]),
-            (&json!("agent"), &json!(false))
+            (&json!("researcher"), &json!(false))
         );
         let next = failed["next"].as_str().unwrap();
         assert!(

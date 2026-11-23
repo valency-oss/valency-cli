@@ -256,6 +256,9 @@ struct Turns {
     stale_seen_at: Option<Instant>,
     confirmed_version: Option<WorkId>,
     continuing_shown: bool,
+    /// This run saw Hub still parsing. The wizard opens only once the parse is done, so nobody
+    /// can have edited the submission there except in the moments between two polls.
+    watched_parse: bool,
 }
 
 impl<H: HubApi, U: Ui> Run<'_, H, U> {
@@ -272,7 +275,16 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                     None => self.read().await?,
                 },
             };
-            let step = next_step(&remote, &self.packed.sha256, turns.ours);
+            if matches!(&remote, Remote::Submission(s)
+                if matches!(s.state, SubmissionState::Uploaded | SubmissionState::Processing))
+            {
+                turns.watched_parse = true;
+            }
+            let step = next_step(
+                &remote,
+                &self.packed.sha256,
+                turns.ours || turns.watched_parse,
+            );
             if !matches!(step, Step::Wait(_) | Step::Discard(_)) {
                 self.ui.done_waiting();
             }
@@ -445,14 +457,20 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                     submission: None,
                     work: Some(work),
                 }),
-            (MatchRelationship::OwnWork, _, Some((work, _))) => {
-                if current.work.is_none() {
-                    self.set_pointer(Pointer {
-                        submission: None,
-                        work: Some(work),
-                    })?;
-                }
-                refused(err)
+            // Hub says `same_as_current_version` only for an upload that targets the work, so
+            // a folder with no `[hub]` hears `own_work` even when these are the current files.
+            // Linking it and reading the work again tells "nothing changed" from an older version.
+            (MatchRelationship::OwnWork, _, Some((work, title)))
+                if seen == 1 && current.work.is_none() =>
+            {
+                self.ui.say(&format!(
+                    "These files are already on Hub in your paper \"{title}\"; this folder is now \
+                     linked to it."
+                ));
+                self.set_pointer(Pointer {
+                    submission: None,
+                    work: Some(work),
+                })
             }
             _ => refused(err),
         }
