@@ -15,8 +15,30 @@ fn folder() -> TempDir {
     fs::write(root.join("main.tex"), "x".repeat(1500)).unwrap();
     fs::create_dir(root.join("build")).unwrap();
     fs::write(root.join("build/main.pdf"), "pdf").unwrap();
-    fs::write(root.join("valency.toml"), EXAMPLE).unwrap();
+    let answers = &EXAMPLE[..EXAMPLE.find("[hub]").unwrap()];
+    fs::write(root.join("valency.toml"), answers).unwrap();
     dir
+}
+
+const WORK: &str = "0b6f3c2e-8d1a-4f5b-9c7e-2a4d6f8b0c1e";
+
+const LIMIT: &str = "Hub reads the paper only after the upload, so a dry run can't tell whether \
+                     Hub will find a duplicate or fail to parse it.";
+
+async fn on_hub(server: &MockServer, dir: &TempDir) {
+    let toml = dir.path().join("valency.toml");
+    let answers = fs::read_to_string(&toml).unwrap();
+    fs::write(&toml, format!("{answers}[hub]\nwork = \"{WORK}\"\n")).unwrap();
+    let contract: Value =
+        serde_json::from_str(include_str!("../contract/cli_v1.openapi.json")).unwrap();
+    let mut work = contract["components"]["schemas"]["WorkV1"]["examples"][0].clone();
+    work["id"] = WORK.into();
+    Mock::given(method("GET"))
+        .and(path(format!("/api/cli/v1/works/{WORK}")))
+        .and(header("authorization", "Bearer tok_good"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(work))
+        .mount(server)
+        .await;
 }
 
 async fn hub(status: u16, body: Option<&Value>) -> MockServer {
@@ -34,10 +56,10 @@ async fn hub(status: u16, body: Option<&Value>) -> MockServer {
     server
 }
 
-fn check(dir: &TempDir, server: &MockServer, json: bool) -> std::process::Output {
+fn dry_run(dir: &TempDir, server: &MockServer, json: bool) -> std::process::Output {
     let mut cmd = Command::cargo_bin("valency").unwrap();
     cmd.current_dir(dir.path())
-        .arg("check")
+        .args(["submit", "--dry-run"])
         .env("VALENCY_HUB_URL", server.uri())
         .env("VALENCY_TOKEN", "tok_good");
     if json {
@@ -56,11 +78,11 @@ const LISTING: [&str; 6] = [
 ];
 
 #[tokio::test]
-async fn lists_the_files_then_says_ready_when_hub_accepts() {
+async fn lists_the_files_then_says_what_submit_would_do_when_hub_accepts() {
     let dir = folder();
     let server = hub(204, None).await;
 
-    let out = check(&dir, &server, false);
+    let out = dry_run(&dir, &server, false);
 
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(out.stdout, b"");
@@ -68,13 +90,121 @@ async fn lists_the_files_then_says_ready_when_hub_accepts() {
     let lines: Vec<&str> = stderr.lines().collect();
     assert_eq!(lines[..6], LISTING);
     assert!(lines[6].starts_with("sha256:"), "{stderr}");
-    assert_eq!(lines[7..], ["Ready to submit."]);
+    assert_eq!(
+        lines[7..],
+        [
+            "Hub accepts the answers.",
+            "Would submit this folder as a new paper.",
+            LIMIT
+        ]
+    );
 
     let requests = server.received_requests().await.unwrap();
     let sent: Value = serde_json::from_slice(&requests[0].body).unwrap();
     assert_eq!(sent["answers"]["license"], "CC-BY-4.0");
     assert_eq!(sent["answers"]["authors"][1]["email"], "cb@example.org");
-    assert_eq!(sent["target"], "0b6f3c2e-8d1a-4f5b-9c7e-2a4d6f8b0c1e");
+    assert_eq!(sent["target"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_paper_on_hub_is_checked_as_its_new_version_and_nothing_is_written() {
+    let dir = folder();
+    let server = hub(204, None).await;
+    on_hub(&server, &dir).await;
+    let toml = fs::read(dir.path().join("valency.toml")).unwrap();
+
+    let out = dry_run(&dir, &server, true);
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        body["plan"],
+        json!({
+            "action": "new_version",
+            "asks": true,
+            "message": "Would ask, then send this folder as a new version of \
+                        \"Ocean heat uptake since 2005\".",
+        })
+    );
+    let requests = server.received_requests().await.unwrap();
+    let routes: Vec<_> = requests
+        .iter()
+        .map(|r| format!("{} {}", r.method, r.url.path()))
+        .collect();
+    assert_eq!(
+        routes,
+        [
+            format!("GET /api/cli/v1/works/{WORK}"),
+            "POST /api/cli/v1/check".to_owned()
+        ]
+    );
+    let sent: Value = serde_json::from_slice(&requests[1].body).unwrap();
+    assert_eq!(sent["target"], WORK);
+    assert_eq!(fs::read(dir.path().join("valency.toml")).unwrap(), toml);
+}
+
+#[tokio::test]
+async fn the_author_book_and_config_folder_are_left_alone() {
+    let dir = folder();
+    let home = TempDir::new().unwrap();
+    let books = [
+        home.path().join(".config/valency/authors.json"),
+        home.path().join("config/valency/authors.json"),
+        home.path().join("valency/authors.json"),
+    ];
+    let seeded = br#"{"version":1,"authors":[]}"#;
+    fs::create_dir_all(books[0].parent().unwrap()).unwrap();
+    fs::write(&books[0], seeded).unwrap();
+    let server = hub(204, None).await;
+    on_hub(&server, &dir).await;
+
+    let out = Command::cargo_bin("valency")
+        .unwrap()
+        .current_dir(dir.path())
+        .args(["submit", "--dry-run", "--json"])
+        .env("HOME", home.path())
+        .env("APPDATA", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join("config"))
+        .env("VALENCY_HUB_URL", server.uri())
+        .env("VALENCY_TOKEN", "tok_good")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(fs::read(&books[0]).unwrap(), seeded);
+    assert!(!books[1].exists() && !books[2].exists());
+    let mut written = Vec::new();
+    let mut stack = vec![home.path().to_owned()];
+    while let Some(next) = stack.pop() {
+        for entry in fs::read_dir(next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                written.push(path);
+            }
+        }
+    }
+    assert_eq!(written, [books[0].clone()]);
+}
+
+#[test]
+fn dry_run_refuses_wait_and_yes() {
+    for flag in [&["--wait", "90s"][..], &["--yes"]] {
+        let out = Command::cargo_bin("valency")
+            .unwrap()
+            .args(["submit", "--dry-run"])
+            .args(flag)
+            .env_remove("VALENCY_TOKEN")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{flag:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            stderr.contains("'--dry-run' cannot be used with") && stderr.contains(flag[0]),
+            "{stderr}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -88,7 +218,7 @@ async fn hubs_refusal_is_printed_per_field_and_exits_1() {
     }});
     let server = hub(422, Some(&refusal)).await;
 
-    let out = check(&dir, &server, false);
+    let out = dry_run(&dir, &server, false);
 
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(out.stdout, b"");
@@ -105,7 +235,7 @@ async fn hubs_refusal_is_printed_per_field_and_exits_1() {
         ]
     );
 
-    let out = check(&dir, &server, true);
+    let out = dry_run(&dir, &server, true);
     assert_eq!(out.status.code(), Some(1));
     let mut passed_through = refusal.clone();
     let error = passed_through["error"].as_object_mut().unwrap();
@@ -123,11 +253,12 @@ async fn json_is_one_object_on_stdout() {
     let dir = folder();
     let server = hub(204, None).await;
 
-    let out = check(&dir, &server, true);
+    let out = dry_run(&dir, &server, true);
 
     assert_eq!(out.status.code(), Some(0));
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(body["status"], "ready");
+    assert_eq!(body["plan"]["action"], "new_paper");
     let archive = &body["archive"];
     assert_eq!(archive["files"][0]["path"], "main.tex");
     assert_eq!(archive["files"][0]["size"], 1500);
@@ -151,8 +282,8 @@ async fn running_twice_prints_the_same_sha256() {
     let dir = folder();
     let server = hub(204, None).await;
     assert_eq!(
-        check(&dir, &server, false).stderr,
-        check(&dir, &server, false).stderr
+        dry_run(&dir, &server, false).stderr,
+        dry_run(&dir, &server, false).stderr
     );
 }
 
@@ -162,7 +293,7 @@ async fn without_valency_toml_it_says_to_run_init() {
     fs::remove_file(dir.path().join("valency.toml")).unwrap();
     let server = hub(204, None).await;
 
-    let out = check(&dir, &server, true);
+    let out = dry_run(&dir, &server, true);
 
     assert_eq!(out.status.code(), Some(1));
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -189,7 +320,7 @@ async fn a_non_utf8_file_name_fails_with_its_code() {
     .unwrap();
     let server = hub(204, None).await;
 
-    let out = check(&dir, &server, true);
+    let out = dry_run(&dir, &server, true);
 
     assert_eq!(out.status.code(), Some(1));
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();

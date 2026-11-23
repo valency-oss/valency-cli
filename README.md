@@ -3,15 +3,17 @@
 `valency` submits a paper to [Valency Hub](https://hub.valency.io) from the folder it lives in.
 
 ```text
-valency init      answer the submission questions; writes valency.toml
-valency check     check the folder and valency.toml with Hub
-valency submit    submit the folder; run it again to finish a stopped submit
+valency init                answer the submission questions; writes valency.toml
+valency submit --dry-run    list the files, check valency.toml with Hub, say what submit would do
+valency submit              submit the folder; run it again to finish a stopped submit
 ```
 
 The CLI is not usable yet. `valency init` asks the submission questions and writes
-`valency.toml`, and `valency authors draft` drafts the author list. `valency check` lists the files
-`submit` will send and the archive's SHA-256, then asks Hub whether it accepts `valency.toml`; it
-exits 1 and names each field Hub refuses. `valency reference` lists what Hub accepts,
+`valency.toml`, and `valency authors draft` drafts the author list. `valency submit --dry-run`
+lists the files `submit` will send and the archive's SHA-256, asks Hub whether it accepts
+`valency.toml`, and says what `submit` would do, without writing or uploading anything; it exits 1
+and names each field Hub refuses. Hub reads the paper only after the upload, so a dry run can't
+catch a duplicate or a paper Hub can't parse. `valency reference` lists what Hub accepts,
 `valency submit` sends the folder, and `valency skill` and `valency skill install` give agents the
 same flow.
 
@@ -83,9 +85,9 @@ gh attestation verify valency-x86_64-pc-windows-msvc.zip --repo valency-oss/vale
 
 ```sh
 cd path/to/your-paper
-valency init      # answer the questions; writes valency.toml
-valency check     # see which files go in, and whether Hub accepts the answers
-valency submit    # upload, wait for Hub's parse, save the answers; prints the link to publish
+valency init                # answer the questions; writes valency.toml
+valency submit --dry-run    # see which files go in, whether Hub accepts the answers, and what submit would do
+valency submit              # upload, wait for Hub's parse, save the answers; prints the link to publish
 ```
 
 `valency submit` ends with a finalized draft on Hub; you preview and publish it at the link it

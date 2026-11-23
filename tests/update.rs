@@ -57,7 +57,10 @@ async fn a_command_without_a_terminal_neither_checks_nor_asks() {
     let server = releases("99.0.0").await;
     let home = installed_home();
 
-    let output = valency(home.path(), &server).arg("check").output().unwrap();
+    let output = valency(home.path(), &server)
+        .args(["submit", "--dry-run"])
+        .output()
+        .unwrap();
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.contains("Update now?"), "{stderr}");
