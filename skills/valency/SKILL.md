@@ -132,14 +132,11 @@ Hub reads the title and abstract from the paper. Set them only when the research
   `--yes`. On a no, stop, and tell them that step wasn't taken. The unattended path passes
   `--yes`, so it doesn't stop here.
 - **Exit 75**: the command stopped before it finished. Run the same command again, after the wait
-  `next` names. Each run picks up where the last one stopped.
-  - With the researcher present: for `submit`, leave off `--yes`, because each yes answers one
-    question and the next run may ask a new one. For `init`, keep the `--yes` the researcher
-    already agreed to. After about ten minutes of exit 75, stop and tell the researcher which
-    command to run later, with `review_url` when the JSON has one.
-  - Unattended: keep every flag, `--yes` and `--work` included, and keep going as long as `who`
-    is `agent`, for up to about ten minutes of exit 75. Then stop and report the command to run
-    later, with `review_url` when the JSON has one.
+  `next` names; each run picks up where the last one stopped. With the researcher present, leave
+  `--yes` off `submit` (each yes answers one question, and the next run may ask a new one), and
+  keep the `--yes` they agreed to on `init`. Unattended, keep every flag, `--work` included. After
+  about ten minutes of exit 75, stop and give the researcher the command to run later, with
+  `review_url` when the JSON has one.
 
 ## Hand over
 
