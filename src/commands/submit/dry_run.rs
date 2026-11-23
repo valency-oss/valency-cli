@@ -125,7 +125,7 @@ impl Plan {
             Plan::ReplaceStaleUpload { submission } => format!(
                 "Submission {submission} is waiting for an upload an earlier run started. Would \
                  wait up to 30 seconds for Hub to get it, then ask before finishing that \
-                 submission. If Hub doesn't get it, would discard it and go on as if valency.toml \
+                 submission with the files that run uploaded. If Hub doesn't get it, would discard it and go on as if valency.toml \
                  had no submission id, which may also ask a question."
             ),
             Plan::Resume {
@@ -134,15 +134,17 @@ impl Plan {
             } => format!(
                 "Would continue submission {submission}, with the files an earlier run uploaded: \
                  wait for Hub to parse them, then ask before finishing it with the answers in \
-                 valency.toml, replacing edits made in the Hub wizard. See it on Hub: {review_url}"
+                 valency.toml, replacing edits made in the Hub wizard. Files changed since aren't \
+                 sent. See it on Hub: {review_url}"
             ),
             Plan::FinishInReview {
                 submission,
                 review_url,
             } => format!(
                 "Submission {submission} is waiting in review on Hub. Would ask, then finish it \
-                 with the answers in valency.toml, replacing edits made in the Hub wizard. See it \
-                 on Hub: {review_url}"
+                 with the files an earlier run uploaded and the answers in valency.toml, replacing \
+                 edits made in the Hub wizard. Files changed since aren't sent. See it on Hub: \
+                 {review_url}"
             ),
             Plan::AlreadyFinalized { review_url } => format!(
                 "Would send nothing: it's already finalized. Preview and publish it on Hub: \
