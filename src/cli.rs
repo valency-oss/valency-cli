@@ -456,9 +456,7 @@ impl fmt::Display for CliError {
                         f,
                         "Hub thinks this paper may duplicate a paper already on Hub, and asks you \
                          about it before it finalizes (finalize_refused).\n  reason: {}\n\
-                         Answer it on Hub: {review_url}\n\
-                         The question is on the last step, \"Review & submit\", under \
-                         \"Before you finalize\".",
+                         The submission: {review_url}",
                         next::INTEGRITY_RESPONSE_REQUIRED
                     )
                 } else {
@@ -719,8 +717,7 @@ mod tests {
             format!(
                 "Hub thinks this paper may duplicate a paper already on Hub, and asks you about \
                  it before it finalizes (finalize_refused).\n  reason: \
-                 integrity_response_required\nAnswer it on Hub: {url}\nThe question is on the \
-                 last step, \"Review & submit\", under \"Before you finalize\"."
+                 integrity_response_required\nThe submission: {url}"
             )
         );
         let json = err.json();

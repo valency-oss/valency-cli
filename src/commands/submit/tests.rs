@@ -1207,15 +1207,14 @@ async fn an_integrity_question_at_finalize_sends_the_researcher_to_it_with_the_l
         "{err:?}"
     );
     assert!(
-        err.to_string()
-            .contains(&format!("Answer it on Hub: {url}")),
+        err.to_string().ends_with(&format!("The submission: {url}")),
         "{err}"
     );
     let json = err.json();
     assert_eq!(json["error"]["reason"], "integrity_response_required");
     assert_eq!(json["error"]["review_url"], url.as_str());
     assert_eq!(json["error"]["who"], "researcher");
-    // The folder keeps the submission, so the next run finalizes it once the question is answered.
+    // The folder keeps the submission, so the next run finds it once it is finalized on Hub.
     assert_eq!(pointer(&dir).submission, Some(SUBMISSION.0));
 }
 
