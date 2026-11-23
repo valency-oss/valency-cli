@@ -9,7 +9,6 @@ use crate::archive::{self, Limits};
 use crate::authors_book::{AuthorsBook, BookEntry, person_key};
 use crate::cli::CliError;
 use crate::hub::{AuthorDraft, DraftAuthor, HubApi, Organization, TexHead, User};
-use crate::output::{err, errln, outln};
 
 const HUB_MAX_TEX_HEADS: usize = 16;
 const HUB_TEX_HEAD_BYTES: u64 = 65_536;
@@ -42,23 +41,6 @@ impl Placement {
             Placement::Added => "added",
         }
     }
-}
-
-pub async fn authors_draft(
-    hub: &impl HubApi,
-    root: &Path,
-    book: io::Result<AuthorsBook>,
-    json: bool,
-) -> Result<(), CliError> {
-    let book = book_or_warn(book, |line| errln!("{line}"));
-    let me = hub.whoami().await?;
-    let entries = book.as_ref().map_or(&[][..], AuthorsBook::entries);
-    let draft = draft(hub, root, &me.user, entries).await?;
-    err!("{}", listing(&draft, &me.user.organizations));
-    if json {
-        outln!("{}", draft_json(&draft));
-    }
-    Ok(())
 }
 
 pub fn book_or_warn(
@@ -407,7 +389,7 @@ pub fn summary(author: &Author, organizations: &[Organization]) -> String {
     }
 }
 
-fn listing(draft: &Draft, organizations: &[Organization]) -> String {
+pub fn listing(draft: &Draft, organizations: &[Organization]) -> String {
     let mut out = format!("{}\n", found_line(draft));
     for (i, author) in draft.authors.iter().enumerate() {
         out += &format!("  {}. {}\n", i + 1, summary(author, organizations));
@@ -425,7 +407,7 @@ fn listing(draft: &Draft, organizations: &[Organization]) -> String {
     out
 }
 
-fn draft_json(draft: &Draft) -> serde_json::Value {
+pub fn draft_json(draft: &Draft) -> serde_json::Value {
     let main_file = match &draft.source {
         Source::MainFile(main) => Some(main.as_str()),
         Source::TexWithoutRoot | Source::NoTex => None,
@@ -852,19 +834,6 @@ mod tests {
         let draft = draft(&hub, pdf_only.path(), &ada(), &[]).await.unwrap();
         assert_eq!(draft.source, Source::NoTex);
         assert!(hub.calls().is_empty());
-    }
-
-    #[tokio::test]
-    async fn the_draft_goes_on_without_an_unreadable_book() {
-        let folder = tempfile::tempdir().unwrap();
-        let hub = FakeHub::default().whoami_replies([Ok(crate::hub::fake::whoami(true))]);
-        let unreadable = Err(io::Error::new(io::ErrorKind::InvalidData, "not JSON"));
-
-        authors_draft(&hub, folder.path(), unreadable, false)
-            .await
-            .unwrap();
-
-        assert_eq!(hub.calls(), [Call::WhoAmI]);
     }
 
     #[test]

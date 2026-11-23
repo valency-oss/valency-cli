@@ -9,13 +9,13 @@ valency submit              submit the folder; run it again to finish a stopped 
 ```
 
 The CLI is not usable yet. `valency init` asks the submission questions and writes
-`valency.toml`, and `valency authors draft` drafts the author list. `valency submit --dry-run`
-lists the files `submit` will send and the archive's SHA-256, asks Hub whether it accepts
-`valency.toml`, and says what `submit` would do, without writing or uploading anything; it exits 1
-and names each field Hub refuses. Hub reads the paper only after the upload, so a dry run can't
-catch a duplicate or a paper Hub can't parse. `valency reference` lists what Hub accepts,
-`valency submit` sends the folder, and `valency skill` and `valency skill install` give agents the
-same flow.
+`valency.toml`. For an agent, `valency init --questions --json` prints what Hub accepts and the
+drafted author list, and writes nothing. `valency submit --dry-run` lists the files `submit` will
+send and the archive's SHA-256, asks Hub whether it accepts `valency.toml`, and says what `submit`
+would do, without writing or uploading anything; it exits 1 and names each field Hub refuses. Hub
+reads the paper only after the upload, so a dry run can't catch a duplicate or a paper Hub can't
+parse. `valency submit` sends the folder, and `valency skill` and `valency skill install` give
+agents the same flow.
 
 `submit` sends the folder as a tar.gz. It leaves out hidden files (`.git/`, `.env`), anything
 matched by a `.gitignore` or `.hubignore` in the folder (even when the folder is not a git

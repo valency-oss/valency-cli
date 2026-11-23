@@ -1,0 +1,229 @@
+//! `init --questions`: what an agent needs to ask the researcher, in one read. Writes nothing.
+
+use std::collections::BTreeMap;
+use std::fmt::Write;
+use std::io;
+use std::path::Path;
+
+use crate::authors_book::AuthorsBook;
+use crate::cli::CliError;
+use crate::commands::authors;
+use crate::hub::{HubApi, Reference};
+use crate::output::{err, errln, outln};
+
+/// With `--json`, one object: `reference` is what `GET reference` returns, and `draft` is the
+/// merged author draft. Without it, both lists on stderr. Reads the author book, never writes it.
+pub async fn questions(
+    hub: &impl HubApi,
+    root: &Path,
+    book: io::Result<AuthorsBook>,
+    json: bool,
+) -> Result<(), CliError> {
+    let book = authors::book_or_warn(book, |line| errln!("{line}"));
+    let reference = hub.reference().await?;
+    let me = hub.whoami().await?;
+    let entries = book.as_ref().map_or(&[][..], AuthorsBook::entries);
+    let draft = authors::draft(hub, root, &me.user, entries).await?;
+    if json {
+        let mut out = authors::draft_json(&draft);
+        out["reference"] = serde_json::to_value(&reference).expect("reference serializes");
+        outln!("{out}");
+    } else {
+        err!("{}", listing(&reference));
+        err!("{}", authors::listing(&draft, &me.user.organizations));
+    }
+    Ok(())
+}
+
+fn listing(reference: &Reference) -> String {
+    let mut out = String::from("Licenses (license):\n");
+    for license in &reference.licenses {
+        let _ = writeln!(out, "  {} ({})", license.id, license.full_name);
+    }
+    out += "Credit roles (credit_roles):\n";
+    for role in &reference.credit_roles {
+        let _ = writeln!(out, "  {}", role.key);
+    }
+    out += "Fields (fields.primary, fields.secondary):\n";
+    let mut field_labels = BTreeMap::new();
+    for domain in &reference.domains {
+        let _ = writeln!(out, "  {}", domain.label);
+        for field in &domain.fields {
+            let _ = writeln!(out, "    {} ({})", field.slug, field.label);
+            field_labels.insert(field.slug.as_str(), field.label.as_str());
+        }
+    }
+    out += "Topics (fields.topics), by field:\n";
+    let mut by_field: BTreeMap<&str, Vec<_>> = BTreeMap::new();
+    for topic in &reference.topics {
+        by_field.entry(&topic.field_slug).or_default().push(topic);
+    }
+    for (field, topics) in by_field {
+        let _ = writeln!(
+            out,
+            "  {}",
+            field_labels.get(field).copied().unwrap_or(field)
+        );
+        for topic in topics {
+            let _ = writeln!(out, "    {} ({})", topic.slug, topic.label);
+        }
+    }
+    out += "AI templates (ai.contributors.template_id, then component_ids):\n";
+    for template in &reference.machine_templates {
+        let _ = writeln!(out, "  {} ({})", template.id, template.display_name);
+        for component in &template.components {
+            let _ = writeln!(out, "    {} ({})", component.id, component.display_name);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::hub::fake::{self, Call, FakeHub};
+    use crate::hub::{AuthorDraft, HubError, Topic};
+
+    #[test]
+    fn lists_each_kind_with_the_key_valency_toml_takes() {
+        let mut reference = fake::reference();
+        reference.topics.push(Topic {
+            slug: "tides".into(),
+            label: "Tides".into(),
+            field_slug: "oceanography".into(),
+        });
+
+        assert_eq!(
+            listing(&reference),
+            "Licenses (license):\n\
+             \x20 CC-BY-4.0 (Creative Commons Attribution 4.0 International)\n\
+             Credit roles (credit_roles):\n\
+             \x20 Software\n\
+             Fields (fields.primary, fields.secondary):\n\
+             \x20 Physical Sciences\n\
+             \x20   oceanography (Oceanography)\n\
+             Topics (fields.topics), by field:\n\
+             \x20 Oceanography\n\
+             \x20   ocean-mixing (Ocean mixing)\n\
+             \x20   tides (Tides)\n\
+             AI templates (ai.contributors.template_id, then component_ids):\n\
+             \x20 00000000-0000-0000-0000-000000002b7e (Claude)\n\
+             \x20   00000000-0000-0000-0000-000000003c8f (Claude Opus)\n"
+        );
+    }
+
+    fn folder() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("main.tex"), "\\author{Charles Babbage}").unwrap();
+        dir
+    }
+
+    fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut found = Vec::new();
+        let mut stack = vec![dir.to_owned()];
+        while let Some(next) = stack.pop() {
+            for entry in fs::read_dir(next).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    found.push((path.clone(), fs::read(&path).unwrap()));
+                }
+            }
+        }
+        found.sort();
+        found
+    }
+
+    fn answering() -> FakeHub {
+        FakeHub::default()
+            .reference_replies([Ok(fake::reference())])
+            .whoami_replies([Ok(fake::whoami(true))])
+            .draft_authors_replies([Ok(AuthorDraft {
+                main_file: Some("main.tex".into()),
+                authors: vec![],
+            })])
+    }
+
+    #[tokio::test]
+    async fn reads_the_reference_the_account_and_the_draft_and_writes_nothing() {
+        let paper = folder();
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("authors.json");
+        let mut seeded = AuthorsBook::open_at(path.clone()).unwrap();
+        seeded
+            .add_confirmed(&[crate::answers::Author::Person(
+                authors::person_from_account(&fake::whoami(true).user),
+            )])
+            .unwrap();
+        let (paper_before, home_before) = (files(paper.path()), files(home.path()));
+        let hub = answering();
+
+        questions(&hub, paper.path(), AuthorsBook::open_at(path), true)
+            .await
+            .unwrap();
+
+        assert!(
+            matches!(
+                &hub.calls()[..],
+                [Call::Reference, Call::WhoAmI, Call::DraftAuthors(_)]
+            ),
+            "{:?}",
+            hub.calls()
+        );
+        assert_eq!(files(paper.path()), paper_before);
+        assert_eq!(files(home.path()), home_before);
+    }
+
+    #[tokio::test]
+    async fn an_absent_author_book_stays_absent() {
+        let paper = folder();
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("valency").join("authors.json");
+
+        questions(
+            &answering(),
+            paper.path(),
+            AuthorsBook::open_at(path),
+            false,
+        )
+        .await
+        .unwrap();
+
+        assert!(files(home.path()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn goes_on_without_an_unreadable_book() {
+        let paper = tempfile::tempdir().unwrap();
+        let hub = FakeHub::default()
+            .reference_replies([Ok(fake::reference())])
+            .whoami_replies([Ok(fake::whoami(true))]);
+        let unreadable = Err(io::Error::new(io::ErrorKind::InvalidData, "not JSON"));
+
+        questions(&hub, paper.path(), unreadable, false)
+            .await
+            .unwrap();
+
+        assert_eq!(hub.calls(), [Call::Reference, Call::WhoAmI]);
+    }
+
+    #[tokio::test]
+    async fn passes_hubs_error_through() {
+        let hub =
+            FakeHub::default().reference_replies([Err(fake::api_error(401, "cli_token_invalid"))]);
+
+        let err = questions(&hub, folder().path(), Err(io::Error::other("x")), true)
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(err, CliError::Hub(HubError::Unauthorized(_))),
+            "{err:?}"
+        );
+        assert_eq!(hub.calls(), [Call::Reference]);
+    }
+}

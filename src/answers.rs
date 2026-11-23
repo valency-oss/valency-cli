@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub const FORMAT: &str = r#"The answers file (--answers) is one JSON object. Look up each id and slug with
-`valency reference --json`, except an organization's id, which the researcher gives. Keys marked
-* are required.
+the `reference` that `valency init --questions --json` prints, except an organization's id, which
+the researcher gives. Keys marked * are required.
 
   schema_version *    1
   license *           A license id from licenses.

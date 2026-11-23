@@ -2,6 +2,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
+use tempfile::TempDir;
 use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -22,12 +23,22 @@ async fn hub_with_a_long_reference() -> MockServer {
         .respond_with(ResponseTemplate::new(200).set_body_json(body))
         .mount(&server)
         .await;
+    let whoami = contract["components"]["schemas"]["WhoAmIV1"]["examples"][0].clone();
+    Mock::given(path("/api/cli/v1/whoami"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(whoami))
+        .mount(&server)
+        .await;
     server
 }
 
-fn reference(server: &MockServer, json: bool) -> Command {
+/// In an empty folder with an empty home, so nothing else is read.
+fn questions(server: &MockServer, dir: &TempDir, json: bool) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_valency"));
-    cmd.arg("reference")
+    cmd.args(["init", "--questions"])
+        .current_dir(dir.path())
+        .env("HOME", dir.path())
+        .env("APPDATA", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path())
         .env("VALENCY_HUB_URL", server.uri())
         .env("VALENCY_TOKEN", "tok_good");
     if json {
@@ -39,7 +50,8 @@ fn reference(server: &MockServer, json: bool) -> Command {
 #[tokio::test]
 async fn stdout_closed_early_ends_quietly_with_141() {
     let server = hub_with_a_long_reference().await;
-    let mut child = reference(&server, true)
+    let dir = TempDir::new().unwrap();
+    let mut child = questions(&server, &dir, true)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -64,7 +76,8 @@ async fn stdout_closed_early_ends_quietly_with_141() {
 #[tokio::test]
 async fn stderr_closed_early_ends_quietly_with_141() {
     let server = hub_with_a_long_reference().await;
-    let mut child = reference(&server, false)
+    let dir = TempDir::new().unwrap();
+    let mut child = questions(&server, &dir, false)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

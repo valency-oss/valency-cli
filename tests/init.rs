@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
-use serde_json::{Value, json};
+use serde_json::Value;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -106,50 +106,6 @@ async fn answers_on_stdin_with_json_print_one_object() {
         fs::read_to_string(book(home.path()))
             .unwrap()
             .contains("\"Ada\"")
-    );
-}
-
-#[tokio::test]
-async fn authors_draft_prints_the_merged_draft() {
-    let server = hub().await;
-    Mock::given(method("POST"))
-        .and(path("/api/cli/v1/authors/draft"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "main_file": "main.tex",
-            "authors": [{ "name": "Charles Babbage", "email": null, "orcid": null,
-                          "affiliations": ["Analytical Engines Ltd"] }],
-        })))
-        .mount(&server)
-        .await;
-    let home = tempfile::tempdir().unwrap();
-    let folder = tempfile::tempdir().unwrap();
-    fs::write(folder.path().join("main.tex"), "\\author{Charles Babbage}").unwrap();
-
-    let out = valency(home.path(), folder.path(), &server.uri())
-        .args(["authors", "draft", "--json"])
-        .output()
-        .unwrap();
-
-    assert_eq!(out.status.code(), Some(0), "{out:?}");
-    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(
-        body,
-        json!({ "draft": {
-            "main_file": "main.tex",
-            "submitter": "added",
-            "authors": [
-                { "given_names": "Ada", "family_name": "Lovelace", "email": "ada@example.edu",
-                  "orcid": "0000-0002-1825-0097", "me": true },
-                { "given_names": "Charles", "family_name": "Babbage",
-                  "affiliations": [{ "name": "Analytical Engines Ltd" }] },
-            ],
-            "book": [],
-        }})
-    );
-    let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(
-        stderr.starts_with("Found 1 author in main.tex.\n  1. Ada Lovelace (you)"),
-        "{stderr}"
     );
 }
 

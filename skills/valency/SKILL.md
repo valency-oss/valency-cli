@@ -30,7 +30,7 @@ prints the environment. When a command reports a token problem, give the researc
 
 ## The researcher's call
 
-These are **the researcher's call**. Propose options from `reference` and the author draft, ask,
+These are **the researcher's call**. Propose options from `reference` and `draft`, ask,
 and record exactly what they answer:
 
 - **The license**, and whether the paper was published elsewhere (a DOI or URL).
@@ -74,7 +74,8 @@ Hub reads the title and abstract from the paper. Set them only when the research
      earlier answers still hold and what changed. Write the answers again with any corrections
      and the new `version_notes` (step 4, with `--yes`), then go to step 5.
    - **No `[hub]` table**: if the researcher confirms the earlier answers, go to step 5.
-2. **Gather the choices.** Run `valency reference --json`, then `valency authors draft --json`.
+2. **Gather the choices.** Run `valency init --questions --json`. It prints `reference`, the lists
+   Hub accepts, and `draft`, the author draft.
 3. **Ask** for each of the researcher's calls above, one topic at a time, in that order.
 4. **Write the answers** in the format `valency init --help` gives, then run
    `valency init --answers <file> --json`.

@@ -51,11 +51,11 @@ fn each_command_says_what_it_writes() {
             &["submit"],
             "With --dry-run, writes nothing and sends no files",
         ),
-        (&["reference"], "Writes nothing"),
         (
-            &["authors", "draft"],
-            "Writes nothing. Sends Hub the start of each .tex file",
+            &["init"],
+            "With --questions, writes nothing. It reads Hub's lists, your account and your author book",
         ),
+        (&["upgrade"], "writes it over this copy"),
         (&["skill"], "Writes nothing"),
         (&["skill", "install"], "Writes .agents/skills/valency"),
     ] {
@@ -66,12 +66,7 @@ fn each_command_says_what_it_writes() {
 
 #[test]
 fn commands_that_reach_hub_say_what_exit_75_means() {
-    for args in [
-        &["init"][..],
-        &["submit"],
-        &["reference"],
-        &["authors", "draft"],
-    ] {
+    for args in [&["init"][..], &["submit"]] {
         let help = help(args);
         assert!(
             help.contains("Exit 75") && help.to_lowercase().contains("run the same command again"),
@@ -84,9 +79,27 @@ fn commands_that_reach_hub_say_what_exit_75_means() {
 fn yes_belongs_to_init_and_submit_only() {
     assert!(help(&["init"]).contains("Replace an existing valency.toml"));
     assert!(help(&["submit"]).contains("Answer yes to submit's question"));
-    for args in [&["reference"][..], &["authors", "draft"], &["skill"]] {
+    for args in [&["skill"][..], &["upgrade"]] {
         assert!(!help(args).contains("--yes"), "{args:?}");
         valency().args(args).arg("--yes").assert().code(2);
+    }
+}
+
+#[test]
+fn questions_replaces_reference_and_authors_draft() {
+    valency().arg("reference").assert().code(2);
+    valency().args(["authors", "draft"]).assert().code(2);
+    for flags in [&["--answers", "answers.json"][..], &["--yes"]] {
+        let out = valency()
+            .args(["init", "--questions", "--json"])
+            .args(flags)
+            .assert()
+            .code(2);
+        let stderr = String::from_utf8(out.get_output().stderr.clone()).unwrap();
+        assert!(
+            stderr.contains("'--questions' cannot be used with") && stderr.contains(flags[0]),
+            "{stderr}"
+        );
     }
 }
 
@@ -155,7 +168,7 @@ fn unknown_flag_is_a_usage_error() {
 #[test]
 fn json_error_is_one_object_on_stdout_with_the_next_step() {
     let out = valency()
-        .args(["reference", "--json"])
+        .args(["init", "--questions", "--json"])
         .env_remove("VALENCY_TOKEN")
         .assert()
         .code(1);

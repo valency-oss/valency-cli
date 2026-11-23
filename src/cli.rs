@@ -58,7 +58,11 @@ fn init_help() -> String {
          Without --answers, it asks the questions at a terminal. It first sends Hub the start of each\n\
          .tex file (the first 64 KiB of up to 16 files) to draft the author list. When Hub refuses\n\
          those answers, it saves them in .valency-answers.json in this folder; init --answers on\n\
-         that file removes it once valency.toml is written.",
+         that file removes it once valency.toml is written.\n\n\
+         With --questions, writes nothing. It reads Hub's lists, your account and your author book,\n\
+         and sends Hub the start of each .tex file to draft the author list. With --json, it prints\n\
+         {\"reference\": {...}, \"draft\": {...}}: everything an agent asks the researcher about.\n\
+         Without --json, it lists the same on stderr.",
         Some(
             "Exit 2: no terminal and no --answers (not_a_terminal), or valency.toml exists with no \
              --yes\nand no terminal to ask on (valency_toml_exists).",
@@ -86,18 +90,6 @@ Exit 75: stopped before it finished, at the --wait limit, on Ctrl-C, or because 
 limiting requests. Run the same command again: it asks Hub where the submission stands and
 does only what is left. At a terminal, it also exits 75 after valency updated itself; run the
 same command again on the new version.";
-
-fn reference_help() -> String {
-    with_rate_limit_exit("Writes nothing. Reads the lists from Hub.", None)
-}
-
-fn authors_draft_help() -> String {
-    with_rate_limit_exit(
-        "Writes nothing. Sends Hub the start of each .tex file (the first 64 KiB of up to 16\n\
-         files), and Hub reads the author list from it.",
-        None,
-    )
-}
 
 const UPGRADE_HELP: &str = "\
 When a newer release exists, writes it over this copy by running that release's installer into
@@ -152,6 +144,11 @@ pub enum Command {
         /// Replace an existing valency.toml; its [hub] table is kept
         #[arg(long)]
         yes: bool,
+
+        /// Print what the questions need, from Hub and your author book, and write nothing:
+        /// the licenses, fields, topics, credit roles and AI templates, and the author draft
+        #[arg(long, conflicts_with_all = ["answers", "yes"])]
+        questions: bool,
     },
 
     /// Submit this folder to Hub, or finish a submission an earlier run started
@@ -173,16 +170,6 @@ pub enum Command {
         yes: bool,
     },
 
-    /// List the licenses, credit roles, fields, topics and AI templates Hub accepts
-    #[command(after_help = reference_help())]
-    Reference,
-
-    /// Work with the author list
-    Authors {
-        #[command(subcommand)]
-        command: AuthorsCommand,
-    },
-
     /// Print the agent skill's instructions, or install the skill
     #[command(after_help = SKILL_HELP)]
     Skill {
@@ -202,13 +189,6 @@ impl Command {
             Command::Init { yes: true, .. } | Command::Submit { yes: true, .. }
         )
     }
-}
-
-#[derive(Debug, Subcommand)]
-pub enum AuthorsCommand {
-    /// Draft the author list from the paper, your Hub account and your author book
-    #[command(after_help = authors_draft_help())]
-    Draft,
 }
 
 #[derive(Debug, Subcommand)]
@@ -408,7 +388,10 @@ pub async fn run(cli: Cli) -> Exit {
 async fn command(cli: Cli) -> Exit {
     let yes = cli.command.yes();
     let result = match cli.command {
-        Command::Init { answers, yes } => init(answers, yes, cli.json).await,
+        Command::Init {
+            questions: true, ..
+        } => questions(cli.json).await,
+        Command::Init { answers, yes, .. } => init(answers, yes, cli.json).await,
         Command::Submit { dry_run: true, .. } => {
             let dry_run = match Hub::from_env() {
                 Ok(hub) => commands::submit::dry_run::dry_run(&hub, Path::new("."), cli.json).await,
@@ -438,13 +421,6 @@ async fn command(cli: Cli) -> Exit {
                 Err(err) => Err(err),
             }
         }
-        Command::Reference => match Hub::from_env() {
-            Ok(hub) => commands::reference::reference(&hub, cli.json).await,
-            Err(err) => Err(err),
-        },
-        Command::Authors {
-            command: AuthorsCommand::Draft,
-        } => authors_draft(cli.json).await,
         Command::Skill { command: None } => commands::skill::print(cli.json),
         Command::Skill {
             command: Some(SkillCommand::Install { global, .. }),
@@ -481,9 +457,9 @@ async fn init(answers: Option<PathBuf>, yes: bool, json: bool) -> Result<(), Cli
     commands::init::init(&hub, root, &ui, book, ready, json, Some(&install_skill)).await
 }
 
-async fn authors_draft(json: bool) -> Result<(), CliError> {
+async fn questions(json: bool) -> Result<(), CliError> {
     let hub = Hub::from_env()?;
-    commands::authors::authors_draft(&hub, Path::new("."), AuthorsBook::open(), json).await
+    commands::questions::questions(&hub, Path::new("."), AuthorsBook::open(), json).await
 }
 
 async fn report(err: &CliError, json: bool, yes: bool) -> Exit {
