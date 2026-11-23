@@ -90,9 +90,11 @@ impl Terminal {
     pub fn new(yes: bool) -> Self {
         let stderr = std::io::stderr().is_terminal();
         let spinner = stderr.then(|| {
-            let bar = ProgressBar::with_draw_target(None, ProgressDrawTarget::stderr());
+            let narrow = Box::new(NarrowStderr(console::Term::buffered_stderr()));
+            let target = ProgressDrawTarget::term_like_with_hz(narrow, 20);
+            let bar = ProgressBar::with_draw_target(None, target);
             bar.set_style(
-                ProgressStyle::with_template("{spinner} {msg}").expect("a valid template"),
+                ProgressStyle::with_template("{spinner} {wide_msg}").expect("a valid template"),
             );
             bar
         });
@@ -103,6 +105,63 @@ impl Terminal {
             shown: RefCell::new(None),
             prompt_open: Cell::new(false),
         }
+    }
+}
+
+/// Stderr, reported narrower than it is. indicatif fills every line it draws out to its target's
+/// width, whatever the template, which leaves the cursor at the right margin; `{wide_msg}` only
+/// cuts a long message to one line. At the margin, a full-width line pushes the `^C` a
+/// terminal echoes at Ctrl-C onto a line of its own, and clearing the spinner then clears that
+/// line instead. The spare columns keep the echo on the spinner's line, so both clear together.
+#[derive(Debug)]
+struct NarrowStderr(console::Term);
+
+/// `^C`, and one column more.
+const SPARE_COLUMNS: u16 = 3;
+
+fn narrowed(columns: u16) -> u16 {
+    columns.saturating_sub(SPARE_COLUMNS).max(1)
+}
+
+impl indicatif::TermLike for NarrowStderr {
+    fn width(&self) -> u16 {
+        narrowed(self.0.size().1)
+    }
+
+    fn height(&self) -> u16 {
+        self.0.size().0
+    }
+
+    fn move_cursor_up(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_up(n)
+    }
+
+    fn move_cursor_down(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_down(n)
+    }
+
+    fn move_cursor_right(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_right(n)
+    }
+
+    fn move_cursor_left(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_left(n)
+    }
+
+    fn write_line(&self, s: &str) -> std::io::Result<()> {
+        self.0.write_line(s)
+    }
+
+    fn write_str(&self, s: &str) -> std::io::Result<()> {
+        self.0.write_str(s)
+    }
+
+    fn clear_line(&self) -> std::io::Result<()> {
+        self.0.clear_line()
+    }
+
+    fn flush(&self) -> std::io::Result<()> {
+        self.0.flush()
     }
 }
 
@@ -519,7 +578,7 @@ pub mod fake {
 
 #[cfg(test)]
 mod tests {
-    use super::is_yes;
+    use super::{SPARE_COLUMNS, is_yes, narrowed};
 
     #[test]
     fn only_y_or_yes_is_yes() {
@@ -529,5 +588,17 @@ mod tests {
         for no in ["", "\n", "n", "no", "yep", "sure"] {
             assert!(!is_yes(no), "{no:?}");
         }
+    }
+
+    #[test]
+    fn the_spinner_draws_short_of_the_margin_to_leave_room_for_ctrl_c() {
+        for columns in [40_u16, 80, 200] {
+            assert_eq!(narrowed(columns) + SPARE_COLUMNS, columns);
+            assert!(
+                narrowed(columns) + 2 < columns,
+                "^C fits after a padded line"
+            );
+        }
+        assert_eq!(narrowed(2), 1);
     }
 }

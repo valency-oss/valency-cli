@@ -69,6 +69,9 @@ pub enum Outcome {
     Unchanged {
         work: WorkId,
         title: String,
+        /// This run linked the folder to the paper: Hub said it already had these files as one
+        /// of the researcher's papers, and they are its current version.
+        linked: bool,
     },
     Failed {
         failure: Option<Failure>,
@@ -136,6 +139,7 @@ pub fn next_step(remote: &Remote, archive_sha: &Sha256, ours: bool) -> Step {
             Step::Done(Outcome::Unchanged {
                 work: w.id,
                 title: w.title.clone(),
+                linked: false,
             })
         }
         Remote::Work(w) => Step::ConfirmNewVersion {
@@ -256,6 +260,9 @@ struct Turns {
     stale_seen_at: Option<Instant>,
     confirmed_version: Option<WorkId>,
     continuing_shown: bool,
+    /// Hub's `own_work` refusal, kept while the folder it linked is read again: unless the files
+    /// are that paper's current version, it is the answer, and a new version would only repeat it.
+    own_work: Option<Box<ApiError>>,
 }
 
 impl<H: HubApi, U: Ui> Run<'_, H, U> {
@@ -331,6 +338,10 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                     turns.ours = true;
                     self.finish(id, &mut turns).await?;
                 }
+                Step::ConfirmNewVersion { .. } if turns.own_work.is_some() => {
+                    let refused = turns.own_work.take().expect("checked");
+                    return Err(CliError::Hub(HubError::Api(refused)));
+                }
                 Step::ConfirmNewVersion { target, .. }
                     if turns.confirmed_version == Some(target) =>
                 {
@@ -383,7 +394,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
             Ok(created) => created,
             Err(HubError::Api(err)) if err.code == "duplicate_file" => {
                 turns.duplicates += 1;
-                return self.adopt_duplicate(err, target, turns.duplicates);
+                return self.adopt_duplicate(err, target, turns);
             }
             Err(err) => return Err(err.into()),
         };
@@ -420,8 +431,9 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
         &self,
         err: Box<ApiError>,
         target: Option<WorkId>,
-        seen: u8,
+        turns: &mut Turns,
     ) -> Result<(), CliError> {
+        let seen = turns.duplicates;
         let refused = |err| Err(CliError::Hub(HubError::Api(err)));
         let Some(found) = err.duplicate.clone() else {
             return refused(err);
@@ -445,14 +457,22 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                     submission: None,
                     work: Some(work),
                 }),
-            (MatchRelationship::OwnWork, _, Some((work, _))) => {
-                if current.work.is_none() {
-                    self.set_pointer(Pointer {
-                        submission: None,
-                        work: Some(work),
-                    })?;
-                }
-                refused(err)
+            // Hub says `same_as_current_version` only for an upload that targets the work, so
+            // a folder with no `[hub]` hears `own_work` even when these are the current files.
+            // Linking it and reading the work again tells "nothing changed" from an older version.
+            (MatchRelationship::OwnWork, _, Some((work, title)))
+                if seen == 1 && current.work.is_none() =>
+            {
+                self.set_pointer(Pointer {
+                    submission: None,
+                    work: Some(work),
+                })?;
+                turns.own_work = Some(err);
+                self.ui.say(&format!(
+                    "These files are already on Hub in your paper \"{title}\"; this folder is now \
+                     linked to it."
+                ));
+                Ok(())
             }
             _ => refused(err),
         }
@@ -617,6 +637,11 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                     during_review: turns.finish_conflicted,
                 }
             }
+            Outcome::Unchanged { work, title, .. } => Outcome::Unchanged {
+                work,
+                title,
+                linked: turns.own_work.is_some(),
+            },
             other => other,
         };
         Ok(outcome)
@@ -694,11 +719,7 @@ impl Outcome {
     fn next(&self) -> Option<Next> {
         match self {
             Outcome::Finalized { .. } | Outcome::Unchanged { .. } => None,
-            Outcome::Failed { failure, .. } => Some(next::for_failure(
-                failure
-                    .as_ref()
-                    .map_or(Disposition::Unknown, |f| f.disposition),
-            )),
+            Outcome::Failed { failure, .. } => Some(next::for_failure(failure.as_ref())),
             Outcome::Stopped {
                 why: Stop::RateLimited,
                 ..
@@ -751,10 +772,17 @@ impl Outcome {
                     );
                 }
             }
-            Outcome::Unchanged { title, .. } => {
+            Outcome::Unchanged { title, linked, .. } => {
                 lines.push(format!(
                     "Nothing changed since the version of \"{title}\" on Hub."
                 ));
+                if *linked {
+                    lines.push(
+                        "valency.toml's [hub] table now names that paper, so the next submit \
+                         sends a new version of it once the files change."
+                            .into(),
+                    );
+                }
             }
             Outcome::Failed {
                 failure,
@@ -847,10 +875,15 @@ impl Outcome {
                     DocumentState::Unknown => "unknown",
                 }),
             }),
-            Outcome::Unchanged { work, title } => json!({
+            Outcome::Unchanged {
+                work,
+                title,
+                linked,
+            } => json!({
                 "status": "unchanged",
                 "work_id": work.to_string(),
                 "title": title,
+                "linked": linked,
             }),
             Outcome::Failed {
                 failure,

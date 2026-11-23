@@ -2444,6 +2444,7 @@ version = "0.1.0-rc.1"
 dependencies = [
  "assert_cmd",
  "clap",
+ "console",
  "flate2",
  "ignore",
  "indicatif",
@@ -2451,6 +2452,7 @@ dependencies = [
  "jiff",
  "predicates",
  "reqwest",
+ "rustls",
  "semver",
  "serde",
  "serde_json",

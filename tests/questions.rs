@@ -184,7 +184,10 @@ async fn a_refused_token_exits_1_with_hubs_error() {
 
     assert_eq!(out.status.code(), Some(1));
     let body = serde_json::from_slice::<Value>(&out.stdout).unwrap();
-    assert_eq!(body["error"]["message"], error["error"]["message"]);
+    assert_eq!(
+        body["error"]["message"],
+        "Hub didn't accept VALENCY_TOKEN (cli_token_invalid)."
+    );
     assert_eq!(body["error"]["who"], "researcher");
     assert_eq!(body["error"]["retry"], false);
     let stderr = String::from_utf8(out.stderr).unwrap();

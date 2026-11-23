@@ -210,6 +210,7 @@ mod table {
                 Step::Done(Outcome::Unchanged {
                     work: WORK,
                     title: "Ocean heat uptake since 2005".into(),
+                    linked: false,
                 }),
             ),
             (
@@ -473,7 +474,9 @@ async fn a_duplicate_of_another_work_leaves_the_pointer_to_this_one() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_run_resumed_during_the_parse_asks_before_finishing() {
+/// Hub's wizard takes answers while the files are still parsing, so a resumed run asks whether it
+/// watched the parse or not: Hub doesn't say whether anyone used the wizard.
+async fn a_resumed_run_asks_before_finishing() {
     for resumed_at in [vec![Uploaded], vec![Processing], vec![]] {
         let state = resumed_at.first().copied().unwrap_or(ReadyToFinalize);
         let dir = folder(&submission_pointer());
@@ -498,14 +501,9 @@ async fn a_run_resumed_during_the_parse_asks_before_finishing() {
             1,
             "{state:?}"
         );
-        assert_eq!(
-            *ui.asked.borrow(),
-            [
-                "Submission 00000000 is waiting in review on Hub. Finish it with the answers in \
-                 valency.toml? Edits made in the Hub wizard will be replaced."
-            ],
-            "{state:?}"
-        );
+        let question = "Submission 00000000 is waiting in review on Hub. Finish it with the \
+                        answers in valency.toml? Edits made in the Hub wizard will be replaced.";
+        assert_eq!(*ui.asked.borrow(), [question], "{state:?}");
         assert!(calls_named(&hub, |c| matches!(c, Call::Create { .. })).is_empty());
     }
 }
@@ -686,7 +684,8 @@ async fn an_unchanged_folder_changes_nothing_on_hub() {
         outcome,
         Outcome::Unchanged {
             work: WORK,
-            title: "Ocean heat uptake since 2005".into()
+            title: "Ocean heat uptake since 2005".into(),
+            linked: false,
         }
     );
     assert_eq!(Exit::from(&outcome), Exit::Ok);
@@ -698,7 +697,7 @@ async fn an_unchanged_folder_changes_nothing_on_hub() {
     );
     assert_eq!(
         outcome.json(),
-        json!({ "status": "unchanged", "work_id": WORK.to_string(), "title": "Ocean heat uptake since 2005" })
+        json!({ "status": "unchanged", "work_id": WORK.to_string(), "title": "Ocean heat uptake since 2005", "linked": false })
     );
 }
 
@@ -1011,15 +1010,32 @@ async fn a_duplicate_of_the_current_version_is_unchanged() {
 }
 
 #[tokio::test]
-async fn a_duplicate_of_an_older_version_or_someone_elses_work_stops() {
+async fn a_folder_matching_its_own_paper_is_linked_and_read_again() {
     let dir = folder("");
     let hub = FakeHub::default()
         .check_replies([Ok(())])
-        .create_replies([Err(duplicate("own_work", None, Some(WORK)))]);
+        .create_replies([Err(duplicate("own_work", None, Some(WORK)))])
+        .work_replies([Ok(work(Some(sha(&dir))))]);
+    let ui = Script::default();
 
-    let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
+    let outcome = run(&hub, &dir, &ui).await.unwrap();
 
-    assert_eq!(err.code(), "duplicate_file");
+    assert!(
+        matches!(outcome, Outcome::Unchanged { linked: true, .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(Exit::from(&outcome), Exit::Ok);
+    assert_eq!(outcome.json()["linked"], true);
+    assert!(
+        outcome.lines()[1].contains("now names that paper"),
+        "{:?}",
+        outcome.lines()
+    );
+    assert_eq!(
+        ui.lines.borrow()[0],
+        "These files are already on Hub in your paper \"Ocean heat uptake since 2005\"; this \
+         folder is now linked to it."
+    );
     assert_eq!(
         pointer(&dir),
         HubPointer {
@@ -1027,7 +1043,44 @@ async fn a_duplicate_of_an_older_version_or_someone_elses_work_stops() {
             work: Some(WORK.0)
         }
     );
+}
 
+#[tokio::test]
+async fn an_older_version_of_its_own_paper_is_refused_with_what_the_next_run_does() {
+    let dir = folder("");
+    let hub = FakeHub::default()
+        .check_replies([Ok(())])
+        .create_replies([Err(duplicate("own_work", None, Some(WORK)))])
+        .work_replies([Ok(work(None))]);
+
+    let ui = Script::default();
+
+    let err = run(&hub, &dir, &ui).await.unwrap_err();
+
+    assert_eq!(err.code(), "duplicate_file");
+    assert!(
+        err.next()
+            .step
+            .contains("the next run is refused the same way")
+    );
+    assert!(ui.asked.borrow().is_empty(), "no new-version question");
+    let creates = hub
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, Call::Create { .. }))
+        .count();
+    assert_eq!(creates, 1);
+    assert_eq!(
+        pointer(&dir),
+        HubPointer {
+            submission: None,
+            work: Some(WORK.0)
+        }
+    );
+}
+
+#[tokio::test]
+async fn someone_elses_work_stops_and_links_nothing() {
     let dir = folder("");
     let hub = FakeHub::default()
         .check_replies([Ok(())])
@@ -1355,7 +1408,7 @@ async fn an_unsafe_archive_names_each_path_and_why() {
     assert_eq!(err.code(), "archive_unsafe");
     assert_eq!(
         err.to_string(),
-        "Hub can't take some files in this archive. (archive_unsafe)\n  \
+        "Hub can't take some files in this archive (archive_unsafe).\n  \
          reason: duplicate_path\n  figs/a.png\n  Figs/a.png"
     );
     assert_eq!(

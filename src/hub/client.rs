@@ -9,7 +9,7 @@ use url::Url;
 
 use tokio::time::Instant;
 
-use super::error::{chain, snippet};
+use super::error::{chain, no_answer, snippet};
 use super::{convert, wire, *};
 use crate::cli::CliError;
 
@@ -93,7 +93,7 @@ impl Hub {
                 }
             }))
             .build()
-            .map_err(|e| CliError::Hub(HubError::Network(chain(&e))))?;
+            .map_err(|e| CliError::Hub(no_answer(&e)))?;
         Ok(Hub {
             http,
             base,
@@ -140,29 +140,20 @@ impl Hub {
     }
 
     async fn send_once(&self, request: RequestBuilder) -> Result<Response, HubError> {
-        let response = request
-            .send()
-            .await
-            .map_err(|e| HubError::Network(chain(&e)))?;
+        let response = request.send().await.map_err(|e| no_answer(&e))?;
         let status = response.status();
         if status.is_success() {
             return Ok(response);
         }
         let retry_after = retry_after(response.headers(), jiff::Timestamp::now());
-        let body = response
-            .bytes()
-            .await
-            .map_err(|e| HubError::Network(chain(&e)))?;
+        let body = response.bytes().await.map_err(|e| no_answer(&e))?;
         Err(HubError::from_response(status.as_u16(), &body, retry_after))
     }
 
     async fn read<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T, HubError> {
         let response = self.send(request).await?;
         let status = response.status().as_u16();
-        let body = response
-            .bytes()
-            .await
-            .map_err(|e| HubError::Network(chain(&e)))?;
+        let body = response.bytes().await.map_err(|e| no_answer(&e))?;
         serde_json::from_slice(&body).map_err(|e| HubError::Unexpected {
             status,
             detail: format!("{e}, in {}", snippet(&body)),
@@ -545,8 +536,8 @@ mod tests {
         assert_eq!(err.json()["error"]["who"], "researcher");
         assert_eq!(
             err.to_string(),
-            "Some answers need fixing. Each error names the field. (answers_invalid)\n  \
-             authors[1].email: Co-authors need an email. (missing)"
+            "Some answers need fixing. Each error names the field (answers_invalid).\n  \
+             authors[1].email: Co-authors need an email (missing)."
         );
     }
 
@@ -564,7 +555,8 @@ mod tests {
             err.to_string(),
             "Hub didn't accept VALENCY_TOKEN (cli_token_invalid)."
         );
-        assert_eq!(err.json()["error"]["message"], body["error"]["message"]);
+        assert_eq!(err.json()["error"]["message"], err.to_string());
+        assert_eq!(err.json()["error"]["code"], "cli_token_invalid");
         assert_eq!(err.json()["error"]["who"], "researcher");
     }
 
@@ -783,8 +775,8 @@ mod tests {
         );
         assert_eq!(
             err.to_string(),
-            "This account has made the most submissions Hub takes in a day. \
-             (submission_cap_reached) Hub takes 1000 new submissions per account in 24 hours. \
+            "This account has made the most submissions Hub takes in a day \
+             (submission_cap_reached). Hub takes 1000 new submissions per account in 24 hours. \
              Submit again in 5 hours."
         );
         let json = err.json();

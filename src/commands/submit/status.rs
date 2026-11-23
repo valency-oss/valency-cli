@@ -165,11 +165,7 @@ impl Status {
 
     fn next_step(&self) -> Option<next::Next> {
         match self {
-            Status::Failed(_, failure) => Some(next::for_failure_seen_by_status(
-                failure
-                    .as_ref()
-                    .map_or(Disposition::Unknown, |f| f.disposition),
-            )),
+            Status::Failed(_, failure) => Some(next::for_failure_seen_by_status(failure.as_ref())),
             _ => None,
         }
     }

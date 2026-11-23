@@ -21,6 +21,9 @@ pub enum HubError {
     },
     /// No answer from Hub: DNS, TLS, a refused connection or a timeout.
     Network(String),
+    /// Hub's TLS certificate can't be checked: the system has no CA certificates, or none that
+    /// issued it, as behind a proxy that inspects TLS. Waiting won't help.
+    Untrusted(String),
     /// An answer this CLI can't read, such as a proxy's HTML page.
     Unexpected {
         status: u16,
@@ -94,6 +97,7 @@ impl HubError {
             }
             HubError::RateLimited { .. } => "rate_limited",
             HubError::Network(_) => "hub_unreachable",
+            HubError::Untrusted(_) => "tls_untrusted",
             HubError::Unexpected { .. } => "hub_response_invalid",
             HubError::Unsendable(_) => "answers_invalid",
         }
@@ -105,7 +109,10 @@ impl HubError {
                 Some(err.status)
             }
             HubError::Unexpected { status, .. } => Some(*status),
-            HubError::RateLimited { .. } | HubError::Network(_) | HubError::Unsendable(_) => None,
+            HubError::RateLimited { .. }
+            | HubError::Network(_)
+            | HubError::Untrusted(_)
+            | HubError::Unsendable(_) => None,
         }
     }
 
@@ -118,6 +125,10 @@ impl HubError {
             {
                 next::COAUTHOR_EMAILS
             }
+            HubError::Api(err) if err.code == "duplicate_file" => match &err.duplicate {
+                Some(found) => next::for_duplicate(found.relationship),
+                None => next::for_code(self.code(), self.status()),
+            },
             _ => next::for_code(self.code(), self.status()),
         }
     }
@@ -140,7 +151,15 @@ impl HubError {
                 }
                 json!({ "error": body })
             }
-            HubError::Api(err) | HubError::Unauthorized(err) | HubError::UpgradeRequired(err) => {
+            HubError::Unauthorized(err) => {
+                // The same sentence stderr prints; Hub's code stays.
+                let mut body = err.body.clone();
+                if let Some(body) = body.as_object_mut() {
+                    body.insert("message".into(), self.to_string().into());
+                }
+                json!({ "error": body })
+            }
+            HubError::Api(err) | HubError::UpgradeRequired(err) => {
                 json!({ "error": err.body })
             }
             HubError::Unsendable(errors) => json!({ "error": {
@@ -150,7 +169,10 @@ impl HubError {
                     "path": e.path, "code": e.code, "message": e.message,
                 })).collect::<Vec<_>>(),
             }}),
-            HubError::RateLimited { .. } | HubError::Network(_) | HubError::Unexpected { .. } => {
+            HubError::RateLimited { .. }
+            | HubError::Network(_)
+            | HubError::Untrusted(_)
+            | HubError::Unexpected { .. } => {
                 json!({ "error": { "code": self.code(), "message": self.to_string() } })
             }
         }
@@ -203,7 +225,7 @@ impl fmt::Display for HubError {
                 if err.code == "token_permission" {
                     write!(f, "VALENCY_TOKEN can't do that (token_permission).")?;
                 } else {
-                    write!(f, "{} ({})", err.message, err.code)?;
+                    write!(f, "{}", coded(&err.message, &err.code))?;
                 }
                 if let Some(reason) = &err.reason {
                     write!(f, "\n  reason: {reason}")?;
@@ -243,6 +265,11 @@ impl fmt::Display for HubError {
                 write!(f, "Hub is rate limiting requests ({}).", self.code())
             }
             HubError::Network(detail) => write!(f, "Couldn't reach Hub: {detail}"),
+            HubError::Untrusted(detail) => write!(
+                f,
+                "Couldn't check Hub's TLS certificate against this system's CA certificates \
+                 (tls_untrusted): {detail}"
+            ),
             HubError::Unexpected { status, detail } => write!(
                 f,
                 "Hub answered HTTP {status}, and this CLI couldn't read the answer: {detail}"
@@ -255,9 +282,19 @@ impl fmt::Display for HubError {
     }
 }
 
+/// The one form for a message and its code: the code goes before the closing full stop, as in
+/// "Hub didn't accept VALENCY_TOKEN (cli_token_invalid)." A message with no stop gets one.
+pub(crate) fn coded(message: &str, code: &str) -> String {
+    let message = message.trim_end();
+    match message.char_indices().last() {
+        Some((i, stop @ ('.' | '!' | '?'))) => format!("{} ({code}){stop}", &message[..i]),
+        _ => format!("{message} ({code})."),
+    }
+}
+
 fn write_field_errors(f: &mut fmt::Formatter<'_>, errors: &[FieldError]) -> fmt::Result {
     for err in errors {
-        write!(f, "\n  {}: {} ({})", err.path, err.message, err.code)?;
+        write!(f, "\n  {}: {}", err.path, coded(&err.message, &err.code))?;
     }
     Ok(())
 }
@@ -336,6 +373,48 @@ impl fmt::Display for UploadError {
     }
 }
 
+/// A request that never reached Hub. A TLS trust failure is its own error: no wait fixes it.
+pub(crate) fn no_answer(err: &reqwest::Error) -> HubError {
+    if tls_untrusted(err) {
+        HubError::Untrusted(chain(err))
+    } else {
+        HubError::Network(chain(err))
+    }
+}
+
+/// rustls's own errors, wherever they sit in the chain. An `io::Error` hides the error it wraps
+/// from `source()`, and a handshake failure arrives as an `io::Error` inside another, so every
+/// one is opened down to what it holds.
+fn tls_untrusted(err: &(dyn std::error::Error + 'static)) -> bool {
+    let mut cause = Some(err);
+    while let Some(current) = cause {
+        let mut level = Some(current);
+        while let Some(error) = level {
+            if error
+                .downcast_ref::<rustls::Error>()
+                .is_some_and(is_trust_failure)
+            {
+                return true;
+            }
+            level = error
+                .downcast_ref::<std::io::Error>()
+                .and_then(std::io::Error::get_ref)
+                .map(|inner| inner as &(dyn std::error::Error + 'static));
+        }
+        cause = current.source();
+    }
+    false
+}
+
+fn is_trust_failure(err: &rustls::Error) -> bool {
+    match err {
+        rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer) => true,
+        // rustls-platform-verifier's empty trust store, which it reports as a general error.
+        rustls::Error::General(message) => message.contains("CA certificates"),
+        _ => false,
+    }
+}
+
 /// A network error with its causes, which reqwest's own message leaves out.
 pub(crate) fn chain(err: &reqwest::Error) -> String {
     let mut out = err.to_string();
@@ -372,6 +451,55 @@ fn in_words(wait: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tls_trust_failure_is_told_apart_from_the_network() {
+        #[derive(Debug)]
+        struct Wrapped(Box<dyn std::error::Error + Send + Sync>);
+        impl fmt::Display for Wrapped {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("builder error")
+            }
+        }
+        impl std::error::Error for Wrapped {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(&*self.0)
+            }
+        }
+        let empty_store = Wrapped(Box::new(rustls::Error::General(
+            "No CA certificates were loaded from the system".into(),
+        )));
+        // As a real handshake reports it: an `io::Error` inside an `io::Error`.
+        let unknown_issuer = Wrapped(Box::new(std::io::Error::other(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer),
+        ))));
+        let refused = Wrapped(Box::new(std::io::Error::from(
+            std::io::ErrorKind::ConnectionRefused,
+        )));
+        let expired = Wrapped(Box::new(rustls::Error::InvalidCertificate(
+            rustls::CertificateError::Expired,
+        )));
+
+        assert!(tls_untrusted(&empty_store));
+        assert!(tls_untrusted(&unknown_issuer));
+        assert!(!tls_untrusted(&refused));
+        assert!(!tls_untrusted(&expired));
+        let next = HubError::Untrusted("x".into()).next();
+        assert_eq!((next.who, next.retry), (next::Who::Researcher, false));
+        assert!(next.step.contains("ca-certificates"), "{}", next.step);
+        assert!(HubError::Network("x".into()).next().retry);
+    }
+
+    #[test]
+    fn a_code_goes_before_the_closing_stop() {
+        assert_eq!(coded("Hub says no.", "x"), "Hub says no (x).");
+        assert_eq!(coded("Really? ", "x"), "Really (x)?");
+        assert_eq!(
+            coded("valency.toml:2:3: bad", "x"),
+            "valency.toml:2:3: bad (x)."
+        );
+    }
 
     #[test]
     fn missing_coauthor_emails_alone_are_the_researchers_to_give() {
