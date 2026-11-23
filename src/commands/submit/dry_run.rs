@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::{Outcome, Pointer, Remote, Step, next_step, read, short};
+use super::{Gone, Outcome, Pointer, Remote, Step, next_step, read, short};
 use crate::archive::{self, Packed};
 use crate::cli::CliError;
 use crate::exit::Exit;
@@ -98,7 +98,10 @@ impl Plan {
     fn asks(&self) -> bool {
         matches!(
             self,
-            Plan::NewVersion { .. } | Plan::NewPaperAgain { .. } | Plan::FinishInReview { .. }
+            Plan::NewVersion { .. }
+                | Plan::NewPaperAgain { .. }
+                | Plan::Resume { .. }
+                | Plan::FinishInReview { .. }
         )
     }
 
@@ -117,16 +120,17 @@ impl Plan {
             ),
             Plan::ReplaceStaleUpload { submission } => format!(
                 "Submission {submission} is waiting for an upload an earlier run started. Would \
-                 wait up to 30 seconds for Hub to get it and continue that submission, or else \
-                 discard it and submit this folder again."
+                 wait up to 30 seconds for Hub to get it and continue that submission. If Hub \
+                 doesn't get it, would discard it and go on as if valency.toml had no submission \
+                 id."
             ),
             Plan::Resume {
                 submission,
                 review_url,
             } => format!(
                 "Would continue submission {submission}, with the files an earlier run uploaded: \
-                 wait for Hub to parse them, then save the answers and finalize. See it on Hub: \
-                 {review_url}"
+                 wait for Hub to parse them, then ask before finishing it with the answers in \
+                 valency.toml, replacing edits made in the Hub wizard. See it on Hub: {review_url}"
             ),
             Plan::FinishInReview {
                 submission,
@@ -142,7 +146,8 @@ impl Plan {
             ),
             Plan::ReportFailure { submission, code } => format!(
                 "Hub couldn't process submission {submission} ({code}). Would report it and \
-                 remove it from valency.toml's [hub] table, so the next submit starts over."
+                 remove its id from valency.toml's [hub] table, so the next submit no longer \
+                 resumes it."
             ),
         }
     }
@@ -159,6 +164,13 @@ pub async fn dry_run(hub: &impl HubApi, root: &Path, json: bool) -> Result<Exit,
     err!("{}", files(&packed));
     let pointer = Pointer::from_toml(answers.hub.as_ref());
     let remote = read(hub, pointer).await?;
+    let target: Option<WorkId> = match &remote {
+        Remote::Work(work) if work.removed => None,
+        Remote::Gone(Gone::Work(_)) => None,
+        _ => pointer.work,
+    };
+    hub.check(&answers, target).await?;
+    errln!("Hub accepts the answers.");
     let plan = match Plan::from_remote(&remote, &packed) {
         Ok(plan) => plan,
         Err(outcome) => {
@@ -171,12 +183,7 @@ pub async fn dry_run(hub: &impl HubApi, root: &Path, json: bool) -> Result<Exit,
             return Ok(Exit::from(&outcome));
         }
     };
-    let target: Option<WorkId> = match plan {
-        Plan::NewPaperAgain { .. } => None,
-        _ => pointer.work,
-    };
-    hub.check(&answers, target).await?;
-    errln!("Hub accepts the answers.\n{}\n{LIMIT}", plan.message());
+    errln!("{}\n{LIMIT}", plan.message());
     if json {
         let mut ready = ready_json(&packed);
         ready["plan"] = plan.json();
@@ -375,6 +382,10 @@ mod tests {
                     .all(|c| matches!(c, Call::Check(_) | Call::Submission(_) | Call::Work(_))),
                 "{calls:?}"
             );
+            assert!(
+                calls.iter().any(|c| matches!(c, Call::Check(_))),
+                "{calls:?}"
+            );
             assert_eq!(fs::read(&toml).unwrap(), before, "{pointer}");
             let entries: Vec<_> = fs::read_dir(dir.path()).unwrap().collect();
             assert_eq!(entries.len(), 2, "only main.tex and valency.toml");
@@ -417,8 +428,8 @@ mod tests {
                 "replace_stale_upload",
                 false,
             ),
-            (Remote::Submission(status(Uploaded)), "resume", false),
-            (Remote::Submission(status(Processing)), "resume", false),
+            (Remote::Submission(status(Uploaded)), "resume", true),
+            (Remote::Submission(status(Processing)), "resume", true),
             (
                 Remote::Submission(status(ReadyToFinalize)),
                 "finish_in_review",
@@ -485,6 +496,28 @@ mod tests {
             "Some answers need fixing. (answers_invalid)\n\
              \x20 authors[1].email: Co-authors need an email. (missing)\n\
              \x20 license: Hub has no license CC-BY-9. (license_unknown)"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stale_pointer_still_gets_hubs_field_errors() {
+        let dir = folder(Some(&format!("[hub]\nsubmission = \"{SUBMISSION}\"\n")));
+        let refusal = json!({ "error": {
+            "code": "answers_invalid",
+            "message": "Some answers need fixing.",
+            "errors": [{ "path": "license", "code": "license_unknown",
+                         "message": "Hub has no license CC-BY-9." }],
+        }});
+        let hub = FakeHub::default()
+            .submission_replies([Err(fake::api_error(404, "not_found"))])
+            .check_replies([Err(fake::api_error_body(422, refusal))]);
+
+        let err = dry_run(&hub, dir.path(), false).await.unwrap_err();
+
+        assert_eq!(err.code(), "answers_invalid");
+        assert_eq!(
+            hub.calls(),
+            [Call::Submission(SUBMISSION), Call::Check(None)]
         );
     }
 

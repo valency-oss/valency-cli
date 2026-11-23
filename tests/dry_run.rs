@@ -143,6 +143,51 @@ async fn a_paper_on_hub_is_checked_as_its_new_version_and_nothing_is_written() {
     assert_eq!(fs::read(dir.path().join("valency.toml")).unwrap(), toml);
 }
 
+#[tokio::test]
+async fn the_author_book_and_config_folder_are_left_alone() {
+    let dir = folder();
+    let home = TempDir::new().unwrap();
+    let books = [
+        home.path().join(".config/valency/authors.json"),
+        home.path().join("config/valency/authors.json"),
+        home.path().join("valency/authors.json"),
+    ];
+    let seeded = br#"{"version":1,"authors":[]}"#;
+    fs::create_dir_all(books[0].parent().unwrap()).unwrap();
+    fs::write(&books[0], seeded).unwrap();
+    let server = hub(204, None).await;
+    on_hub(&server, &dir).await;
+
+    let out = Command::cargo_bin("valency")
+        .unwrap()
+        .current_dir(dir.path())
+        .args(["submit", "--dry-run", "--json"])
+        .env("HOME", home.path())
+        .env("APPDATA", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join("config"))
+        .env("VALENCY_HUB_URL", server.uri())
+        .env("VALENCY_TOKEN", "tok_good")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(fs::read(&books[0]).unwrap(), seeded);
+    assert!(!books[1].exists() && !books[2].exists());
+    let mut written = Vec::new();
+    let mut stack = vec![home.path().to_owned()];
+    while let Some(next) = stack.pop() {
+        for entry in fs::read_dir(next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                written.push(path);
+            }
+        }
+    }
+    assert_eq!(written, [books[0].clone()]);
+}
+
 #[test]
 fn dry_run_refuses_wait_and_yes() {
     for flag in [&["--wait", "90s"][..], &["--yes"]] {

@@ -78,10 +78,10 @@ Hub reads the title and abstract from the paper. Set them only when the research
 3. **Ask** for each of the researcher's calls above, one topic at a time, in that order.
 4. **Write the answers** in the format `valency init --help` gives, then run
    `valency init --answers <file> --json`.
-5. **Dry run.** Run `valency submit --dry-run --json`, and show the researcher which files will be
-   sent and which are left out, and what `plan.message` says `submit` would do. A file they want
-   left out goes in `.hubignore`. If they asked only to prepare the paper, stop here: tell them
-   it's ready to submit.
+5. **Dry run.** Run `valency submit --dry-run --json`. Show the researcher which files are in the
+   archive and which are left out, and tell them `plan.message`, which says what `submit` would do
+   with them. A file they want left out goes in `.hubignore`. If they asked only to prepare the
+   paper, stop here, and tell them `plan.message`.
 6. **Submit.** Run `valency submit --json --wait 90s`.
 7. **Hand over**, as below.
 
