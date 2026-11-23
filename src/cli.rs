@@ -77,7 +77,8 @@ whether Hub will find a duplicate or fail to parse it.
 
 With --json, status is finalized, unchanged, failed or incomplete. Failed and incomplete
 results carry next, retry and who beside status. With --dry-run, status is ready, and plan
-gives the action submit would take, whether it asks first, and a message.
+gives the action submit would take, whether it may ask a question first, and a
+message.
 
 Exit 2: submit needs a yes, with no terminal and no --yes (confirmation_needed). The question
 is the error's message.

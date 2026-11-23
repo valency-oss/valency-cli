@@ -45,6 +45,7 @@ pub enum Plan {
     ReportFailure {
         submission: String,
         code: String,
+        review_url: String,
     },
 }
 
@@ -75,6 +76,7 @@ impl Plan {
             Step::Done(Outcome::Failed { failure, .. }) => Plan::ReportFailure {
                 submission,
                 code: failure.map_or_else(|| "unknown".to_owned(), |f| f.code),
+                review_url,
             },
             Step::Done(outcome) => return Err(outcome),
         })
@@ -94,12 +96,14 @@ impl Plan {
         }
     }
 
-    /// Whether `submit` asks first, a question `--yes` answers.
+    /// Whether `submit` may ask a question, which `--yes` answers. After a stale upload, it
+    /// depends on whether Hub gets the upload and on what `[hub]` holds besides.
     fn asks(&self) -> bool {
         matches!(
             self,
             Plan::NewVersion { .. }
                 | Plan::NewPaperAgain { .. }
+                | Plan::ReplaceStaleUpload { .. }
                 | Plan::Resume { .. }
                 | Plan::FinishInReview { .. }
         )
@@ -120,9 +124,9 @@ impl Plan {
             ),
             Plan::ReplaceStaleUpload { submission } => format!(
                 "Submission {submission} is waiting for an upload an earlier run started. Would \
-                 wait up to 30 seconds for Hub to get it and continue that submission. If Hub \
-                 doesn't get it, would discard it and go on as if valency.toml had no submission \
-                 id."
+                 wait up to 30 seconds for Hub to get it, then ask before finishing that \
+                 submission. If Hub doesn't get it, would discard it and go on as if valency.toml \
+                 had no submission id, which may also ask a question."
             ),
             Plan::Resume {
                 submission,
@@ -144,8 +148,13 @@ impl Plan {
                 "Would send nothing: it's already finalized. Preview and publish it on Hub: \
                  {review_url}"
             ),
-            Plan::ReportFailure { submission, code } => format!(
-                "Hub couldn't process submission {submission} ({code}). Would report it and \
+            Plan::ReportFailure {
+                submission,
+                code,
+                review_url,
+            } => format!(
+                "Hub couldn't process submission {submission} ({code}): {review_url}. Would \
+                 report it and \
                  remove its id from valency.toml's [hub] table, so the next submit no longer \
                  resumes it."
             ),
@@ -426,7 +435,7 @@ mod tests {
             (
                 Remote::Submission(status(AwaitingUpload)),
                 "replace_stale_upload",
-                false,
+                true,
             ),
             (Remote::Submission(status(Uploaded)), "resume", true),
             (Remote::Submission(status(Processing)), "resume", true),
