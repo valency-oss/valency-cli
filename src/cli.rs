@@ -86,6 +86,9 @@ With --work WORK_ID, a folder whose valency.toml has no [hub] table, such as a f
 sends a new version of that paper, as if [hub] named it; once submit acts, it writes [hub] as
 usual. A paper this token can't add a version to fails with Hub's own error.
 
+In CI or a script, run submit --yes --json --wait DURATION. The README's Automation and CI
+section shows a full job.
+
 With --json, status is finalized, unchanged, failed or incomplete. Failed and incomplete
 results carry next, retry and who beside status. With --dry-run, status is ready, and plan
 gives the action submit would take, whether it may ask a question first, and a

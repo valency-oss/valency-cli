@@ -110,6 +110,85 @@ valency skill                    # prints the skill, for an agent that hasn't in
 Then ask your agent to "submit this paper to Valency". Running `valency skill install` again
 replaces the skill with the one for your CLI's version.
 
+## Automation and CI
+
+`valency` runs without a terminal, so a CI job or a script can submit the paper. Publishing still
+happens on Hub: the run ends with a draft waiting for the researcher's approval, at the
+`review_url` it prints.
+
+- **Token.** Create a token in Hub with only "Submit papers" on, and store it as a CI secret
+  that the job reads as `VALENCY_TOKEN`.
+- **Answers.** Commit `valency.toml`, or write it in the job with
+  `valency init --answers - --yes --json < answers.json`. Keep `answers.json` out of the folder
+  you submit.
+- **Attestation.** `attested = true` is the researcher's confirmation that they are an author of
+  the paper or are authorized to submit it. The person who sets up an unattended run gives it by
+  setting the run up.
+- **Co-author emails.** Hub needs every co-author's email. An unattended run can't ask for one, so
+  put them in `valency.toml` or the author book in advance. Otherwise Hub refuses the answers,
+  and the error's `who` is `researcher`.
+- **Submit** with `valency submit --yes --json --wait 10m`. `--yes` answers submit's question,
+  and `--json` prints one result object.
+- **Exit codes.** 0: finalized or unchanged. 1: failed; the JSON's `next` and `who` say what to
+  do. 2: a usage error. 75: not finished yet; run the same command again in the same folder,
+  after the wait `next` names. It resumes from the `[hub]` table it wrote.
+- **Updates.** The daily update check stays quiet when `CI` is set, as it is on GitHub Actions,
+  or with `--json`, `--yes` or `VALENCY_NO_UPDATE_CHECK`.
+
+A job that runs again should send a new version of the same paper, not a new paper. Either:
+
+- (a) submit once, then commit `valency.toml` with the `[hub]` table `submit` wrote, or
+- (b) pass the paper's work id on each run: `valency submit --work <id> --yes --json`. It needs no
+  `[hub]` table, and exits 2 (`work_mismatch`) when `valency.toml` names another paper.
+
+Submit from a clean staging folder that holds only `valency.toml` and what the paper needs, such
+as the built PDF or the sources. Don't submit a checkout or its `build/` folder directly: stale
+files there go to Hub with the paper.
+
+A minimal GitHub Actions job. While the CLI's repository is private, it installs a pinned release
+with `gh release download`, using a token that can read `valency-oss/valency-cli`. Once releases
+are public, the installer works too:
+`curl -fsSL https://github.com/valency-oss/valency-cli/releases/download/v0.1.0-rc.2/valency-installer.sh | sh`.
+
+```yaml
+name: Submit the paper to Valency Hub
+on: workflow_dispatch
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    env:
+      VALENCY_VERSION: v0.1.0-rc.2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the paper
+        run: latexmk -pdf -outdir=build main.tex
+      - name: Install valency
+        env:
+          GH_TOKEN: ${{ secrets.VALENCY_CLI_READ_TOKEN }}
+        run: |
+          gh release download "$VALENCY_VERSION" --repo valency-oss/valency-cli \
+            --pattern valency-x86_64-unknown-linux-musl.tar.xz --dir "$RUNNER_TEMP"
+          tar -xJf "$RUNNER_TEMP/valency-x86_64-unknown-linux-musl.tar.xz" \
+            --strip-components=1 -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Stage what Hub gets
+        run: |
+          mkdir "$RUNNER_TEMP/paper"
+          cp valency.toml build/main.pdf "$RUNNER_TEMP/paper/"
+      - name: Submit
+        working-directory: ${{ runner.temp }}/paper
+        env:
+          VALENCY_TOKEN: ${{ secrets.VALENCY_TOKEN }}
+        run: |
+          for attempt in 1 2 3; do
+            status=0
+            valency submit --yes --json --wait 10m || status=$?
+            [ "$status" -ne 75 ] && exit "$status"
+          done
+          exit 75
+```
+
 ## Configuration
 
 | Variable                  | Meaning                                                        |
@@ -117,6 +196,7 @@ replaces the skill with the one for your CLI's version.
 | `VALENCY_TOKEN`           | Your personal access token from Hub settings. Required.        |
 | `VALENCY_HUB_URL`         | The Hub to talk to. Defaults to `https://hub.valency.io`.      |
 | `VALENCY_NO_UPDATE_CHECK` | Set to anything to turn off the daily check for a new release. |
+| `CI`                      | Set, as CI services do, to turn off the daily check too.       |
 
 ## Exit codes
 
