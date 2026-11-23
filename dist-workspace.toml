@@ -6,7 +6,8 @@ cargo-dist-version = "0.34.0"
 ci = "github"
 installers = ["shell", "powershell"]
 targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-musl", "x86_64-apple-darwin", "x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"]
-github-attestations = true
+# Off while the repository is private: the Team plan attests public repositories only. Turn it back on in the PR that makes the repository public
+github-attestations = false
 install-path = ["$XDG_BIN_HOME/", "$XDG_DATA_HOME/../bin", "~/.local/bin"]
 pr-run-mode = "plan"
 # Releases start from a manual dispatch with a tag; the default tag "dry-run" builds every target and publishes nothing
