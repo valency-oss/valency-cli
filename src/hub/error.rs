@@ -58,6 +58,18 @@ pub struct FieldError {
     pub message: String,
 }
 
+impl FieldError {
+    /// Only the researcher has a co-author's email: an agent would have to invent one.
+    fn is_missing_coauthor_email(&self) -> bool {
+        self.code == "missing"
+            && self
+                .path
+                .strip_prefix("authors[")
+                .and_then(|rest| rest.strip_suffix("].email"))
+                .is_some_and(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit()))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct DuplicateMatch {
     pub relationship: MatchRelationship,
@@ -98,7 +110,16 @@ impl HubError {
     }
 
     pub fn next(&self) -> Next {
-        next::for_code(self.code(), self.status())
+        match self {
+            HubError::Api(err)
+                if err.code == "answers_invalid"
+                    && !err.errors.is_empty()
+                    && err.errors.iter().all(FieldError::is_missing_coauthor_email) =>
+            {
+                next::COAUTHOR_EMAILS
+            }
+            _ => next::for_code(self.code(), self.status()),
+        }
     }
 
     pub fn json(&self) -> Value {
@@ -351,6 +372,37 @@ fn in_words(wait: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_coauthor_emails_alone_are_the_researchers_to_give() {
+        let refusal = |errors: serde_json::Value| {
+            let body = serde_json::json!({ "error": {
+                "code": "answers_invalid", "message": "Some answers need fixing.", "errors": errors,
+            }});
+            HubError::from_response(422, body.to_string().as_bytes(), None).next()
+        };
+        let email = |i: u32| {
+            serde_json::json!({
+                "path": format!("authors[{i}].email"), "code": "missing", "message": "Co-authors need an email.",
+            })
+        };
+        let license = serde_json::json!({ "path": "license", "code": "unknown", "message": "No." });
+
+        assert_eq!(
+            refusal(serde_json::json!([email(1), email(2)])),
+            next::COAUTHOR_EMAILS
+        );
+        assert_eq!(
+            refusal(serde_json::json!([email(1), license])),
+            next::for_code("answers_invalid", Some(422))
+        );
+        let bad_email =
+            serde_json::json!({ "path": "authors[1].email", "code": "invalid", "message": "No." });
+        assert_eq!(
+            refusal(serde_json::json!([bad_email])).who,
+            next::Who::Agent
+        );
+    }
 
     #[test]
     fn a_wait_reads_in_words_rounded_up() {

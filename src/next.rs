@@ -74,6 +74,11 @@ pub const ATTEST: Next = researcher(
      attested to true only if they do, then run the same command again.",
     false,
 );
+pub const COAUTHOR_EMAILS: Next = researcher(
+    "Ask the researcher for the email of each co-author errors[].path names, add them to the \
+     answers, then run the same command again.",
+    false,
+);
 pub const RATE_LIMITED: Next = agent(
     "Wait a minute or two, then run the same command again.",
     true,
@@ -262,6 +267,11 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
             "Ask the researcher which paper this folder is. To go on with the one valency.toml \
              names, leave off --work. To send it as a new version of the --work paper instead, \
              delete the [hub] table from valency.toml, then run the same command again.",
+            false,
+        ),
+        "work_removed" => researcher(
+            "Ask the researcher which paper this folder is. To submit it as a new paper, leave \
+             off --work.",
             false,
         ),
         "duplicate_file" => researcher(

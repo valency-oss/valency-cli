@@ -284,8 +284,8 @@ async fn hubs_refusal_is_printed_per_field_and_exits_1() {
         [
             "Some answers need fixing. (answers_invalid)",
             "  authors[1].email: Co-authors need an email. (missing)",
-            "Fix each answer that errors[].path names, or the line and column the message \
-             names, then run the same command again.",
+            "Ask the researcher for the email of each co-author errors[].path names, add them \
+             to the answers, then run the same command again.",
         ]
     );
 
@@ -295,7 +295,7 @@ async fn hubs_refusal_is_printed_per_field_and_exits_1() {
     let error = passed_through["error"].as_object_mut().unwrap();
     error.insert("next".into(), json!(lines.last().unwrap()));
     error.insert("retry".into(), json!(false));
-    error.insert("who".into(), json!("agent"));
+    error.insert("who".into(), json!("researcher"));
     assert_eq!(
         serde_json::from_slice::<Value>(&out.stdout).unwrap(),
         passed_through
