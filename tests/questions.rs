@@ -122,9 +122,13 @@ async fn json_nests_the_reference_and_the_merged_draft_and_writes_nothing() {
         "\\author{Charles Babbage}",
     )
     .unwrap();
-    let book = run.home.path().join(".config/valency/authors.json");
-    fs::create_dir_all(book.parent().unwrap()).unwrap();
-    fs::write(&book, "{\"authors\": []}\n").unwrap();
+    let theo = json!({ "given_names": "Theo", "family_name": "Marlow",
+                       "email": "theo@example.org" });
+    for config in [".config/valency", "valency"] {
+        let book = run.home.path().join(config).join("authors.json");
+        fs::create_dir_all(book.parent().unwrap()).unwrap();
+        fs::write(&book, json!({ "authors": [theo] }).to_string()).unwrap();
+    }
     let before = (files(run.folder.path()), files(run.home.path()));
 
     let out = run.questions(&server, Some("tok_good"), true);
@@ -144,7 +148,7 @@ async fn json_nests_the_reference_and_the_merged_draft_and_writes_nothing() {
                 { "given_names": "Charles", "family_name": "Babbage",
                   "affiliations": [{ "name": "Analytical Engines Ltd" }] },
             ],
-            "book": [],
+            "book": [theo],
         })
     );
     assert_eq!(body.as_object().unwrap().len(), 2);

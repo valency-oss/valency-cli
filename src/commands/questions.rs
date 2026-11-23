@@ -25,8 +25,10 @@ pub async fn questions(
     let entries = book.as_ref().map_or(&[][..], AuthorsBook::entries);
     let draft = authors::draft(hub, root, &me.user, entries).await?;
     if json {
-        let mut out = authors::draft_json(&draft);
-        out["reference"] = serde_json::to_value(&reference).expect("reference serializes");
+        let out = serde_json::json!({
+            "reference": reference,
+            "draft": authors::draft_json(&draft),
+        });
         outln!("{out}");
     } else {
         err!("{}", listing(&reference));

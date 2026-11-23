@@ -412,12 +412,12 @@ pub fn draft_json(draft: &Draft) -> serde_json::Value {
         Source::MainFile(main) => Some(main.as_str()),
         Source::TexWithoutRoot | Source::NoTex => None,
     };
-    json!({ "draft": {
+    json!({
         "main_file": main_file,
         "submitter": draft.submitter.as_str(),
         "authors": draft.authors,
         "book": draft.book,
-    }})
+    })
 }
 
 #[cfg(test)]
@@ -845,7 +845,7 @@ mod tests {
         );
         assert_eq!(
             draft_json(&draft),
-            json!({ "draft": {
+            json!({
                 "main_file": "main.tex",
                 "submitter": "added",
                 "authors": [
@@ -854,7 +854,7 @@ mod tests {
                     { "given_names": "Charles", "family_name": "Babbage" },
                 ],
                 "book": [],
-            }})
+            })
         );
     }
 }

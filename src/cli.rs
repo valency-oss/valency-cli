@@ -65,7 +65,8 @@ fn init_help() -> String {
          Without --json, it lists the same on stderr.",
         Some(
             "Exit 2: no terminal and no --answers (not_a_terminal), or valency.toml exists with no \
-             --yes\nand no terminal to ask on (valency_toml_exists).",
+             --yes\nand no terminal to ask on (valency_toml_exists). --questions needs no terminal, \
+             and exits 2\nonly with --answers or --yes.",
         ),
     )
 }
