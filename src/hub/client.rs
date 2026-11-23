@@ -586,7 +586,7 @@ mod tests {
         assert!(
             err.next()
                 .step
-                .starts_with("Update valency with valency self update."),
+                .starts_with("Update valency with valency upgrade."),
             "{}",
             err.next().step
         );

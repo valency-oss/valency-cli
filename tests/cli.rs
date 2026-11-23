@@ -91,6 +91,12 @@ fn yes_belongs_to_init_and_submit_only() {
 }
 
 #[test]
+fn upgrade_replaces_self_update() {
+    valency().args(["self", "update"]).assert().code(2);
+    assert!(help(&["upgrade"]).contains("When a newer release exists, writes it over this copy"));
+}
+
+#[test]
 fn check_is_gone_and_submit_dry_run_states_its_limit() {
     valency().arg("check").assert().code(2);
     let help = help(&["submit"]);

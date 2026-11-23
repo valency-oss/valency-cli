@@ -228,14 +228,14 @@ fn every_suppression_rule_turns_the_check_off() {
         &["init", "--answers", "answers.json"],
         &["skill"],
         &["skill", "install"],
-        &["self", "update"],
+        &["upgrade"],
     ] {
         assert!(!gate(args, &[], true), "{args:?}");
     }
 }
 
 #[test]
-fn self_update_needs_a_receipt_for_this_copy() {
+fn upgrade_needs_a_receipt_for_this_copy() {
     let dir = TempDir::new().unwrap();
     let bin = dir.path().join("bin");
     fs::create_dir(&bin).unwrap();
@@ -244,7 +244,7 @@ fn self_update_needs_a_receipt_for_this_copy() {
     let exe = bin.join(&name);
 
     let missing = Updater::new(&receipt, exe.clone()).err().unwrap();
-    assert_eq!(missing.code(), "self_update_unavailable");
+    assert_eq!(missing.code(), "upgrade_unavailable");
     assert!(
         missing.to_string().contains("no install receipt"),
         "{missing}"
@@ -259,13 +259,13 @@ fn self_update_needs_a_receipt_for_this_copy() {
     };
     receipt_for(&elsewhere);
     let other = Updater::new(&receipt, exe.clone()).err().unwrap();
-    assert_eq!(other.code(), "self_update_unavailable");
+    assert_eq!(other.code(), "upgrade_unavailable");
 
     receipt_for(&bin);
     assert!(Updater::new(&receipt, exe.clone()).is_ok());
     for renamed in ["valency-old", "valency.bak"] {
         let err = Updater::new(&receipt, bin.join(renamed)).err().unwrap();
-        assert_eq!(err.code(), "self_update_unavailable", "{renamed}");
+        assert_eq!(err.code(), "upgrade_unavailable", "{renamed}");
     }
     receipt_for(dir.path());
     assert!(Updater::new(&receipt, exe).is_ok(), "the prefix's bin");
@@ -308,7 +308,7 @@ mod installer {
     }
 
     #[tokio::test]
-    async fn self_update_runs_the_installer_into_the_receipts_directory() {
+    async fn upgrade_runs_the_installer_into_the_receipts_directory() {
         let server = release("0.2.0", RECORD).await;
         let setup = Setup::new("0.1.0", &server.uri());
 
@@ -320,7 +320,7 @@ mod installer {
     }
 
     #[tokio::test]
-    async fn self_update_on_the_latest_version_installs_nothing() {
+    async fn upgrade_on_the_latest_version_installs_nothing() {
         let server = release("0.2.0", RECORD).await;
         let setup = Setup::new("0.2.0", &server.uri());
 

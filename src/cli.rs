@@ -99,7 +99,7 @@ fn authors_draft_help() -> String {
     )
 }
 
-const SELF_UPDATE_HELP: &str = "\
+const UPGRADE_HELP: &str = "\
 When a newer release exists, writes it over this copy by running that release's installer into
 the folder valency's install receipt names. The installer also updates your shell profiles or
 user Path when the receipt says it changed them at install, and on Windows the old copy stays
@@ -109,7 +109,7 @@ github.com/valency-oss/valency-cli.
 With --json, prints {\"current\": \"0.1.0\", \"latest\": \"0.2.0\", \"updated\": true}, where current is
 the version that ran. A failure prints the usual {\"error\": {...}}.
 
-Exit 1 when valency can't update itself (self_update_unavailable), can't find the latest
+Exit 1 when valency can't update itself (upgrade_unavailable), can't find the latest
 release (update_check_failed) or the installer fails (update_failed). It exits 2 only for bad
 arguments, and never exits 75.";
 
@@ -190,19 +190,9 @@ pub enum Command {
         command: Option<SkillCommand>,
     },
 
-    /// Manage this copy of valency
-    #[command(name = "self")]
-    SelfManage {
-        #[command(subcommand)]
-        command: SelfCommand,
-    },
-}
-
-#[derive(Debug, Subcommand)]
-pub enum SelfCommand {
     /// Update valency to the latest release, with the installer that installed it
-    #[command(after_help = SELF_UPDATE_HELP)]
-    Update,
+    #[command(after_help = UPGRADE_HELP)]
+    Upgrade,
 }
 
 impl Command {
@@ -466,9 +456,7 @@ async fn command(cli: Cli) -> Exit {
             };
             commands::skill::install(scope, cli.json)
         }
-        Command::SelfManage {
-            command: SelfCommand::Update,
-        } => commands::self_update::self_update(cli.json).await,
+        Command::Upgrade => commands::upgrade::upgrade(cli.json).await,
     };
     match result {
         Ok(()) => Exit::Ok,

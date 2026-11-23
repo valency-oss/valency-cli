@@ -44,7 +44,7 @@ folder to your `PATH`. Open a new terminal, then run `valency --version`.
   `curl -fsSL https://github.com/valency-oss/valency-cli/releases/download/vX.Y.Z/valency-installer.sh | sh`.
 - To install somewhere else, set `VALENCY_INSTALL_DIR`. To leave your shell profiles unchanged, set
   `VALENCY_NO_MODIFY_PATH=1`.
-- To update, run `valency self update`. It runs the latest release's installer into the folder
+- To update, run `valency upgrade`. It runs the latest release's installer into the folder
   `valency` is in. Once a day, at a terminal, `valency` also checks for a new release and asks
   `Update now? [Y/n/s]`; `s` skips that version. It never asks with `--json` or `--yes`, without a
   terminal, or in CI. If you installed `valency` some other way, update it that way.
