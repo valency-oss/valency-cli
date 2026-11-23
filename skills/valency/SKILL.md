@@ -138,7 +138,8 @@ Hub reads the title and abstract from the paper. Set them only when the research
     already agreed to. After about ten minutes of exit 75, stop and tell the researcher which
     command to run later, with `review_url` when the JSON has one.
   - Unattended: keep every flag, `--yes` and `--work` included, and keep going as long as `who`
-    is `agent`.
+    is `agent`, for up to about ten minutes of exit 75. Then stop and report the command to run
+    later, with `review_url` when the JSON has one.
 
 ## Hand over
 
