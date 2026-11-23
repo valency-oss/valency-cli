@@ -94,11 +94,14 @@ pub struct Options {
     pub answers: Option<AnswersSource>,
     pub yes: bool,
     pub json: bool,
+    /// DIR as it was given, for commands init prints to run from where valency started.
+    pub dir: Option<PathBuf>,
 }
 
 /// What `init` settles before it contacts Hub: where the answers come from, and that
 /// valency.toml may be written.
 pub struct Ready {
+    dir: Option<PathBuf>,
     path: PathBuf,
     given: Option<Answers>,
     kept_hub: Option<HubPointer>,
@@ -154,6 +157,7 @@ pub fn prepare(
         }
     }
     Ok(Some(Ready {
+        dir: options.dir.clone(),
         path,
         given,
         kept_hub,
@@ -172,6 +176,7 @@ pub async fn init(
     install_skill: Option<&dyn Fn() -> Result<(), CliError>>,
 ) -> Result<(), CliError> {
     let Ready {
+        dir,
         path,
         given,
         kept_hub,
@@ -200,7 +205,7 @@ pub async fn init(
 
     if let Err(err) = hub.check(&answers, target).await {
         if interviewed {
-            save_interview(ui, root, &answers);
+            save_interview(ui, root, &answers, dir.as_deref());
         }
         return Err(err.into());
     }
@@ -252,7 +257,7 @@ fn is_saved_answers(root: &Path, file: &Path) -> bool {
 
 /// A new file each time, never one that is there already, so a refusal can't overwrite
 /// anything.
-fn save_interview(ui: &impl Ui, root: &Path, answers: &Answers) {
+fn save_interview(ui: &impl Ui, root: &Path, answers: &Answers, dir: Option<&Path>) {
     let mut json = serde_json::to_vec_pretty(answers).expect("answers serialize");
     json.push(b'\n');
     let names = std::iter::once(format!("{SAVED_ANSWERS}.json"))
@@ -265,11 +270,17 @@ fn save_interview(ui: &impl Ui, root: &Path, answers: &Answers) {
         match created {
             Ok(mut file) => {
                 match file.write_all(&json) {
-                    Ok(()) => ui.say(&format!(
-                        "Saved your answers in {name}. To fix what Hub names without answering \
-                         every question again, edit that file, then run: valency init --answers \
-                         {name}"
-                    )),
+                    Ok(()) => {
+                        let again = match dir {
+                            Some(dir) => format!("{} {}", dir.join(&name).display(), dir.display()),
+                            None => name.clone(),
+                        };
+                        ui.say(&format!(
+                            "Saved your answers in {name}. To fix what Hub names without \
+                             answering every question again, edit that file, then run: valency \
+                             init --answers {again}"
+                        ));
+                    }
                     Err(err) => ui.say(&format!("Couldn't save your answers in {name}: {err}")),
                 }
                 return;
@@ -412,6 +423,7 @@ mod tests {
                 answers,
                 yes,
                 json: false,
+                dir: None,
             };
             let root = self.root();
             let Some(ready) = prepare(&root, ui, &options, stdin.as_bytes())? else {
@@ -626,6 +638,7 @@ mod tests {
             answers: Some(AnswersSource::Stdin),
             yes: false,
             json: false,
+            dir: None,
         };
         let ready = prepare(&folder.root(), &ui, &options, ANSWERS.as_bytes())
             .unwrap()
@@ -949,6 +962,7 @@ mod tests {
             answers: None,
             yes: true,
             json: false,
+            dir: None,
         };
         let ready = prepare(&folder.root(), ui, &options, "".as_bytes())
             .unwrap()
@@ -999,6 +1013,7 @@ mod tests {
             answers: None,
             yes: true,
             json: false,
+            dir: None,
         };
         let ready = prepare(&folder.root(), &ui, &options, "".as_bytes())
             .unwrap()
@@ -1047,6 +1062,7 @@ mod tests {
             answers: Some(AnswersSource::Stdin),
             yes: false,
             json: false,
+            dir: None,
         };
         let ui = Script::new([]);
         let ready = prepare(&fresh.root(), &ui, &options, ANSWERS.as_bytes())
@@ -1094,5 +1110,26 @@ mod tests {
 
         assert_eq!(installs.get(), 0);
         assert!(!folder.dir.path().join("skill-offered").exists());
+    }
+
+    #[test]
+    fn a_saved_interview_names_the_command_to_run_from_where_valency_started() {
+        let answers: Answers =
+            toml::from_str(include_str!("../../tests/fixtures/answers/example.toml")).unwrap();
+        for (dir, again) in [
+            (None, "valency init --answers .valency-answers.json"),
+            (
+                Some(Path::new("works/ice-trends")),
+                "valency init --answers works/ice-trends/.valency-answers.json works/ice-trends",
+            ),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let ui = Script::new([]);
+
+            save_interview(&ui, root.path(), &answers, dir);
+
+            let said = ui.lines.borrow().join("\n");
+            assert!(said.ends_with(again), "{said}");
+        }
     }
 }

@@ -23,8 +23,9 @@ const MAIN_HELP: &str = "\
 Exit codes:
   0    Done.
   1    Failed. The error's code says why.
-  2    A usage error: a bad flag, or a question valency can't ask without a terminal
-       (not_a_terminal, valency_toml_exists, confirmation_needed).
+  2    A usage error: a bad flag, a DIR that isn't a folder (dir_invalid), or a question
+       valency can't ask without a terminal (not_a_terminal, valency_toml_exists,
+       confirmation_needed).
   75   Not finished. Run the same command again; submit picks up where it stopped. At a
        terminal, valency also exits 75 after updating itself, asked before the command or
        after Hub refused this version (cli_upgrade_required).
@@ -67,8 +68,8 @@ fn init_help() -> String {
          Without --json, it lists the same on stderr.",
         Some(
             "Exit 2: no terminal and no --answers (not_a_terminal), or valency.toml exists with no \
-             --yes\nand no terminal to ask on (valency_toml_exists). --questions needs no terminal, \
-             and exits 2\nonly with --answers or --yes.",
+             --yes\nand no terminal to ask on (valency_toml_exists). --questions needs no terminal;\n\
+             it exits 2 with --answers or --yes. A DIR that isn't a folder exits 2 (dir_invalid).",
         ),
     )
 }
@@ -97,7 +98,8 @@ message.
 
 Exit 2: submit needs a yes, with no terminal and no --yes (confirmation_needed). The question
 is the error's message. Also when --work names another paper than valency.toml's [hub] table,
-or [hub] holds a submission for a new paper (work_mismatch).
+or [hub] holds a submission for a new paper (work_mismatch), or DIR isn't a folder
+(dir_invalid).
 Exit 75: stopped before it finished, at the --wait limit, on Ctrl-C, or because Hub is rate
 limiting requests. Run the same command again: it asks Hub where the submission stands and
 does only what is left. At a terminal, it also exits 75 after valency updated itself; run the
@@ -121,7 +123,9 @@ fn status_help() -> String {
     with_rate_limit_exit(
         "Writes nothing. Reads valency.toml's [hub] table, or the paper --work names, and asks Hub\n\
          where it stands, with GETs only. Exits 0 whenever Hub answers, whatever the state. With\n\
-         no [hub] table it needs neither Hub nor a token: the paper isn't submitted yet.\n\n\
+         no [hub] table it needs neither Hub nor a token: the paper isn't submitted yet. A [hub]\n\
+         pointer Hub doesn't have exits 1 (hub_pointer_not_found). A DIR that isn't a folder\n\
+         exits 2 (dir_invalid).\n\n\
          With --json, prints {\"status\", \"message\", \"submission_id\", \"review_url\", \"work_id\",\n\
          \"title\"}, with null for what doesn't apply. status is not_submitted, waiting_for_upload,\n\
          processing, in_review, waiting_for_approval, failed, on_hub, removed or unknown. failed\n\
@@ -178,8 +182,8 @@ pub enum Command {
         #[arg(long, conflicts_with_all = ["answers", "yes"])]
         questions: bool,
 
-        /// The paper's folder; defaults to this one. Runs as if started in DIR. File flags such
-        /// as --answers still resolve from the folder you run valency in
+        /// The paper's folder; defaults to this one. Runs as if started in DIR, except that
+        /// --answers FILE still resolves from the folder you run valency in
         #[arg(value_name = "DIR")]
         dir: Option<PathBuf>,
     },
@@ -207,8 +211,7 @@ pub enum Command {
         #[arg(long, value_name = "WORK_ID")]
         work: Option<Uuid>,
 
-        /// The paper's folder; defaults to this one. Runs as if started in DIR. File flags such
-        /// as --answers still resolve from the folder you run valency in
+        /// The paper's folder; defaults to this one. Runs as if started in DIR
         #[arg(value_name = "DIR")]
         dir: Option<PathBuf>,
     },
@@ -220,8 +223,7 @@ pub enum Command {
         #[arg(long, value_name = "WORK_ID")]
         work: Option<Uuid>,
 
-        /// The paper's folder; defaults to this one. Runs as if started in DIR. File flags such
-        /// as --answers still resolve from the folder you run valency in
+        /// The paper's folder; defaults to this one. Runs as if started in DIR
         #[arg(value_name = "DIR")]
         dir: Option<PathBuf>,
     },
@@ -529,7 +531,9 @@ async fn command(mut cli: Cli) -> Exit {
         Command::Init {
             questions: true, ..
         } => questions(cli.json).await,
-        Command::Init { answers, yes, .. } => init(answers, yes, cli.json).await,
+        Command::Init {
+            answers, yes, dir, ..
+        } => init(answers, yes, dir, cli.json).await,
         Command::Submit {
             dry_run: true,
             work,
@@ -599,11 +603,17 @@ async fn command(mut cli: Cli) -> Exit {
     }
 }
 
-async fn init(answers: Option<PathBuf>, yes: bool, json: bool) -> Result<(), CliError> {
+async fn init(
+    answers: Option<PathBuf>,
+    yes: bool,
+    dir: Option<PathBuf>,
+    json: bool,
+) -> Result<(), CliError> {
     let options = commands::init::Options {
         answers: answers.map(AnswersSource::from_arg),
         yes,
         json,
+        dir,
     };
     let root = Path::new(".");
     let ui = Terminal::new(yes);

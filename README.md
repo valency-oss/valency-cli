@@ -143,8 +143,10 @@ happens on Hub: the run ends with a draft waiting for the researcher's approval,
   or with `--json`, `--yes` or `VALENCY_NO_UPDATE_CHECK`.
 
 - **Status.** `valency status --json` reads where the paper stands without changing anything:
-  `status` is `processing`, `waiting_for_approval`, `failed` and so on, with `review_url`. It
-  exits 0 whenever Hub answers.
+  `status` is `processing`, `in_review`, `failed` and so on, with `review_url`. Once `submit` has
+  finalized, `[hub]` names the paper, and `status` reports `on_hub`: Hub's CLI API doesn't yet say
+  whether that version is published, so report `submit`'s own `review_url`. It exits 0 whenever
+  Hub answers, and 1 when Hub doesn't have the paper `[hub]` names.
 
 A job that runs again should send a new version of the same paper, not a new paper. Either:
 
