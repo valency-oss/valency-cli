@@ -120,12 +120,15 @@ arguments, and never exits 75.";
 fn status_help() -> String {
     with_rate_limit_exit(
         "Writes nothing. Reads valency.toml's [hub] table, or the paper --work names, and asks Hub\n\
-         where it stands, with GETs only. Exits 0 whenever Hub answers, whatever the state.\n\n\
+         where it stands, with GETs only. Exits 0 whenever Hub answers, whatever the state. With\n\
+         no [hub] table it needs neither Hub nor a token: the paper isn't submitted yet.\n\n\
          With --json, prints {\"status\", \"message\", \"submission_id\", \"review_url\", \"work_id\",\n\
          \"title\"}, with null for what doesn't apply. status is not_submitted, waiting_for_upload,\n\
          processing, in_review, waiting_for_approval, failed, on_hub, removed or unknown. failed\n\
          adds failure, next, retry and who. on_hub means the paper is on Hub with no new version\n\
-         in progress; Hub doesn't say here whether its latest version is published.",
+         in progress: its latest version is finalized and waiting for approval, or published;\n\
+         Hub doesn't say which here. Once submit finalizes, [hub] names the paper, so status\n\
+         reports on_hub.",
         None,
     )
 }
@@ -213,7 +216,7 @@ pub enum Command {
     /// Say where this folder's paper stands on Hub, without changing anything
     #[command(after_help = status_help())]
     Status {
-        /// Read the paper with this work id instead of valency.toml's [hub] table
+        /// Read the paper with this work id, and ignore valency.toml's [hub] table
         #[arg(long, value_name = "WORK_ID")]
         work: Option<Uuid>,
 
@@ -580,13 +583,10 @@ async fn command(mut cli: Cli) -> Exit {
         }
         Command::Upgrade => commands::upgrade::upgrade(cli.json).await,
         Command::Status { work, .. } => {
-            let status = match Hub::from_env() {
-                Ok(hub) => {
-                    let work = work.map(WorkId);
-                    commands::submit::status::status(&hub, Path::new("."), cli.json, work).await
-                }
-                Err(err) => Err(err),
-            };
+            let work = work.map(WorkId);
+            let status =
+                commands::submit::status::status(Hub::from_env, Path::new("."), cli.json, work)
+                    .await;
             match status {
                 Ok(exit) => return exit,
                 Err(err) => Err(err),

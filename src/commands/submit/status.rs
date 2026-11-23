@@ -108,8 +108,9 @@ impl Status {
                 )
             }
             Status::OnHub { work, title } => format!(
-                "\"{title}\" ({work}) is on Hub, with no new version in progress. Hub's CLI API \
-                 doesn't say whether its latest version is published; see it on Hub."
+                "\"{title}\" ({work}) is on Hub, with no new version in progress. Its latest \
+                 version is finalized and waiting for approval, or published; Hub's CLI API \
+                 doesn't say which, so see it on Hub."
             ),
             Status::Removed { work, title } => {
                 format!("\"{title}\" ({work}) was removed from Hub.")
@@ -164,7 +165,7 @@ impl Status {
 
     fn next_step(&self) -> Option<next::Next> {
         match self {
-            Status::Failed(_, failure) => Some(next::for_failure(
+            Status::Failed(_, failure) => Some(next::for_failure_seen_by_status(
                 failure
                     .as_ref()
                     .map_or(Disposition::Unknown, |f| f.disposition),
@@ -174,23 +175,32 @@ impl Status {
     }
 }
 
-/// Reads `[hub]`, or the paper `--work` names, and asks Hub where it stands. A pointer Hub
-/// doesn't have is an error, as it is for `submit`; any state Hub reports exits 0.
-pub async fn status(
-    hub: &impl HubApi,
-    root: &Path,
-    json: bool,
-    work: Option<WorkId>,
-) -> Result<Exit, CliError> {
-    let hub_table = match valency_toml::read(&root.join("valency.toml")) {
-        Ok(answers) => answers.hub,
+/// Where to look: the paper `--work` names, or else `[hub]`, read alone so that an answer
+/// being edited elsewhere in valency.toml doesn't stop the read.
+fn pointer(root: &Path, work: Option<WorkId>) -> Result<Pointer, CliError> {
+    if let Some(work) = work {
+        return Ok(Pointer {
+            submission: None,
+            work: Some(work),
+        });
+    }
+    match valency_toml::read_hub(&root.join("valency.toml")) {
+        Ok(hub) => Ok(Pointer::from_toml(hub.as_ref())),
         Err(err) => match CliError::from(err) {
-            CliError::ValencyTomlMissing => None,
-            err => return Err(err),
+            CliError::ValencyTomlMissing => Ok(Pointer::default()),
+            err => Err(err),
         },
-    };
-    let pointer = Pointer::from_toml(hub_table.as_ref()).with_work(work)?;
-    let status = match read(hub, pointer, work).await? {
+    }
+}
+
+/// Asks Hub where `pointer` stands, with GETs only. `Err(gone)` is a `[hub]` pointer Hub doesn't
+/// have; an explicit `--work` that Hub doesn't have is Hub's own error.
+async fn resolve(
+    hub: &impl HubApi,
+    pointer: Pointer,
+    explicit: Option<WorkId>,
+) -> Result<Result<Status, Gone>, CliError> {
+    Ok(Ok(match read(hub, pointer, explicit).await? {
         Remote::Nothing => Status::NotSubmitted,
         Remote::Submission(s) => Status::of_submission(s, pointer.work),
         Remote::Work(w) if w.removed => Status::Removed {
@@ -204,7 +214,26 @@ pub async fn status(
                 title: w.title,
             },
         },
-        Remote::Gone(gone) => return Ok(report_gone(gone, json)),
+        Remote::Gone(gone) => return Ok(Err(gone)),
+    }))
+}
+
+/// Prints where the paper stands. Hub is only built, and the token only needed, when there is
+/// something to read. Any state Hub reports exits 0.
+pub async fn status<H: HubApi>(
+    hub: impl FnOnce() -> Result<H, CliError>,
+    root: &Path,
+    json: bool,
+    work: Option<WorkId>,
+) -> Result<Exit, CliError> {
+    let pointer = pointer(root, work)?;
+    let status = if pointer == Pointer::default() {
+        Status::NotSubmitted
+    } else {
+        match resolve(&hub()?, pointer, work).await? {
+            Ok(status) => status,
+            Err(gone) => return Ok(report_gone(gone, json)),
+        }
     };
     errln!("{}", status.message());
     if let Some(next) = status.next_step() {
@@ -247,18 +276,34 @@ mod tests {
         dir
     }
 
-    fn submission_pointer() -> String {
-        format!("[hub]\nsubmission = \"{SUBMISSION}\"\nwork = \"{WORK}\"\n")
+    fn submission_pointer() -> Pointer {
+        Pointer {
+            submission: Some(SUBMISSION),
+            work: Some(WORK),
+        }
     }
 
-    fn work_pointer() -> String {
-        format!("[hub]\nwork = \"{WORK}\"\n")
+    fn work_pointer() -> Pointer {
+        Pointer {
+            submission: None,
+            work: Some(WORK),
+        }
     }
 
-    /// Every state reads with GETs only, exits 0 and leaves valency.toml as it was. FakeHub panics
-    /// on a route with no scripted reply, and no writing route has one.
+    fn failed() -> SubmissionStatus {
+        SubmissionStatus {
+            failure: Some(Failure {
+                code: "latex_no_root".into(),
+                disposition: Disposition::FixAndResubmit,
+            }),
+            ..hub_status(Failed)
+        }
+    }
+
+    /// Each state, its code and the exact GETs that found it. FakeHub panics on a route with no
+    /// scripted reply, and no writing route has one.
     #[tokio::test]
-    async fn each_state_is_read_with_gets_only_and_writes_nothing() {
+    async fn each_state_reads_with_gets_only() {
         let open = Work {
             open_submission: Some(SUBMISSION),
             ..work(None)
@@ -266,13 +311,6 @@ mod tests {
         let removed = Work {
             removed: true,
             ..work(None)
-        };
-        let failed = SubmissionStatus {
-            failure: Some(Failure {
-                code: "latex_no_root".into(),
-                disposition: Disposition::FixAndResubmit,
-            }),
-            ..hub_status(Failed)
         };
         let by_state = [
             (AwaitingUpload, "waiting_for_upload"),
@@ -284,24 +322,31 @@ mod tests {
         ]
         .map(|(state, code)| {
             let hub = FakeHub::default().submission_replies([Ok(hub_status(state))]);
-            (submission_pointer(), hub, code)
-        });
-        let cases: Vec<(String, FakeHub, &str)> = vec![
-            (String::new(), FakeHub::default(), "not_submitted"),
             (
                 submission_pointer(),
-                FakeHub::default().submission_replies([Ok(failed)]),
+                hub,
+                code,
+                vec![Call::Submission(SUBMISSION)],
+            )
+        });
+        let cases: Vec<(Pointer, FakeHub, &str, Vec<Call>)> = vec![
+            (
+                submission_pointer(),
+                FakeHub::default().submission_replies([Ok(failed())]),
                 "failed",
+                vec![Call::Submission(SUBMISSION)],
             ),
             (
                 work_pointer(),
                 FakeHub::default().work_replies([Ok(work(None))]),
                 "on_hub",
+                vec![Call::Work(WORK)],
             ),
             (
                 work_pointer(),
                 FakeHub::default().work_replies([Ok(removed)]),
                 "removed",
+                vec![Call::Work(WORK)],
             ),
             (
                 work_pointer(),
@@ -309,34 +354,101 @@ mod tests {
                     .work_replies([Ok(open)])
                     .submission_replies([Ok(hub_status(Processing))]),
                 "processing",
+                vec![Call::Work(WORK), Call::Submission(SUBMISSION)],
             ),
         ]
         .into_iter()
         .chain(by_state)
         .collect();
 
-        for (pointer, hub, code) in cases {
-            let dir = folder(&pointer);
-            let toml = dir.path().join("valency.toml");
-            let before = fs::read(&toml).unwrap();
+        for (pointer, hub, code, calls) in cases {
+            let status = resolve(&hub, pointer, None).await.unwrap().unwrap();
 
-            let exit = status(&hub, dir.path(), true, None).await.unwrap();
-
-            assert_eq!(exit, Exit::Ok, "{code}");
-            let calls = hub.calls();
-            assert!(
-                calls
-                    .iter()
-                    .all(|c| matches!(c, Call::Submission(_) | Call::Work(_))),
-                "{code}: {calls:?}"
-            );
-            assert_eq!(fs::read(&toml).unwrap(), before, "{code}");
-            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "{code}");
+            assert_eq!(status.code(), code);
+            assert_eq!(hub.calls(), calls, "{code}");
         }
     }
 
+    #[tokio::test]
+    async fn status_writes_nothing_and_needs_no_token_without_a_hub_table() {
+        let dir = folder("");
+        let before = fs::read(dir.path().join("valency.toml")).unwrap();
+
+        let exit = status(
+            || -> Result<FakeHub, CliError> { Err(CliError::TokenMissing) },
+            dir.path(),
+            true,
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(exit, Exit::Ok);
+        assert_eq!(fs::read(dir.path().join("valency.toml")).unwrap(), before);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        let empty = tempfile::tempdir().unwrap();
+        let exit = status(
+            || -> Result<FakeHub, CliError> { Err(CliError::TokenMissing) },
+            empty.path(),
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(exit, Exit::Ok);
+        assert_eq!(fs::read_dir(empty.path()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn status_reads_hub_and_leaves_valency_toml_as_it_was() {
+        let dir = folder(&format!("[hub]\nwork = \"{WORK}\"\n"));
+        let before = fs::read(dir.path().join("valency.toml")).unwrap();
+
+        let exit = status(
+            || Ok(FakeHub::default().work_replies([Ok(work(None))])),
+            dir.path(),
+            true,
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(exit, Exit::Ok);
+        assert_eq!(fs::read(dir.path().join("valency.toml")).unwrap(), before);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
     #[test]
-    fn the_json_has_a_stable_shape() {
+    fn the_pointer_is_read_alone_and_work_flag_replaces_it() {
+        let dir = folder(&format!("[hub]\nwork = \"{WORK}\"\n"));
+        let toml = dir.path().join("valency.toml");
+        let text = fs::read_to_string(&toml).unwrap();
+        fs::write(&toml, text.replace("attested = true", "attested = false")).unwrap();
+        assert_eq!(pointer(dir.path(), None).unwrap(), work_pointer());
+
+        let other = WorkId(uuid::Uuid::from_u128(9));
+        assert_eq!(
+            pointer(dir.path(), Some(other)).unwrap(),
+            Pointer {
+                submission: None,
+                work: Some(other)
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pointer_hub_doesnt_have_is_gone_and_an_explicit_one_is_hubs_error() {
+        let hub = FakeHub::default().work_replies([Err(fake::api_error(404, "not_found"))]);
+        assert_eq!(
+            resolve(&hub, work_pointer(), None).await.unwrap(),
+            Err(Gone::Work(WORK))
+        );
+        let err = resolve(&hub, work_pointer(), Some(WORK)).await.unwrap_err();
+        assert_eq!(err.code(), "not_found");
+    }
+
+    #[test]
+    fn the_json_has_a_stable_shape_and_a_failure_points_to_submit() {
         let draft = Status::of_submission(hub_status(Finalized), None);
         let json = draft.json();
         assert_eq!(json["status"], "waiting_for_approval");
@@ -347,70 +459,16 @@ mod tests {
         assert_eq!(keys(&json), keys(&nothing));
         assert!(nothing["submission_id"].is_null() && nothing["work_id"].is_null());
 
-        let failed = Status::of_submission(
-            SubmissionStatus {
-                failure: Some(Failure {
-                    code: "latex_no_root".into(),
-                    disposition: Disposition::FixAndResubmit,
-                }),
-                ..hub_status(Failed)
-            },
-            None,
-        )
-        .json();
+        let failed = Status::of_submission(failed(), None).json();
         assert_eq!(failed["failure"]["code"], "latex_no_root");
-        assert_eq!(failed["who"], "agent");
-        assert!(
-            failed["next"]
-                .as_str()
-                .unwrap()
-                .starts_with("Fix the paper")
-        );
-    }
-
-    #[tokio::test]
-    async fn work_flag_reads_that_paper_without_a_hub_table() {
-        let dir = tempfile::tempdir().unwrap();
-        let hub = FakeHub::default().work_replies([Ok(work(None))]);
-
-        let exit = status(&hub, dir.path(), true, Some(WORK)).await.unwrap();
-
-        assert_eq!(exit, Exit::Ok);
-        assert_eq!(hub.calls(), [Call::Work(WORK)]);
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
-    }
-
-    #[tokio::test]
-    async fn a_pointer_hub_doesnt_have_exits_1_and_an_explicit_one_is_hubs_error() {
-        let dir = folder(&work_pointer());
-        let hub = FakeHub::default().work_replies([Err(fake::api_error(404, "not_found"))]);
         assert_eq!(
-            status(&hub, dir.path(), true, None).await.unwrap(),
-            Exit::Error
+            (&failed["who"], &failed["retry"]),
+            (&json!("agent"), &json!(false))
         );
-
-        let empty = tempfile::tempdir().unwrap();
-        let err = status(&hub, empty.path(), true, Some(WORK))
-            .await
-            .unwrap_err();
-        assert_eq!(err.code(), "not_found");
-    }
-
-    #[tokio::test]
-    async fn work_flag_against_another_hub_table_is_a_usage_error() {
-        let dir = folder(&work_pointer());
-        let hub = FakeHub::default();
-
-        let err = status(
-            &hub,
-            dir.path(),
-            false,
-            Some(WorkId(uuid::Uuid::from_u128(9))),
-        )
-        .await
-        .unwrap_err();
-
-        assert_eq!(err.code(), "work_mismatch");
-        assert!(hub.calls().is_empty());
+        let next = failed["next"].as_str().unwrap();
+        assert!(
+            next.contains("valency submit") && !next.contains("same command"),
+            "{next}"
+        );
     }
 }

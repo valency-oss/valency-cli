@@ -188,3 +188,16 @@ fn json_error_is_one_object_on_stdout_with_the_next_step() {
     assert_eq!(body["error"]["retry"], false);
     assert_eq!(body["error"]["who"], "researcher");
 }
+
+#[test]
+fn status_without_a_hub_table_needs_no_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = valency()
+        .current_dir(dir.path())
+        .args(["status", "--json"])
+        .assert()
+        .code(0);
+    let body: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(body["status"], "not_submitted");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}

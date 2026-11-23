@@ -47,8 +47,9 @@ On the unattended path:
 - **Pass `--yes`** to `init` and `submit`, so a question doesn't stop the run.
 - **Stop only on an error whose `who` is `researcher`**, and report it with `next` and any
   `review_url`. Retry the others as `next` says.
-- **The run ends at the draft.** Nothing you run publishes the paper. Report where it stands from
-  `valency status --json`: its `status`, such as `waiting_for_approval`, and `review_url`.
+- **The run ends at the draft.** Nothing you run publishes the paper. Report that it is waiting
+  for the researcher's approval, with submit's `review_url`. Later, `valency status --json` says
+  where it stands.
 
 ## The token
 
