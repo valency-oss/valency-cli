@@ -84,7 +84,8 @@ whether Hub will find a duplicate or fail to parse it.
 
 With --work WORK_ID, a folder whose valency.toml has no [hub] table, such as a fresh CI checkout,
 sends a new version of that paper, as if [hub] named it; once submit acts, it writes [hub] as
-usual. A paper this token can't add a version to fails with Hub's own error.
+usual. A paper this token can't see or add a version to fails with Hub's own error, and a paper
+removed from Hub stops it (work_removed): --work never sends a new paper.
 
 In CI or a script, run submit --yes --json --wait DURATION. The README's Automation and CI
 section shows a full job.
@@ -246,6 +247,10 @@ pub enum CliError {
         flag: Uuid,
         hub: HubPointer,
     },
+    WorkRemoved {
+        work: Uuid,
+        title: String,
+    },
     TokenCannotSubmit,
     NotAttested,
     Answers(AnswersError),
@@ -309,6 +314,7 @@ impl CliError {
             CliError::NotATerminal => "not_a_terminal",
             CliError::ValencyTomlExists => "valency_toml_exists",
             CliError::WorkMismatch { .. } => "work_mismatch",
+            CliError::WorkRemoved { .. } => "work_removed",
             CliError::TokenCannotSubmit => "token_permission",
             CliError::NotAttested => "not_attested",
             CliError::Answers(err) => err.code(),
@@ -394,6 +400,11 @@ impl fmt::Display for CliError {
                      (work_mismatch)."
                 )
             }
+            CliError::WorkRemoved { work, title } => write!(
+                f,
+                "\"{title}\" ({work}), the paper --work names, was removed from Hub \
+                 (work_removed)."
+            ),
             CliError::ValencyTomlExists => {
                 write!(f, "valency.toml already exists (valency_toml_exists).")
             }
@@ -600,6 +611,10 @@ mod tests {
             CliError::WorkMismatch {
                 flag: uuid::Uuid::nil(),
                 hub: HubPointer::default(),
+            },
+            CliError::WorkRemoved {
+                work: uuid::Uuid::nil(),
+                title: "x".into(),
             },
             CliError::TokenCannotSubmit,
             CliError::NotAttested,

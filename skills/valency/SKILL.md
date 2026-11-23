@@ -111,14 +111,15 @@ Hub reads the title and abstract from the paper. Set them only when the research
 4. **Write the answers** in the format `valency init --help` gives, then run
    `valency init --answers <file> --json`. On the unattended path, run
    `valency init --answers <file> --yes --json`.
-5. **Dry run.** Run `valency submit --dry-run --json`. Show the researcher which files are in the
+5. **Dry run.** Run `valency submit --dry-run --json`, with the same `--work <id>` step 6 will
+   pass, when it passes one. Show the researcher which files are in the
    archive and which are left out, and tell them `plan.message`, which says what `submit` would do
    with them. A file they want left out goes in `.hubignore`. If they asked only to prepare the
    paper, stop here, and tell them `plan.message`. On the unattended path, check the list
    yourself: build output, notes and data the paper doesn't need go in `.hubignore`.
 6. **Submit.** Run `valency submit --json --wait 90s`, or `valency submit --json --wait 90s --yes`
    on the unattended path. When the folder has no `[hub]` table but the researcher named the paper
-   it is a new version of, add `--work <id>` with that paper's work id.
+   it is a new version of, add `--work <id>` with that paper's work id, here and in step 5.
 7. **Hand over**, as below.
 
 ## Stop points
@@ -128,10 +129,13 @@ Hub reads the title and abstract from the paper. Set them only when the research
   `--yes`. On a no, stop, and tell them that step wasn't taken. The unattended path passes
   `--yes`, so it doesn't stop here.
 - **Exit 75**: the command stopped before it finished. Run the same command again, after the wait
-  `next` names. For `submit`, leave off `--yes`: each yes answers one question, and the next run
-  may ask a new one. For `init`, keep the `--yes` the researcher already agreed to. Each run picks
-  up where the last one stopped. After about ten minutes of exit 75, stop
-  and tell the researcher which command to run later, with `review_url` when the JSON has one.
+  `next` names. Each run picks up where the last one stopped.
+  - With the researcher present: for `submit`, leave off `--yes`, because each yes answers one
+    question and the next run may ask a new one. For `init`, keep the `--yes` the researcher
+    already agreed to. After about ten minutes of exit 75, stop and tell the researcher which
+    command to run later, with `review_url` when the JSON has one.
+  - Unattended: keep every flag, `--yes` and `--work` included, and keep going as long as `who`
+    is `agent`.
 
 ## Hand over
 

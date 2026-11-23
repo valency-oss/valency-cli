@@ -811,6 +811,40 @@ async fn work_flag_against_another_hub_table_is_a_usage_error_naming_both() {
 }
 
 #[tokio::test]
+async fn work_flag_never_turns_into_a_new_paper_or_a_stale_hub_table() {
+    let removed = Work {
+        removed: true,
+        ..work(None)
+    };
+    for (reply, code) in [
+        (Ok(removed), "work_removed"),
+        (Err(fake::api_error(404, "not_found")), "not_found"),
+    ] {
+        let dir = folder("");
+        let before = fs::read(dir.path().join("valency.toml")).unwrap();
+        let hub = FakeHub::default().work_replies([reply]);
+        let ui = Script::answering([true]);
+
+        let err = submit(
+            &hub,
+            dir.path(),
+            &ui,
+            std::future::pending(),
+            None,
+            Some(WORK),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(err.code(), code);
+        assert_eq!(Exit::from(&err), Exit::Error);
+        assert_eq!(hub.calls(), [Call::Work(WORK)]);
+        assert!(ui.asked.borrow().is_empty());
+        assert_eq!(fs::read(dir.path().join("valency.toml")).unwrap(), before);
+    }
+}
+
+#[tokio::test]
 async fn work_flag_matching_the_hub_table_changes_nothing() {
     let dir = folder(&work_pointer());
     let hub = FakeHub::default().work_replies([Ok(work(Some(sha(&dir))))]);

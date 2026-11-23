@@ -139,7 +139,9 @@ A job that runs again should send a new version of the same paper, not a new pap
 
 - (a) submit once, then commit `valency.toml` with the `[hub]` table `submit` wrote, or
 - (b) pass the paper's work id on each run: `valency submit --work <id> --yes --json`. It needs no
-  `[hub]` table, and exits 2 (`work_mismatch`) when `valency.toml` names another paper.
+  `[hub]` table, and exits 2 (`work_mismatch`) when `valency.toml` names another paper. It never
+  falls back to a new paper: a removed paper stops it with `work_removed`, and a work id this
+  token can't see fails with Hub's own error.
 
 Submit from a clean staging folder that holds only `valency.toml` and what the paper needs, such
 as the built PDF or the sources. Don't submit a checkout or its `build/` folder directly: stale
@@ -162,7 +164,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build the paper
-        run: latexmk -pdf -outdir=build main.tex
+        uses: xu-cheng/latex-action@v3
+        with:
+          root_file: main.tex
       - name: Install valency
         env:
           GH_TOKEN: ${{ secrets.VALENCY_CLI_READ_TOKEN }}
@@ -175,7 +179,7 @@ jobs:
       - name: Stage what Hub gets
         run: |
           mkdir "$RUNNER_TEMP/paper"
-          cp valency.toml build/main.pdf "$RUNNER_TEMP/paper/"
+          cp valency.toml main.pdf "$RUNNER_TEMP/paper/"
       - name: Submit
         working-directory: ${{ runner.temp }}/paper
         env:
@@ -185,6 +189,7 @@ jobs:
             status=0
             valency submit --yes --json --wait 10m || status=$?
             [ "$status" -ne 75 ] && exit "$status"
+            sleep 120  # 75 can mean Hub is rate limiting; its next step says to wait
           done
           exit 75
 ```

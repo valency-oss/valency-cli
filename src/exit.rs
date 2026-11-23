@@ -39,6 +39,7 @@ impl From<&CliError> for Exit {
             | CliError::ValencyToml(_)
             | CliError::TomlWrite { .. }
             | CliError::Upload { .. }
+            | CliError::WorkRemoved { .. }
             | CliError::TokenCannotSubmit
             | CliError::NotAttested
             | CliError::Answers(_)

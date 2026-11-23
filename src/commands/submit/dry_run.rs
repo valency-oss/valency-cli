@@ -179,7 +179,15 @@ pub async fn dry_run(
     let pointer = Pointer::from_toml(answers.hub.as_ref()).with_work(work)?;
     let packed = archive::pack(root)?;
     err!("{}", files(&packed));
-    let remote = read(hub, pointer).await?;
+    let remote = read(hub, pointer, work).await?;
+    if let (Some(_), Remote::Work(removed)) = (work, &remote)
+        && removed.removed
+    {
+        return Err(CliError::WorkRemoved {
+            work: removed.id.0,
+            title: removed.title.clone(),
+        });
+    }
     let target: Option<WorkId> = match &remote {
         Remote::Work(work) if work.removed => None,
         Remote::Gone(Gone::Work(_)) => None,
@@ -342,6 +350,28 @@ mod tests {
             &archive::pack(dir.path()).unwrap(),
         );
         assert_eq!(plan.unwrap().action(), "new_version");
+    }
+
+    #[tokio::test]
+    async fn work_flag_stops_on_a_removed_or_unknown_work_before_the_check() {
+        let removed = crate::hub::Work {
+            removed: true,
+            ..work(None)
+        };
+        for (reply, code) in [
+            (Ok(removed), "work_removed"),
+            (Err(fake::api_error(404, "not_found")), "not_found"),
+        ] {
+            let dir = folder(Some(""));
+            let hub = FakeHub::default().work_replies([reply]);
+
+            let err = dry_run(&hub, dir.path(), true, Some(WORK))
+                .await
+                .unwrap_err();
+
+            assert_eq!(err.code(), code);
+            assert_eq!(hub.calls(), [Call::Work(WORK)]);
+        }
     }
 
     #[tokio::test]
