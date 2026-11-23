@@ -1,0 +1,530 @@
+//! `submit --dry-run`: what `submit` would send and do, with only GETs and Hub's `check`.
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use super::{Outcome, Pointer, Remote, Step, next_step, read, short};
+use crate::archive::{self, Packed};
+use crate::cli::CliError;
+use crate::exit::Exit;
+use crate::hub::{HubApi, WorkId};
+use crate::output::{err, errln, outln};
+use crate::valency_toml;
+
+pub const LIMIT: &str = "Hub reads the paper only after the upload, so a dry run can't tell \
+                         whether Hub will find a duplicate or fail to parse it.";
+
+/// What `submit` would do next, read from Hub as a fresh run would.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Plan {
+    NewPaper,
+    NewVersion {
+        title: String,
+    },
+    NewPaperAgain {
+        title: String,
+    },
+    Unchanged {
+        title: String,
+    },
+    ReplaceStaleUpload {
+        submission: String,
+    },
+    Resume {
+        submission: String,
+        review_url: String,
+    },
+    FinishInReview {
+        submission: String,
+        review_url: String,
+    },
+    AlreadyFinalized {
+        review_url: String,
+    },
+    ReportFailure {
+        submission: String,
+        code: String,
+    },
+}
+
+impl Plan {
+    /// `Err` when `submit` would only stop with an error, which the dry run reports as its own.
+    fn from_remote(remote: &Remote, packed: &Packed) -> Result<Plan, Outcome> {
+        let (submission, review_url) = match remote {
+            Remote::Submission(s) => (short(s.id.0), s.review_url.clone()),
+            _ => Default::default(),
+        };
+        Ok(match next_step(remote, &packed.sha256, false) {
+            Step::Create { .. } => Plan::NewPaper,
+            Step::ConfirmNewVersion { title, .. } => Plan::NewVersion { title },
+            Step::ConfirmNewPaper { title } => Plan::NewPaperAgain { title },
+            Step::Discard(_) => Plan::ReplaceStaleUpload { submission },
+            Step::Wait(_) | Step::Finish(_) => Plan::Resume {
+                submission,
+                review_url,
+            },
+            Step::ConfirmThenFinish(_) => Plan::FinishInReview {
+                submission,
+                review_url,
+            },
+            Step::Done(Outcome::Unchanged { title, .. }) => Plan::Unchanged { title },
+            Step::Done(Outcome::Finalized { review_url, .. }) => {
+                Plan::AlreadyFinalized { review_url }
+            }
+            Step::Done(Outcome::Failed { failure, .. }) => Plan::ReportFailure {
+                submission,
+                code: failure.map_or_else(|| "unknown".to_owned(), |f| f.code),
+            },
+            Step::Done(outcome) => return Err(outcome),
+        })
+    }
+
+    fn action(&self) -> &'static str {
+        match self {
+            Plan::NewPaper => "new_paper",
+            Plan::NewVersion { .. } => "new_version",
+            Plan::NewPaperAgain { .. } => "new_paper_again",
+            Plan::Unchanged { .. } => "unchanged",
+            Plan::ReplaceStaleUpload { .. } => "replace_stale_upload",
+            Plan::Resume { .. } => "resume",
+            Plan::FinishInReview { .. } => "finish_in_review",
+            Plan::AlreadyFinalized { .. } => "already_finalized",
+            Plan::ReportFailure { .. } => "report_failure",
+        }
+    }
+
+    /// Whether `submit` asks first, a question `--yes` answers.
+    fn asks(&self) -> bool {
+        matches!(
+            self,
+            Plan::NewVersion { .. } | Plan::NewPaperAgain { .. } | Plan::FinishInReview { .. }
+        )
+    }
+
+    pub fn message(&self) -> String {
+        match self {
+            Plan::NewPaper => "Would submit this folder as a new paper.".into(),
+            Plan::NewVersion { title } => {
+                format!("Would ask, then send this folder as a new version of \"{title}\".")
+            }
+            Plan::NewPaperAgain { title } => format!(
+                "\"{title}\" was removed from Hub. Would ask, then submit this folder again as a \
+                 new paper."
+            ),
+            Plan::Unchanged { title } => format!(
+                "Would send nothing: nothing changed since the version of \"{title}\" on Hub."
+            ),
+            Plan::ReplaceStaleUpload { submission } => format!(
+                "Submission {submission} is waiting for an upload an earlier run started. Would \
+                 wait up to 30 seconds for Hub to get it and continue that submission, or else \
+                 discard it and submit this folder again."
+            ),
+            Plan::Resume {
+                submission,
+                review_url,
+            } => format!(
+                "Would continue submission {submission}, with the files an earlier run uploaded: \
+                 wait for Hub to parse them, then save the answers and finalize. See it on Hub: \
+                 {review_url}"
+            ),
+            Plan::FinishInReview {
+                submission,
+                review_url,
+            } => format!(
+                "Submission {submission} is waiting in review on Hub. Would ask, then finish it \
+                 with the answers in valency.toml, replacing edits made in the Hub wizard. See it \
+                 on Hub: {review_url}"
+            ),
+            Plan::AlreadyFinalized { review_url } => format!(
+                "Would send nothing: it's already finalized. Preview and publish it on Hub: \
+                 {review_url}"
+            ),
+            Plan::ReportFailure { submission, code } => format!(
+                "Hub couldn't process submission {submission} ({code}). Would report it and \
+                 remove it from valency.toml's [hub] table, so the next submit starts over."
+            ),
+        }
+    }
+
+    fn json(&self) -> Value {
+        json!({ "action": self.action(), "asks": self.asks(), "message": self.message() })
+    }
+}
+
+/// Writes nothing: the only requests are GETs of what `[hub]` points at, and Hub's `check`.
+pub async fn dry_run(hub: &impl HubApi, root: &Path, json: bool) -> Result<Exit, CliError> {
+    let answers = valency_toml::read(&root.join("valency.toml"))?;
+    let packed = archive::pack(root)?;
+    err!("{}", files(&packed));
+    let pointer = Pointer::from_toml(answers.hub.as_ref());
+    let remote = read(hub, pointer).await?;
+    let plan = match Plan::from_remote(&remote, &packed) {
+        Ok(plan) => plan,
+        Err(outcome) => {
+            for line in outcome.lines() {
+                errln!("{line}");
+            }
+            if json {
+                outln!("{}", outcome.json());
+            }
+            return Ok(Exit::from(&outcome));
+        }
+    };
+    let target: Option<WorkId> = match plan {
+        Plan::NewPaperAgain { .. } => None,
+        _ => pointer.work,
+    };
+    hub.check(&answers, target).await?;
+    errln!("Hub accepts the answers.\n{}\n{LIMIT}", plan.message());
+    if json {
+        let mut ready = ready_json(&packed);
+        ready["plan"] = plan.json();
+        outln!("{ready}");
+    }
+    Ok(Exit::Ok)
+}
+
+fn files(packed: &Packed) -> String {
+    let count = packed.manifest.len();
+    let total = packed.manifest.iter().map(|entry| entry.size).sum();
+    let mut out = format!(
+        "Included {count} {} ({})\n",
+        if count == 1 { "file" } else { "files" },
+        decimal_size(total)
+    );
+    for entry in &packed.manifest {
+        out += &format!("  {}\n", entry.path);
+    }
+    if !packed.skipped.is_empty() {
+        out += "Skipped:\n";
+    }
+    for skipped in &packed.skipped {
+        out += &format!("  {} ({})\n", skipped.path, skipped.reason.as_str());
+    }
+    out += &format!(
+        "sha256:{} ({} archive)\n",
+        packed.sha256,
+        decimal_size(packed.bytes.len() as u64)
+    );
+    out
+}
+
+fn ready_json(packed: &Packed) -> Value {
+    let files: Vec<_> = packed
+        .manifest
+        .iter()
+        .map(|e| json!({ "path": e.path, "size": e.size, "sha256": e.sha256.to_string() }))
+        .collect();
+    let skipped: Vec<_> = packed
+        .skipped
+        .iter()
+        .map(|s| json!({ "path": s.path, "reason": s.reason.as_str() }))
+        .collect();
+    json!({ "status": "ready", "archive": {
+        "sha256": packed.sha256.to_string(),
+        "size": packed.bytes.len(),
+        "files": files,
+        "skipped": skipped,
+    }})
+}
+
+pub(crate) fn decimal_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1000 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1000.0;
+    let mut unit = 0;
+    while value >= 999.95 && unit + 1 < UNITS.len() {
+        value /= 1000.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::hub::fake::{self, Call, FakeHub, SUBMISSION, WORK, status, work};
+    use crate::hub::{Failure, SubmissionState::*};
+
+    const EXAMPLE: &str = include_str!("../../../tests/fixtures/answers/example.toml");
+
+    fn folder(hub: Option<&str>) -> TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("main.tex"), "\\documentclass{article}").unwrap();
+        let answers = &EXAMPLE[..EXAMPLE.find("[hub]").unwrap()];
+        if let Some(hub) = hub {
+            fs::write(dir.path().join("valency.toml"), format!("{answers}{hub}")).unwrap();
+        }
+        dir
+    }
+
+    fn submission_pointer() -> String {
+        format!("[hub]\nsubmission = \"{SUBMISSION}\"\nwork = \"{WORK}\"\n")
+    }
+
+    fn work_pointer() -> String {
+        format!("[hub]\nwork = \"{WORK}\"\n")
+    }
+
+    fn sha(dir: &TempDir) -> crate::archive::Sha256 {
+        archive::pack(dir.path()).unwrap().sha256
+    }
+
+    #[tokio::test]
+    async fn a_new_paper_is_checked_with_no_target() {
+        let dir = folder(Some(""));
+        let hub = FakeHub::default().check_replies([Ok(())]);
+
+        let exit = dry_run(&hub, dir.path(), false).await.unwrap();
+
+        assert_eq!(exit, Exit::Ok);
+        assert_eq!(hub.calls(), [Call::Check(None)]);
+    }
+
+    #[tokio::test]
+    async fn a_paper_on_hub_is_read_then_checked_as_its_new_version() {
+        let dir = folder(Some(&work_pointer()));
+        let hub = FakeHub::default()
+            .work_replies([Ok(work(None))])
+            .check_replies([Ok(())]);
+
+        dry_run(&hub, dir.path(), true).await.unwrap();
+
+        assert_eq!(hub.calls(), [Call::Work(WORK), Call::Check(Some(WORK))]);
+    }
+
+    #[tokio::test]
+    async fn a_paper_removed_from_hub_is_checked_as_a_new_paper() {
+        let dir = folder(Some(&work_pointer()));
+        let removed = crate::hub::Work {
+            removed: true,
+            ..work(None)
+        };
+        let hub = FakeHub::default()
+            .work_replies([Ok(removed)])
+            .check_replies([Ok(())]);
+
+        dry_run(&hub, dir.path(), false).await.unwrap();
+
+        assert_eq!(hub.calls(), [Call::Work(WORK), Call::Check(None)]);
+    }
+
+    /// Every state `[hub]` can point at: only GETs and the check reach Hub, and valency.toml
+    /// keeps its bytes. FakeHub panics on any route without a scripted reply, and none of the
+    /// writing routes has one.
+    #[tokio::test]
+    async fn it_writes_nothing_whatever_hub_holds() {
+        let not_found = || fake::api_error(404, "not_found");
+        let cases: Vec<(String, FakeHub, Exit)> = vec![
+            (String::new(), FakeHub::default(), Exit::Ok),
+            (
+                work_pointer(),
+                FakeHub::default().work_replies([Ok(work(None))]),
+                Exit::Ok,
+            ),
+            (
+                work_pointer(),
+                FakeHub::default().work_replies([Err(not_found())]),
+                Exit::Error,
+            ),
+            (
+                submission_pointer(),
+                FakeHub::default().submission_replies([Err(not_found())]),
+                Exit::Error,
+            ),
+        ]
+        .into_iter()
+        .chain(
+            [
+                (AwaitingUpload, Exit::Ok),
+                (Uploaded, Exit::Ok),
+                (Processing, Exit::Ok),
+                (ReadyToFinalize, Exit::Ok),
+                (Finalized, Exit::Ok),
+                (Failed, Exit::Ok),
+                (Unknown, Exit::Error),
+            ]
+            .map(|(state, exit)| {
+                let hub = FakeHub::default().submission_replies([Ok(status(state))]);
+                (submission_pointer(), hub, exit)
+            }),
+        )
+        .collect();
+
+        for (pointer, hub, expected) in cases {
+            let dir = folder(Some(&pointer));
+            let toml = dir.path().join("valency.toml");
+            let before = fs::read(&toml).unwrap();
+            let hub = hub.check_replies([Ok(())]);
+
+            let exit = dry_run(&hub, dir.path(), true).await.unwrap();
+
+            assert_eq!(exit, expected, "{pointer} {:?}", hub.calls());
+            let calls = hub.calls();
+            assert!(
+                calls
+                    .iter()
+                    .all(|c| matches!(c, Call::Check(_) | Call::Submission(_) | Call::Work(_))),
+                "{calls:?}"
+            );
+            assert_eq!(fs::read(&toml).unwrap(), before, "{pointer}");
+            let entries: Vec<_> = fs::read_dir(dir.path()).unwrap().collect();
+            assert_eq!(entries.len(), 2, "only main.tex and valency.toml");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_paper_plans_to_send_nothing() {
+        let dir = folder(Some(&work_pointer()));
+        let remote = Remote::Work(work(Some(sha(&dir))));
+        let packed = archive::pack(dir.path()).unwrap();
+
+        let plan = Plan::from_remote(&remote, &packed).unwrap();
+
+        assert_eq!(plan.action(), "unchanged");
+        assert!(!plan.asks());
+    }
+
+    #[test]
+    fn each_state_maps_to_what_submit_would_do() {
+        let dir = folder(Some(""));
+        let packed = archive::pack(dir.path()).unwrap();
+        let failed = crate::hub::SubmissionStatus {
+            failure: Some(Failure {
+                code: "parse_failed".into(),
+                disposition: crate::hub::Disposition::FixAndResubmit,
+            }),
+            ..status(Failed)
+        };
+        let removed = crate::hub::Work {
+            removed: true,
+            ..work(None)
+        };
+        let cases = [
+            (Remote::Nothing, "new_paper", false),
+            (Remote::Work(work(None)), "new_version", true),
+            (Remote::Work(removed), "new_paper_again", true),
+            (
+                Remote::Submission(status(AwaitingUpload)),
+                "replace_stale_upload",
+                false,
+            ),
+            (Remote::Submission(status(Uploaded)), "resume", false),
+            (Remote::Submission(status(Processing)), "resume", false),
+            (
+                Remote::Submission(status(ReadyToFinalize)),
+                "finish_in_review",
+                true,
+            ),
+            (
+                Remote::Submission(status(Finalized)),
+                "already_finalized",
+                false,
+            ),
+            (Remote::Submission(failed), "report_failure", false),
+        ];
+        for (remote, action, asks) in cases {
+            let plan = Plan::from_remote(&remote, &packed).unwrap();
+            assert_eq!((plan.action(), plan.asks()), (action, asks), "{remote:?}");
+            assert!(plan.message().starts_with(['W', 'S', 'H', '"']), "{plan:?}");
+        }
+        assert_eq!(
+            Plan::from_remote(&Remote::Work(work(None)), &packed)
+                .unwrap()
+                .message(),
+            "Would ask, then send this folder as a new version of \"Ocean heat uptake since \
+             2005\"."
+        );
+        assert!(
+            Plan::from_remote(&Remote::Submission(status(Unknown)), &packed).is_err(),
+            "submit would only stop"
+        );
+    }
+
+    #[test]
+    fn the_plan_is_one_json_field() {
+        let plan = Plan::NewPaper.json();
+        assert_eq!(
+            plan,
+            json!({
+                "action": "new_paper",
+                "asks": false,
+                "message": "Would submit this folder as a new paper.",
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn hubs_422_names_each_field_and_exits_1() {
+        let dir = folder(Some(""));
+        let refusal = json!({ "error": {
+            "code": "answers_invalid",
+            "message": "Some answers need fixing.",
+            "errors": [
+                { "path": "authors[1].email", "code": "missing",
+                  "message": "Co-authors need an email." },
+                { "path": "license", "code": "license_unknown",
+                  "message": "Hub has no license CC-BY-9." },
+            ],
+        }});
+        let hub = FakeHub::default().check_replies([Err(fake::api_error_body(422, refusal))]);
+
+        let err = dry_run(&hub, dir.path(), false).await.unwrap_err();
+
+        assert_eq!(Exit::from(&err), Exit::Error);
+        assert_eq!(
+            err.to_string(),
+            "Some answers need fixing. (answers_invalid)\n\
+             \x20 authors[1].email: Co-authors need an email. (missing)\n\
+             \x20 license: Hub has no license CC-BY-9. (license_unknown)"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_valency_toml_says_to_run_init_and_asks_hub_nothing() {
+        let dir = folder(None);
+        let hub = FakeHub::default();
+
+        let err = dry_run(&hub, dir.path(), false).await.unwrap_err();
+
+        assert_eq!(Exit::from(&err), Exit::Error);
+        assert!(err.next().step.starts_with("Run valency init"), "{err}");
+        assert!(hub.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_malformed_valency_toml_gives_line_and_column() {
+        let dir = folder(None);
+        fs::write(
+            dir.path().join("valency.toml"),
+            "schema_version = 1\nlicense = \"CC-BY-4.0\n",
+        )
+        .unwrap();
+        let hub = FakeHub::default();
+
+        let err = dry_run(&hub, dir.path(), false).await.unwrap_err();
+
+        assert_eq!(Exit::from(&err), Exit::Error);
+        let message = err.to_string();
+        assert!(message.contains("valency.toml:2:"), "{message}");
+        assert!(message.ends_with("(valency_toml_invalid)"), "{message}");
+        assert!(hub.calls().is_empty());
+    }
+
+    #[test]
+    fn sizes() {
+        assert_eq!(decimal_size(0), "0 B");
+        assert_eq!(decimal_size(999), "999 B");
+        assert_eq!(decimal_size(1000), "1.0 KB");
+        assert_eq!(decimal_size(1_234_567), "1.2 MB");
+        assert_eq!(decimal_size(999_960), "1.0 MB");
+    }
+}

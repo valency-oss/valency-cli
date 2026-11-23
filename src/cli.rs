@@ -66,20 +66,18 @@ fn init_help() -> String {
     )
 }
 
-fn check_help() -> String {
-    with_rate_limit_exit(
-        "Writes nothing. Sends valency.toml's answers to Hub to check them; the files stay here.",
-        None,
-    )
-}
-
 const SUBMIT_HELP: &str = "\
 Writes valency.toml's [hub] table, which links this folder to its submission and paper on Hub.
-Sends Hub the files `valency check` lists, as one archive, and valency.toml's answers. Hub makes
-an unpublished draft; you preview and publish it on Hub.
+Sends Hub the files `valency submit --dry-run` lists, as one archive, and valency.toml's answers.
+Hub makes an unpublished draft; you preview and publish it on Hub.
+
+With --dry-run, writes nothing and sends no files: it lists the files, has Hub check the answers,
+and says what submit would do. Hub reads the paper only after the upload, so a dry run can't tell
+whether Hub will find a duplicate or fail to parse it.
 
 With --json, status is finalized, unchanged, failed or incomplete. Failed and incomplete
-results carry next, retry and who beside status.
+results carry next, retry and who beside status. With --dry-run, status is ready, and plan
+gives the action submit would take, whether it asks first, and a message.
 
 Exit 2: submit needs a yes, with no terminal and no --yes (confirmation_needed). The question
 is the error's message.
@@ -155,13 +153,14 @@ pub enum Command {
         yes: bool,
     },
 
-    /// Check this folder and valency.toml with Hub without submitting
-    #[command(after_help = check_help())]
-    Check,
-
     /// Submit this folder to Hub, or finish a submission an earlier run started
     #[command(after_help = SUBMIT_HELP)]
     Submit {
+        /// List the files, check the answers with Hub and say what submit would do, writing
+        /// and uploading nothing
+        #[arg(long, conflicts_with_all = ["wait", "yes"])]
+        dry_run: bool,
+
         /// Stop after this long, for example 90s or 10m, and exit 75; run it again to continue
         #[arg(long, value_name = "DURATION", value_parser = crate::duration::parse)]
         wait: Option<Duration>,
@@ -419,11 +418,17 @@ async fn command(cli: Cli) -> Exit {
     let yes = cli.command.yes();
     let result = match cli.command {
         Command::Init { answers, yes } => init(answers, yes, cli.json).await,
-        Command::Check => match Hub::from_env() {
-            Ok(hub) => commands::check::check(&hub, Path::new("."), cli.json).await,
-            Err(err) => Err(err),
-        },
-        Command::Submit { wait, yes } => {
+        Command::Submit { dry_run: true, .. } => {
+            let dry_run = match Hub::from_env() {
+                Ok(hub) => commands::submit::dry_run::dry_run(&hub, Path::new("."), cli.json).await,
+                Err(err) => Err(err),
+            };
+            match dry_run {
+                Ok(exit) => return exit,
+                Err(err) => Err(err),
+            }
+        }
+        Command::Submit { wait, yes, .. } => {
             let deadline = wait.and_then(|wait| tokio::time::Instant::now().checked_add(wait));
             let ui = Terminal::new(yes);
             let submitted = match Hub::from_env() {

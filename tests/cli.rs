@@ -46,8 +46,11 @@ fn help_lists_every_exit_code_and_the_json_error_fields() {
 fn each_command_says_what_it_writes() {
     for (args, writes) in [
         (&["init"][..], "Writes valency.toml"),
-        (&["check"], "Writes nothing"),
         (&["submit"], "Writes valency.toml's [hub] table"),
+        (
+            &["submit"],
+            "With --dry-run, writes nothing and sends no files",
+        ),
         (&["reference"], "Writes nothing"),
         (
             &["authors", "draft"],
@@ -65,7 +68,6 @@ fn each_command_says_what_it_writes() {
 fn commands_that_reach_hub_say_what_exit_75_means() {
     for args in [
         &["init"][..],
-        &["check"],
         &["submit"],
         &["reference"],
         &["authors", "draft"],
@@ -82,15 +84,21 @@ fn commands_that_reach_hub_say_what_exit_75_means() {
 fn yes_belongs_to_init_and_submit_only() {
     assert!(help(&["init"]).contains("Replace an existing valency.toml"));
     assert!(help(&["submit"]).contains("Answer yes to submit's question"));
-    for args in [
-        &["check"][..],
-        &["reference"],
-        &["authors", "draft"],
-        &["skill"],
-    ] {
+    for args in [&["reference"][..], &["authors", "draft"], &["skill"]] {
         assert!(!help(args).contains("--yes"), "{args:?}");
         valency().args(args).arg("--yes").assert().code(2);
     }
+}
+
+#[test]
+fn check_is_gone_and_submit_dry_run_states_its_limit() {
+    valency().arg("check").assert().code(2);
+    let help = help(&["submit"]);
+    assert!(help.contains("--dry-run"), "{help}");
+    assert!(
+        help.contains("Hub reads the paper only after the upload, so a dry run can't tell"),
+        "{help}"
+    );
 }
 
 #[test]

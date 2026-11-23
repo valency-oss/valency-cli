@@ -9,7 +9,7 @@ use crate::hub::HubError;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Exit {
-    /// Finalized, nothing changed, or the check passed.
+    /// Finalized, nothing changed, or the dry run passed.
     Ok = 0,
     /// The reason is the error code: Hub's v1 code, or the CLI's own for a local failure.
     Error = 1,
