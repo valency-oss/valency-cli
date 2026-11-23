@@ -276,7 +276,7 @@ mod tests {
             "valency publish",
             "valency submit --approve",
             "valency submit --wait",
-            "valency init answers.json",
+            "valency skill install answers.json",
             "valency skill install --everywhere",
             "valency submit --wait --typo",
         ] {

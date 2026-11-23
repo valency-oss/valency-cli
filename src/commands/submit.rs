@@ -22,6 +22,7 @@ use crate::ui::Ui;
 use crate::valency_toml;
 
 pub mod dry_run;
+pub mod status;
 
 use dry_run::decimal_size;
 
