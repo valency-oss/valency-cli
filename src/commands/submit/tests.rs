@@ -210,6 +210,7 @@ mod table {
                 Step::Done(Outcome::Unchanged {
                     work: WORK,
                     title: "Ocean heat uptake since 2005".into(),
+                    linked: false,
                 }),
             ),
             (
@@ -683,7 +684,8 @@ async fn an_unchanged_folder_changes_nothing_on_hub() {
         outcome,
         Outcome::Unchanged {
             work: WORK,
-            title: "Ocean heat uptake since 2005".into()
+            title: "Ocean heat uptake since 2005".into(),
+            linked: false,
         }
     );
     assert_eq!(Exit::from(&outcome), Exit::Ok);
@@ -695,7 +697,7 @@ async fn an_unchanged_folder_changes_nothing_on_hub() {
     );
     assert_eq!(
         outcome.json(),
-        json!({ "status": "unchanged", "work_id": WORK.to_string(), "title": "Ocean heat uptake since 2005" })
+        json!({ "status": "unchanged", "work_id": WORK.to_string(), "title": "Ocean heat uptake since 2005", "linked": false })
     );
 }
 
@@ -1018,7 +1020,17 @@ async fn a_folder_matching_its_own_paper_is_linked_and_read_again() {
 
     let outcome = run(&hub, &dir, &ui).await.unwrap();
 
-    assert!(matches!(outcome, Outcome::Unchanged { .. }), "{outcome:?}");
+    assert!(
+        matches!(outcome, Outcome::Unchanged { linked: true, .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(Exit::from(&outcome), Exit::Ok);
+    assert_eq!(outcome.json()["linked"], true);
+    assert!(
+        outcome.lines()[1].contains("now names that paper"),
+        "{:?}",
+        outcome.lines()
+    );
     assert_eq!(
         ui.lines.borrow()[0],
         "These files are already on Hub in your paper \"Ocean heat uptake since 2005\"; this \

@@ -2452,6 +2452,7 @@ dependencies = [
  "jiff",
  "predicates",
  "reqwest",
+ "rustls",
  "semver",
  "serde",
  "serde_json",

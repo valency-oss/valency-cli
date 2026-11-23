@@ -93,7 +93,8 @@ In CI or a script, run submit --yes --json --wait DURATION. The README's Automat
 section shows a full job.
 
 With --json, status is finalized, unchanged, failed or incomplete. Failed and incomplete
-results carry next, retry and who beside status. With --dry-run, status is ready, and plan
+results carry next, retry and who beside status. unchanged has linked: true when Hub already
+had these files as one of your papers and this run linked the folder to it (exit 0). With --dry-run, status is ready, and plan
 gives the action submit would take, whether it may ask a question first, and a
 message.
 
@@ -693,6 +694,7 @@ mod tests {
             CliError::TokenMalformed,
             CliError::HubUrlInvalid("x".into()),
             CliError::Hub(HubError::Network("x".into())),
+            CliError::Hub(HubError::Untrusted("x".into())),
             CliError::Hub(HubError::RateLimited { retry_after: None }),
             CliError::Hub(HubError::Unexpected {
                 status: 200,

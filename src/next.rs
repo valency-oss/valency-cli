@@ -137,6 +137,12 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
              again, then run the same command again.",
             false,
         ),
+        "tls_untrusted" => researcher(
+            "Install the system's CA certificates (on Debian or Ubuntu, apt-get install \
+             ca-certificates), or, behind a proxy that inspects TLS, add its CA certificate to \
+             the system's trust store. Then run the same command again.",
+            false,
+        ),
         "hub_unreachable" => agent(
             "Wait a minute, then run the same command again. If it keeps failing, check the \
              network and any proxy.",
@@ -319,9 +325,10 @@ pub fn for_duplicate(relationship: crate::hub::error::MatchRelationship) -> Next
             false,
         ),
         M::OwnWork => researcher(
-            "These files are already on Hub in your paper named in `match`, so the next run is \
-             refused the same way. If that is this folder's paper, change the paper first; if \
-             not, check that valency.toml's [hub] table or --work names the paper you meant.",
+            "These files are already on Hub in one of your papers (--json names it in `match`), \
+             so the next run is refused the same way. If that is this folder's paper, change the \
+             paper first; if not, check that valency.toml's [hub] table or --work names the paper \
+             you meant.",
             false,
         ),
         M::OtherWork | M::Unknown => for_code("duplicate_file", None),
@@ -477,5 +484,14 @@ mod tests {
         ] {
             assert_eq!(fix(code), Who::Researcher, "{code}");
         }
+        let seen_by_status = |code: &str| {
+            for_failure_seen_by_status(Some(&Failure {
+                code: code.into(),
+                disposition: Disposition::FixAndResubmit,
+            }))
+            .who
+        };
+        assert_eq!(seen_by_status("invalid_pdf"), Who::Researcher);
+        assert_eq!(seen_by_status("latex_no_root"), Who::Agent);
     }
 }

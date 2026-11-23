@@ -107,9 +107,9 @@ impl Terminal {
     }
 }
 
-/// Stderr, reported narrower than it is. With `{wide_msg}`, indicatif cuts the message to fit
-/// and pads the one line out to the width its target gives, which leaves the cursor at the
-/// right margin; a full-width line pushes the `^C` a
+/// Stderr, reported narrower than it is. indicatif fills every line it draws out to its target's
+/// width, whatever the template, which leaves the cursor at the right margin; `{wide_msg}` only
+/// cuts a long message to one line. At the margin, a full-width line pushes the `^C` a
 /// terminal echoes at Ctrl-C onto a line of its own, and clearing the spinner then clears that
 /// line instead. The spare columns keep the echo on the spinner's line, so both clear together.
 #[derive(Debug)]

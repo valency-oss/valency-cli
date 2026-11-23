@@ -69,6 +69,9 @@ pub enum Outcome {
     Unchanged {
         work: WorkId,
         title: String,
+        /// This run linked the folder to the paper: Hub said it already had these files as one
+        /// of the researcher's papers, and they are its current version.
+        linked: bool,
     },
     Failed {
         failure: Option<Failure>,
@@ -136,6 +139,7 @@ pub fn next_step(remote: &Remote, archive_sha: &Sha256, ours: bool) -> Step {
             Step::Done(Outcome::Unchanged {
                 work: w.id,
                 title: w.title.clone(),
+                linked: false,
             })
         }
         Remote::Work(w) => Step::ConfirmNewVersion {
@@ -633,6 +637,11 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                     during_review: turns.finish_conflicted,
                 }
             }
+            Outcome::Unchanged { work, title, .. } => Outcome::Unchanged {
+                work,
+                title,
+                linked: turns.own_work.is_some(),
+            },
             other => other,
         };
         Ok(outcome)
@@ -763,10 +772,17 @@ impl Outcome {
                     );
                 }
             }
-            Outcome::Unchanged { title, .. } => {
+            Outcome::Unchanged { title, linked, .. } => {
                 lines.push(format!(
                     "Nothing changed since the version of \"{title}\" on Hub."
                 ));
+                if *linked {
+                    lines.push(
+                        "valency.toml's [hub] table now names that paper, so the next submit \
+                         sends a new version of it once the files change."
+                            .into(),
+                    );
+                }
             }
             Outcome::Failed {
                 failure,
@@ -859,10 +875,15 @@ impl Outcome {
                     DocumentState::Unknown => "unknown",
                 }),
             }),
-            Outcome::Unchanged { work, title } => json!({
+            Outcome::Unchanged {
+                work,
+                title,
+                linked,
+            } => json!({
                 "status": "unchanged",
                 "work_id": work.to_string(),
                 "title": title,
+                "linked": linked,
             }),
             Outcome::Failed {
                 failure,
