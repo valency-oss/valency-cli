@@ -169,12 +169,25 @@ impl Plan {
 }
 
 /// Writes nothing: the only requests are GETs of what `[hub]` points at, and Hub's `check`.
-pub async fn dry_run(hub: &impl HubApi, root: &Path, json: bool) -> Result<Exit, CliError> {
+pub async fn dry_run(
+    hub: &impl HubApi,
+    root: &Path,
+    json: bool,
+    work: Option<WorkId>,
+) -> Result<Exit, CliError> {
     let answers = valency_toml::read(&root.join("valency.toml"))?;
+    let pointer = Pointer::from_toml(answers.hub.as_ref()).with_work(work)?;
     let packed = archive::pack(root)?;
     err!("{}", files(&packed));
-    let pointer = Pointer::from_toml(answers.hub.as_ref());
-    let remote = read(hub, pointer).await?;
+    let remote = read(hub, pointer, work).await?;
+    if let (Some(_), Remote::Work(removed)) = (work, &remote)
+        && removed.removed
+    {
+        return Err(CliError::WorkRemoved {
+            work: removed.id.0,
+            title: removed.title.clone(),
+        });
+    }
     let target: Option<WorkId> = match &remote {
         Remote::Work(work) if work.removed => None,
         Remote::Gone(Gone::Work(_)) => None,
@@ -301,7 +314,7 @@ mod tests {
         let dir = folder(Some(""));
         let hub = FakeHub::default().check_replies([Ok(())]);
 
-        let exit = dry_run(&hub, dir.path(), false).await.unwrap();
+        let exit = dry_run(&hub, dir.path(), false, None).await.unwrap();
 
         assert_eq!(exit, Exit::Ok);
         assert_eq!(hub.calls(), [Call::Check(None)]);
@@ -314,9 +327,51 @@ mod tests {
             .work_replies([Ok(work(None))])
             .check_replies([Ok(())]);
 
-        dry_run(&hub, dir.path(), true).await.unwrap();
+        dry_run(&hub, dir.path(), true, None).await.unwrap();
 
         assert_eq!(hub.calls(), [Call::Work(WORK), Call::Check(Some(WORK))]);
+    }
+
+    #[tokio::test]
+    async fn work_flag_plans_a_new_version_and_writes_nothing() {
+        let dir = folder(Some(""));
+        let toml = fs::read(dir.path().join("valency.toml")).unwrap();
+        let hub = FakeHub::default()
+            .work_replies([Ok(work(None))])
+            .check_replies([Ok(())]);
+
+        let exit = dry_run(&hub, dir.path(), true, Some(WORK)).await.unwrap();
+
+        assert_eq!(exit, Exit::Ok);
+        assert_eq!(hub.calls(), [Call::Work(WORK), Call::Check(Some(WORK))]);
+        assert_eq!(fs::read(dir.path().join("valency.toml")).unwrap(), toml);
+        let plan = Plan::from_remote(
+            &Remote::Work(work(None)),
+            &archive::pack(dir.path()).unwrap(),
+        );
+        assert_eq!(plan.unwrap().action(), "new_version");
+    }
+
+    #[tokio::test]
+    async fn work_flag_stops_on_a_removed_or_unknown_work_before_the_check() {
+        let removed = crate::hub::Work {
+            removed: true,
+            ..work(None)
+        };
+        for (reply, code) in [
+            (Ok(removed), "work_removed"),
+            (Err(fake::api_error(404, "not_found")), "not_found"),
+        ] {
+            let dir = folder(Some(""));
+            let hub = FakeHub::default().work_replies([reply]);
+
+            let err = dry_run(&hub, dir.path(), true, Some(WORK))
+                .await
+                .unwrap_err();
+
+            assert_eq!(err.code(), code);
+            assert_eq!(hub.calls(), [Call::Work(WORK)]);
+        }
     }
 
     #[tokio::test]
@@ -330,7 +385,7 @@ mod tests {
             .work_replies([Ok(removed)])
             .check_replies([Ok(())]);
 
-        dry_run(&hub, dir.path(), false).await.unwrap();
+        dry_run(&hub, dir.path(), false, None).await.unwrap();
 
         assert_eq!(hub.calls(), [Call::Work(WORK), Call::Check(None)]);
     }
@@ -383,7 +438,7 @@ mod tests {
             let before = fs::read(&toml).unwrap();
             let hub = hub.check_replies([Ok(())]);
 
-            let exit = dry_run(&hub, dir.path(), true).await.unwrap();
+            let exit = dry_run(&hub, dir.path(), true, None).await.unwrap();
 
             assert_eq!(exit, expected, "{pointer} {:?}", hub.calls());
             let calls = hub.calls();
@@ -499,7 +554,7 @@ mod tests {
         }});
         let hub = FakeHub::default().check_replies([Err(fake::api_error_body(422, refusal))]);
 
-        let err = dry_run(&hub, dir.path(), false).await.unwrap_err();
+        let err = dry_run(&hub, dir.path(), false, None).await.unwrap_err();
 
         assert_eq!(Exit::from(&err), Exit::Error);
         assert_eq!(
@@ -523,7 +578,7 @@ mod tests {
             .submission_replies([Err(fake::api_error(404, "not_found"))])
             .check_replies([Err(fake::api_error_body(422, refusal))]);
 
-        let err = dry_run(&hub, dir.path(), false).await.unwrap_err();
+        let err = dry_run(&hub, dir.path(), false, None).await.unwrap_err();
 
         assert_eq!(err.code(), "answers_invalid");
         assert_eq!(
@@ -537,7 +592,7 @@ mod tests {
         let dir = folder(None);
         let hub = FakeHub::default();
 
-        let err = dry_run(&hub, dir.path(), false).await.unwrap_err();
+        let err = dry_run(&hub, dir.path(), false, None).await.unwrap_err();
 
         assert_eq!(Exit::from(&err), Exit::Error);
         assert!(err.next().step.starts_with("Run valency init"), "{err}");
@@ -554,7 +609,7 @@ mod tests {
         .unwrap();
         let hub = FakeHub::default();
 
-        let err = dry_run(&hub, dir.path(), false).await.unwrap_err();
+        let err = dry_run(&hub, dir.path(), false, None).await.unwrap_err();
 
         assert_eq!(Exit::from(&err), Exit::Error);
         let message = err.to_string();

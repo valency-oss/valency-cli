@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub const FORMAT: &str = r#"The answers file (--answers) is one JSON object. Look up each id and slug with
-`valency reference --json`, except an organization's id, which the researcher gives. Keys marked
-* are required.
+the `reference` that `valency init --questions --json` prints, except an organization's id, which
+the researcher gives. Keys marked * are required.
 
   schema_version *    1
   license *           A license id from licenses.
@@ -40,6 +40,9 @@ pub const FORMAT: &str = r#"The answers file (--answers) is one JSON object. Loo
   title, abstract     Only to replace what Hub reads from the paper.
   attested *          true, once the researcher confirms: "I am an author of this work or am
                       authorized to submit it on behalf of an organization on its byline."
+                      A researcher who sets up an unattended submission, such as a CI job or
+                      an agent told to submit on its own, gives this confirmation by setting
+                      it up; the run records theirs.
 "#;
 
 pub const NOT_ATTESTED: &str = "set `attested = true` to confirm you are an author of this work \

@@ -39,13 +39,16 @@ impl From<&CliError> for Exit {
             | CliError::ValencyToml(_)
             | CliError::TomlWrite { .. }
             | CliError::Upload { .. }
+            | CliError::WorkRemoved { .. }
             | CliError::TokenCannotSubmit
             | CliError::NotAttested
             | CliError::Answers(_)
             | CliError::Prompt(_)
             | CliError::Update(_)
             | CliError::SkillInstall { .. } => Exit::Error,
-            CliError::NotATerminal | CliError::ValencyTomlExists => Exit::Usage,
+            CliError::NotATerminal
+            | CliError::ValencyTomlExists
+            | CliError::WorkMismatch { .. } => Exit::Usage,
         }
     }
 }

@@ -4,7 +4,7 @@ use crate::cli::CliError;
 use crate::output::{errln, outln};
 use crate::update::{Outcome, Updater};
 
-pub async fn self_update(json: bool) -> Result<(), CliError> {
+pub async fn upgrade(json: bool) -> Result<(), CliError> {
     let updater = Updater::for_this_exe()?;
     let outcome = updater.update().await?;
     let current = &updater.current;

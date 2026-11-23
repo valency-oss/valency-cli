@@ -5,7 +5,7 @@ keywords = ["ocean heat", "argo floats"]
 attested = true                         # "I am an author of this work and have the right to submit it"
 
 [fields]
-primary = "oceanography"                # slugs from `valency reference`
+primary = "oceanography"                # slugs from `valency init --questions`
 
 [[authors]]                             # 1st on the byline
 given_names  = "Ada"

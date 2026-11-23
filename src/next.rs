@@ -1,13 +1,13 @@
 use serde_json::{Map, Value, json};
 
-const UPDATE: &str = "Update valency with valency self update. If it says it can't update \
+const UPDATE: &str = "Update valency with valency upgrade. If it says it can't update \
                       itself, update it the way you installed it.";
 const REINSTALL: &str = if cfg!(windows) {
-    "Run valency self update again. If it fails the same way, run the install command again in \
+    "Run valency upgrade again. If it fails the same way, run the install command again in \
      PowerShell, with the same VALENCY_INSTALL_DIR if you set one when you installed it: \
      powershell -ExecutionPolicy ByPass -c \"irm https://hub.valency.io/install.ps1 | iex\""
 } else {
-    "Run valency self update again. If it fails the same way, run the install command again, \
+    "Run valency upgrade again. If it fails the same way, run the install command again, \
      with the same VALENCY_INSTALL_DIR if you set one when you installed it: \
      curl -fsSL https://hub.valency.io/install.sh | sh"
 };
@@ -16,9 +16,9 @@ const WAIT: &str = "Wait a minute, then run the same command again.";
 const MOVED_ON: &str = "Run the same command again; it reads where the submission stands now.";
 const ANSWERS: &str = "Fix each answer that errors[].path names, or the line and column the \
                        message names, then run the same command again.";
-const NEW_PAPER: &str = "To send this folder as a separate new paper, delete the [hub] table \
-                         from valency.toml, or from the answers when they carry one, then run the \
-                         same command again.";
+const NEW_PAPER: &str = "To send this folder as a separate new paper, leave off --work, delete \
+                         the [hub] table from valency.toml, or from the answers when they carry \
+                         one, then run the command again.";
 const WHICH_HUB: &str = "Check that VALENCY_HUB_URL is unset or names the Hub you meant, and that \
                          VALENCY_TOKEN is a token for the account you meant.";
 const NEW_TOKEN: &str = if cfg!(windows) {
@@ -74,6 +74,11 @@ pub const ATTEST: Next = researcher(
      attested to true only if they do, then run the same command again.",
     false,
 );
+pub const COAUTHOR_EMAILS: Next = researcher(
+    "Ask the researcher for the email of each co-author errors[].path names, add them to the \
+     answers, then run the same command again.",
+    false,
+);
 pub const RATE_LIMITED: Next = agent(
     "Wait a minute or two, then run the same command again.",
     true,
@@ -108,9 +113,9 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
         ),
         "not_entitled" => researcher("Contact Valency to get Hub access for this account.", false),
         "cli_upgrade_required" | "etag_required" => researcher(UPDATE, false),
-        "self_update_unavailable" => researcher("Update valency the way you installed it.", false),
+        "upgrade_unavailable" => researcher("Update valency the way you installed it.", false),
         "update_check_failed" => agent(
-            "Wait a minute, then run valency self update. If it keeps failing, check that \
+            "Wait a minute, then run valency upgrade. If it keeps failing, check that \
              github.com is reachable through the network and any proxy.",
             true,
         ),
@@ -256,6 +261,17 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
             "Check that VALENCY_HUB_URL and VALENCY_TOKEN are the ones this paper was submitted \
              with. If it was discarded on Hub, delete what the message names from valency.toml, \
              then run the same command again.",
+            false,
+        ),
+        "work_mismatch" => researcher(
+            "Ask the researcher which paper this folder is. To go on with the one valency.toml \
+             names, leave off --work. To send it as a new version of the --work paper instead, \
+             delete the [hub] table from valency.toml, then run the same command again.",
+            false,
+        ),
+        "work_removed" => researcher(
+            "Ask the researcher which paper this folder is. To submit it as a new paper, leave \
+             off --work.",
             false,
         ),
         "duplicate_file" => researcher(
