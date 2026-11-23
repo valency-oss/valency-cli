@@ -124,3 +124,34 @@ fn without_a_terminal_it_exits_2_before_reading_the_token() {
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(body["error"]["code"], "not_a_terminal");
 }
+
+#[tokio::test]
+async fn with_dir_the_answers_file_resolves_from_here_and_valency_toml_lands_in_dir() {
+    let server = hub().await;
+    Mock::given(method("POST"))
+        .and(path("/api/cli/v1/check"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let home = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    let paper = repo.path().join("works/ice-trends");
+    std::fs::create_dir_all(&paper).unwrap();
+    std::fs::write(repo.path().join("answers.json"), ANSWERS).unwrap();
+
+    let out = valency(home.path(), repo.path(), &server.uri())
+        .args([
+            "init",
+            "--answers",
+            "answers.json",
+            "works/ice-trends",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(paper.join("valency.toml").exists());
+    assert!(!repo.path().join("valency.toml").exists());
+    assert!(repo.path().join("answers.json").exists());
+}

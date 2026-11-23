@@ -36,10 +36,9 @@ On the unattended path:
 - **You fill the answers.** Reuse `valency.toml` when it exists. Otherwise take each answer from
   the paper, the repository, `valency init --questions --json` (its `draft` holds the author
   draft and the author book) and any defaults the researcher gave when they set the run up.
-- **The attestation is the researcher's.** By setting up an unattended submission, the
-  researcher attests: they confirm they are an author of the paper or are authorized to submit
-  it. Set `attested` to `true` on that basis. It records what the researcher gave when they set
-  up the run; it is not a statement you make yourself.
+- **The attestation is the researcher's.** Setting up an unattended submission is their
+  confirmation that they are an author or are authorized to submit it. Set `attested` to `true` on
+  that basis: it records what they gave, not a statement you make yourself.
 - **Co-author emails** come from the paper, the author book (`draft.book`) or an earlier
   `valency.toml`, and go into the answers you write. `submit` sends only what `valency.toml`
   holds. Never invent one. Unattended submission needs every co-author's email known in advance;
@@ -48,8 +47,8 @@ On the unattended path:
 - **Pass `--yes`** to `init` and `submit`, so a question doesn't stop the run.
 - **Stop only on an error whose `who` is `researcher`**, and report it with `next` and any
   `review_url`. Retry the others as `next` says.
-- **The run ends at the draft.** Nothing you run publishes the paper. Report that it is submitted
-  and waiting for the researcher's approval, with `review_url`.
+- **The run ends at the draft.** Nothing you run publishes the paper. Report where it stands from
+  `valency status --json`: its `status`, such as `waiting_for_approval`, and `review_url`.
 
 ## The token
 
@@ -113,9 +112,8 @@ Hub reads the title and abstract from the paper. Set them only when the research
    `valency init --answers <file> --json`. On the unattended path, run
    `valency init --answers <file> --yes --json`.
 5. **Dry run.** Run `valency submit --dry-run --json`, with the same `--work <id>` step 6 will
-   pass, when it passes one. Show the researcher which files are in the
-   archive and which are left out, and tell them `plan.message`, which says what `submit` would do
-   with them. A file they want left out goes in `.hubignore`. If they asked only to prepare the
+   pass, when it passes one. Show the researcher which files are in the archive and which are left
+   out, and tell them `plan.message`, which says what `submit` would do with them. A file they want left out goes in `.hubignore`. If they asked only to prepare the
    paper, stop here, and tell them `plan.message`. On the unattended path, check the list
    yourself: build output, notes and data the paper doesn't need go in `.hubignore`.
 6. **Submit.** Run `valency submit --json --wait 90s`, or `valency submit --json --wait 90s --yes`
@@ -123,7 +121,10 @@ Hub reads the title and abstract from the paper. Set them only when the research
    `--work <id>` with that paper's work id, here, in step 5 and on every retry, whatever `[hub]`
    holds: the CLI then stops on `work_mismatch` or `work_removed` instead of sending the folder
    elsewhere.
-7. **Hand over**, as below.
+7. **Hand over**, as below. `valency status --json` says where the paper stands at any time.
+
+In a repository with several papers, run each command from the root with the paper's folder as
+DIR, as in `valency submit works/ice-trends --json`; it acts as if run in that folder.
 
 ## Stop points
 

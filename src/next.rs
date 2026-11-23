@@ -269,6 +269,10 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
              delete the [hub] table from valency.toml, then run the same command again.",
             false,
         ),
+        "dir_invalid" => agent(
+            "Give the paper's folder as DIR, or leave DIR off to use the current folder.",
+            false,
+        ),
         "work_removed" => researcher(
             "Ask the researcher which paper this folder is. To submit it as a new paper, leave \
              off --work.",

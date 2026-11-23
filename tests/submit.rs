@@ -76,28 +76,27 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).unwrap()
 }
 
-#[tokio::test]
-async fn a_ready_folder_is_finalized_in_one_run() {
-    let server = MockServer::start().await;
+/// Hub for one submission that goes from create to finalized.
+async fn finalizes_one(server: &MockServer) {
     let mut created = example("CreatedV1");
     created["id"] = SUBMISSION.into();
     created["upload"]["url"] = format!("{}/bucket", server.uri()).into();
-    reply(&server, "POST", "check", 204, None).await;
-    reply(&server, "POST", "submissions", 201, Some(created)).await;
+    reply(server, "POST", "check", 204, None).await;
+    reply(server, "POST", "submissions", 201, Some(created)).await;
     Mock::given(method("POST"))
         .and(path("/bucket"))
         .respond_with(ResponseTemplate::new(204))
         .expect(1)
-        .mount(&server)
+        .mount(server)
         .await;
     Mock::given(method("GET"))
         .and(path(format!("/api/cli/v1/submissions/{SUBMISSION}")))
         .respond_with(ResponseTemplate::new(200).set_body_json(submission("ready_to_finalize")))
         .up_to_n_times(2)
-        .mount(&server)
+        .mount(server)
         .await;
     reply(
-        &server,
+        server,
         "GET",
         &format!("submissions/{SUBMISSION}"),
         200,
@@ -105,7 +104,7 @@ async fn a_ready_folder_is_finalized_in_one_run() {
     )
     .await;
     reply(
-        &server,
+        server,
         "GET",
         &format!("submissions/{SUBMISSION}/metadata"),
         200,
@@ -117,16 +116,22 @@ async fn a_ready_folder_is_finalized_in_one_run() {
         .and(header("if-match", "\"5d41402abc4b2a76b9719d911017c592\""))
         .respond_with(ResponseTemplate::new(204))
         .expect(1)
-        .mount(&server)
+        .mount(server)
         .await;
     reply(
-        &server,
+        server,
         "POST",
         &format!("submissions/{SUBMISSION}/finalize"),
         200,
         Some(submission("finalized")),
     )
     .await;
+}
+
+#[tokio::test]
+async fn a_ready_folder_is_finalized_in_one_run() {
+    let server = MockServer::start().await;
+    finalizes_one(&server).await;
     let dir = folder("");
 
     let out = valency(&server, &dir, &["submit", "--json"])
@@ -407,4 +412,96 @@ async fn the_submission_cap_exits_1_with_the_wait_and_creates_once() {
     assert_eq!(body["error"]["retry_after"], 18000);
     assert_eq!(body["error"]["retry"], false);
     assert_eq!(body["error"]["who"], "researcher");
+}
+
+/// Two papers in one repository, each run from the repository's root with its folder as DIR.
+#[tokio::test]
+async fn dir_runs_each_paper_of_a_repo_from_its_root() {
+    let server = MockServer::start().await;
+    finalizes_one(&server).await;
+    let mut work = example("WorkV1");
+    work["id"] = WORK.into();
+    reply(&server, "GET", &format!("works/{WORK}"), 200, Some(work)).await;
+    let repo = TempDir::new().unwrap();
+    let example = include_str!("fixtures/answers/example.toml");
+    let answers = &example[..example.find("[hub]").unwrap()];
+    for paper in ["works/ice-trends", "works/tide-engines"] {
+        let dir = repo.path().join(paper);
+        copy_dir(Path::new("tests/fixtures/paper"), &dir);
+        fs::write(dir.join("valency.toml"), answers).unwrap();
+    }
+    fs::write(repo.path().join("notes.txt"), "not part of either paper").unwrap();
+    fs::write(repo.path().join("works/tide-engines/.hubignore"), "*.bib\n").unwrap();
+    let tide_toml = fs::read(repo.path().join("works/tide-engines/valency.toml")).unwrap();
+    let run = |args: &[&str]| {
+        let mut cmd = Process::cargo_bin("valency").unwrap();
+        cmd.args(args)
+            .current_dir(repo.path())
+            .env("VALENCY_HUB_URL", server.uri())
+            .env("VALENCY_TOKEN", "tok_test")
+            .stdin(Stdio::null());
+        cmd.output().unwrap()
+    };
+
+    let out = run(&["submit", "--dry-run", "works/tide-engines", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let plan: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let skipped: Vec<_> = plan["archive"]["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["path"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(skipped.contains(&"refs.bib".to_owned()), "{skipped:?}");
+    let files = plan["archive"]["files"].to_string();
+    assert!(
+        !files.contains("notes.txt") && !files.contains("ice-trends"),
+        "{files}"
+    );
+
+    let out = run(&["submit", "works/ice-trends", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let ice = fs::read_to_string(repo.path().join("works/ice-trends/valency.toml")).unwrap();
+    assert!(ice.contains(&format!("work = \"{WORK}\"")), "{ice}");
+    assert_eq!(
+        fs::read(repo.path().join("works/tide-engines/valency.toml")).unwrap(),
+        tide_toml
+    );
+    assert!(!repo.path().join("valency.toml").exists());
+
+    let out = run(&["status", "works/ice-trends", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let status: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        (&status["status"], &status["work_id"]),
+        (&json!("on_hub"), &json!(WORK))
+    );
+}
+
+#[test]
+fn a_dir_that_isnt_a_folder_is_a_usage_error() {
+    let repo = TempDir::new().unwrap();
+    fs::write(repo.path().join("paper.pdf"), "%PDF").unwrap();
+    for (args, what) in [
+        (&["submit", "--dry-run", "missing"][..], "missing"),
+        (&["status", "paper.pdf", "--json"], "paper.pdf"),
+        (&["init", "--questions", "missing"], "missing"),
+    ] {
+        let out = Process::cargo_bin("valency")
+            .unwrap()
+            .args(args)
+            .current_dir(repo.path())
+            .env("VALENCY_TOKEN", "tok_test")
+            .env("VALENCY_HUB_URL", "http://127.0.0.1:9")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        let stderr = text(&out.stderr);
+        assert!(
+            stderr.starts_with(&format!("Can't run in {what}: "))
+                && stderr.contains("(dir_invalid)"),
+            "{stderr}"
+        );
+    }
 }

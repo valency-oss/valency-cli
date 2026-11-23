@@ -117,6 +117,19 @@ Exit 1 when valency can't update itself (upgrade_unavailable), can't find the la
 release (update_check_failed) or the installer fails (update_failed). It exits 2 only for bad
 arguments, and never exits 75.";
 
+fn status_help() -> String {
+    with_rate_limit_exit(
+        "Writes nothing. Reads valency.toml's [hub] table, or the paper --work names, and asks Hub\n\
+         where it stands, with GETs only. Exits 0 whenever Hub answers, whatever the state.\n\n\
+         With --json, prints {\"status\", \"message\", \"submission_id\", \"review_url\", \"work_id\",\n\
+         \"title\"}, with null for what doesn't apply. status is not_submitted, waiting_for_upload,\n\
+         processing, in_review, waiting_for_approval, failed, on_hub, removed or unknown. failed\n\
+         adds failure, next, retry and who. on_hub means the paper is on Hub with no new version\n\
+         in progress; Hub doesn't say here whether its latest version is published.",
+        None,
+    )
+}
+
 const SKILL_HELP: &str = "Writes nothing. Sends nothing to Hub.";
 
 const SKILL_INSTALL_HELP: &str = "\
@@ -161,6 +174,11 @@ pub enum Command {
         /// the licenses, fields, topics, credit roles and AI templates, and the author draft
         #[arg(long, conflicts_with_all = ["answers", "yes"])]
         questions: bool,
+
+        /// The paper's folder; defaults to this one. Runs as if started in DIR. File flags such
+        /// as --answers still resolve from the folder you run valency in
+        #[arg(value_name = "DIR")]
+        dir: Option<PathBuf>,
     },
 
     /// Submit this folder to Hub, or finish a submission an earlier run started
@@ -185,6 +203,24 @@ pub enum Command {
         /// has no [hub] table, as in a fresh CI checkout
         #[arg(long, value_name = "WORK_ID")]
         work: Option<Uuid>,
+
+        /// The paper's folder; defaults to this one. Runs as if started in DIR. File flags such
+        /// as --answers still resolve from the folder you run valency in
+        #[arg(value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
+
+    /// Say where this folder's paper stands on Hub, without changing anything
+    #[command(after_help = status_help())]
+    Status {
+        /// Read the paper with this work id instead of valency.toml's [hub] table
+        #[arg(long, value_name = "WORK_ID")]
+        work: Option<Uuid>,
+
+        /// The paper's folder; defaults to this one. Runs as if started in DIR. File flags such
+        /// as --answers still resolve from the folder you run valency in
+        #[arg(value_name = "DIR")]
+        dir: Option<PathBuf>,
     },
 
     /// Print the agent skill's instructions, or install the skill
@@ -200,6 +236,15 @@ pub enum Command {
 }
 
 impl Command {
+    fn dir(&self) -> Option<&Path> {
+        match self {
+            Command::Init { dir, .. }
+            | Command::Submit { dir, .. }
+            | Command::Status { dir, .. } => dir.as_deref(),
+            Command::Skill { .. } | Command::Upgrade => None,
+        }
+    }
+
     pub fn yes(&self) -> bool {
         matches!(
             self,
@@ -250,6 +295,10 @@ pub enum CliError {
     WorkRemoved {
         work: Uuid,
         title: String,
+    },
+    DirInvalid {
+        path: PathBuf,
+        source: io::Error,
     },
     TokenCannotSubmit,
     NotAttested,
@@ -315,6 +364,7 @@ impl CliError {
             CliError::ValencyTomlExists => "valency_toml_exists",
             CliError::WorkMismatch { .. } => "work_mismatch",
             CliError::WorkRemoved { .. } => "work_removed",
+            CliError::DirInvalid { .. } => "dir_invalid",
             CliError::TokenCannotSubmit => "token_permission",
             CliError::NotAttested => "not_attested",
             CliError::Answers(err) => err.code(),
@@ -400,6 +450,11 @@ impl fmt::Display for CliError {
                      (work_mismatch)."
                 )
             }
+            CliError::DirInvalid { path, source } => write!(
+                f,
+                "Can't run in {}: {source} (dir_invalid).",
+                path.display()
+            ),
             CliError::WorkRemoved { work, title } => write!(
                 f,
                 "\"{title}\" ({work}), the paper --work names, was removed from Hub \
@@ -431,8 +486,42 @@ pub async fn run(cli: Cli) -> Exit {
     update::run_with_update_check(update::UpdateCheck::for_run(&cli), command(cli)).await
 }
 
-async fn command(cli: Cli) -> Exit {
+/// DIR works as `cd DIR` would: file flags are made absolute first, from where valency was
+/// started, then every path the command uses resolves inside DIR.
+fn enter_dir(cli: &mut Cli) -> Result<(), CliError> {
+    let Some(dir) = cli.command.dir().map(Path::to_owned) else {
+        return Ok(());
+    };
+    if let Command::Init {
+        answers: Some(answers),
+        ..
+    } = &mut cli.command
+        && answers.as_os_str() != "-"
+        && answers.is_relative()
+    {
+        *answers = std::env::current_dir()
+            .map_err(|source| CliError::DirInvalid {
+                path: dir.clone(),
+                source,
+            })?
+            .join(&*answers);
+    }
+    let not_a_dir = || io::Error::new(io::ErrorKind::NotADirectory, "not a folder");
+    if !dir.is_dir() {
+        let source = match std::fs::metadata(&dir) {
+            Err(err) => err,
+            Ok(_) => not_a_dir(),
+        };
+        return Err(CliError::DirInvalid { path: dir, source });
+    }
+    std::env::set_current_dir(&dir).map_err(|source| CliError::DirInvalid { path: dir, source })
+}
+
+async fn command(mut cli: Cli) -> Exit {
     let yes = cli.command.yes();
+    if let Err(err) = enter_dir(&mut cli) {
+        return report(&err, cli.json, yes).await;
+    }
     let result = match cli.command {
         Command::Init {
             questions: true, ..
@@ -490,6 +579,19 @@ async fn command(cli: Cli) -> Exit {
             commands::skill::install(scope, cli.json)
         }
         Command::Upgrade => commands::upgrade::upgrade(cli.json).await,
+        Command::Status { work, .. } => {
+            let status = match Hub::from_env() {
+                Ok(hub) => {
+                    let work = work.map(WorkId);
+                    commands::submit::status::status(&hub, Path::new("."), cli.json, work).await
+                }
+                Err(err) => Err(err),
+            };
+            match status {
+                Ok(exit) => return exit,
+                Err(err) => Err(err),
+            }
+        }
     };
     match result {
         Ok(()) => Exit::Ok,
@@ -615,6 +717,10 @@ mod tests {
             CliError::WorkRemoved {
                 work: uuid::Uuid::nil(),
                 title: "x".into(),
+            },
+            CliError::DirInvalid {
+                path: path.clone(),
+                source: io(),
             },
             CliError::TokenCannotSubmit,
             CliError::NotAttested,
