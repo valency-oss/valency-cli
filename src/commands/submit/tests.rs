@@ -1184,6 +1184,41 @@ async fn a_finish_that_loses_to_the_wizard_says_what_was_applied() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_integrity_question_at_finalize_sends_the_researcher_to_it_with_the_link() {
+    let dir = folder("");
+    let hub = creates(FakeHub::default())
+        .metadata_replies([Ok(metadata("Parsed title"))])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Err(fake::api_error_body(
+            422,
+            json!({ "error": {
+                "code": "finalize_refused",
+                "message": "Hub has a question about this submission. Answer it on Hub, then finalize again.",
+                "reason": "integrity_response_required",
+            }}),
+        ))])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+
+    let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
+
+    let url = status(ReadyToFinalize).review_url;
+    assert!(
+        matches!(&err, CliError::FinalizeRefused { review_url, .. } if *review_url == url),
+        "{err:?}"
+    );
+    assert!(
+        err.to_string().ends_with(&format!("The submission: {url}")),
+        "{err}"
+    );
+    let json = err.json();
+    assert_eq!(json["error"]["reason"], "integrity_response_required");
+    assert_eq!(json["error"]["review_url"], url.as_str());
+    assert_eq!(json["error"]["who"], "researcher");
+    // The folder keeps the submission, so the next run finds it once it is finalized on Hub.
+    assert_eq!(pointer(&dir).submission, Some(SUBMISSION.0));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_second_conflict_in_one_run_is_an_error() {
     let dir = folder(&submission_pointer());
     let hub = FakeHub::default()
