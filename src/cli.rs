@@ -329,6 +329,46 @@ fn integrity_question(err: &ApiError) -> String {
     )
 }
 
+/// Hub's body for its question, with where to answer it and the flags' form.
+fn question_json(err: &ApiError, review_url: &str) -> serde_json::Map<String, serde_json::Value> {
+    let mut error = err.body.as_object().cloned().unwrap_or_default();
+    error.insert("review_url".into(), review_url.into());
+    if let Some(question) = &err.question {
+        let answers: Vec<_> = question.allowed.iter().map(|(a, _)| a.flag()).collect();
+        let work = matched_work(err).map_or("<WORK_ID>".to_owned(), |w| w.to_string());
+        error.insert(
+            "answer_with".into(),
+            format!(
+                "--answer-duplicate <{}> --duplicate-work {work}",
+                answers.join("|")
+            )
+            .into(),
+        );
+    }
+    error
+}
+
+/// The answers, the work id and the links, under a question's first line.
+fn write_question(f: &mut fmt::Formatter<'_>, err: &ApiError, review_url: &str) -> fmt::Result {
+    if let Some(question) = &err.question {
+        write!(
+            f,
+            "\n  answers: {}",
+            commands::submit::allowed_flags(question)
+        )?;
+    }
+    if let Some(work) = matched_work(err) {
+        write!(f, "\n  --duplicate-work {work}")?;
+    }
+    if !review_url.is_empty() {
+        write!(f, "\nThe submission: {review_url}")?;
+    }
+    match err.duplicate.as_ref().and_then(|m| m.work_url.as_ref()) {
+        Some(url) => write!(f, "\nThe matching paper: {url}"),
+        None => Ok(()),
+    }
+}
+
 /// Hub's duplicate question, put to whoever runs the CLI without a terminal.
 fn question_unanswered(err: &ApiError) -> String {
     format!(
@@ -409,8 +449,11 @@ pub enum CliError {
         err: Box<ApiError>,
         review_url: String,
     },
-    /// `--answer-duplicate` doesn't fit the question Hub asks: why.
-    DuplicateAnswer(String),
+    /// The answer flags don't fit: why, and Hub's question when it asked one.
+    DuplicateAnswer {
+        why: String,
+        asked: Option<(Box<ApiError>, String)>,
+    },
     /// Hub won't finalize until the researcher acts on the submission, so it carries the link.
     FinalizeRefused {
         err: Box<ApiError>,
@@ -492,7 +535,7 @@ impl CliError {
             CliError::Upload { err, .. } => err.code(),
             CliError::FinalizeRefused { err, .. } => &err.code,
             CliError::QuestionUnanswered { .. } => "confirmation_needed",
-            CliError::DuplicateAnswer(_) => "duplicate_answer_invalid",
+            CliError::DuplicateAnswer { .. } => "duplicate_answer_invalid",
             CliError::ConfirmationNeeded(_) => "confirmation_needed",
             CliError::NotATerminal => "not_a_terminal",
             CliError::ValencyTomlExists => "valency_toml_exists",
@@ -537,26 +580,19 @@ impl CliError {
                 return serde_json::json!({ "error": error });
             }
             CliError::QuestionUnanswered { err, review_url } => {
-                let mut error = err.body.as_object().cloned().unwrap_or_default();
+                let mut error = question_json(err, review_url);
                 error.insert("code".into(), self.code().into());
                 error.insert("message".into(), question_unanswered(err).into());
-                error.insert("review_url".into(), review_url.as_str().into());
-                if let Some(question) = &err.question {
-                    error.insert(
-                        "answer_with".into(),
-                        format!(
-                            "--answer-duplicate <{}> --duplicate-work {}",
-                            question
-                                .allowed
-                                .iter()
-                                .map(|(answer, _)| answer.flag())
-                                .collect::<Vec<_>>()
-                                .join("|"),
-                            matched_work(err).map_or("<WORK_ID>".to_owned(), |w| w.to_string())
-                        )
-                        .into(),
-                    );
-                }
+                self.next().add_to(&mut error);
+                return serde_json::json!({ "error": error });
+            }
+            CliError::DuplicateAnswer {
+                asked: Some((err, review_url)),
+                ..
+            } => {
+                let mut error = question_json(err, review_url);
+                error.insert("code".into(), self.code().into());
+                error.insert("message".into(), self.to_string().into());
                 self.next().add_to(&mut error);
                 return serde_json::json!({ "error": error });
             }
@@ -623,31 +659,25 @@ impl fmt::Display for CliError {
             }
             CliError::QuestionUnanswered { err, review_url } => {
                 write!(f, "{}", question_unanswered(err))?;
-                if let Some(question) = &err.question {
-                    write!(
-                        f,
-                        "\n  answers: {}",
-                        commands::submit::allowed_flags(question)
-                    )?;
-                }
-                if let Some(work) = matched_work(err) {
-                    write!(f, "\n  --duplicate-work {work}")?;
-                }
-                if !review_url.is_empty() {
-                    write!(f, "\nThe submission: {review_url}")?;
-                }
-                match err.duplicate.as_ref().and_then(|m| m.work_url.as_ref()) {
-                    Some(url) => write!(f, "\nThe matching paper: {url}"),
-                    None => Ok(()),
-                }
+                write_question(f, err, review_url)
             }
-            CliError::DuplicateAnswer(why) => {
+            CliError::DuplicateAnswer { why, asked } => {
                 write!(
                     f,
-                    "{} (duplicate_answer_invalid)",
+                    "{} (duplicate_answer_invalid).",
                     why.trim_end_matches('.')
                 )?;
-                write!(f, ".")
+                match asked {
+                    Some((err, review_url)) => {
+                        write!(
+                            f,
+                            "\nHub asks if this paper duplicates {}.",
+                            matched_paper(err)
+                        )?;
+                        write_question(f, err, review_url)
+                    }
+                    None => Ok(()),
+                }
             }
             CliError::ConfirmationNeeded(question) => write!(
                 f,

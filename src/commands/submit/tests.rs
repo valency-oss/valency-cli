@@ -2228,14 +2228,81 @@ async fn answer_flags_that_dont_fit_the_question_send_nothing() {
     ] {
         let dir = folder("");
         let hub = asked(FakeHub::default());
-        let err = run_answering(&hub, &dir, &Script::without_terminal(), given)
+        let err = run_answering(&hub, &dir, &Script::without_terminal(), given.clone())
             .await
             .unwrap_err();
         assert_eq!(err.code(), "duplicate_answer_invalid");
         assert!(err.to_string().contains(says), "{err}");
         assert_eq!(Exit::from(&err), Exit::Usage);
         assert!(answers_sent(&hub).is_empty());
+        let json = err.json();
+        if given.unwrap().check().is_ok() {
+            // Asked by Hub: the error carries the question, for the researcher.
+            assert_eq!(
+                json["error"]["match"]["work"]["id"],
+                WORK.0.to_string(),
+                "{json}"
+            );
+            assert!(json["error"]["allowed_answers"].is_array(), "{json}");
+            assert!(json["error"]["answer_with"].is_string(), "{json}");
+        } else {
+            // Checked before the run: nothing created, nothing uploaded.
+            assert!(hub.calls().is_empty(), "{:?}", hub.calls());
+        }
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_for_the_work_sends_the_byline_position_given() {
+    let dir = folder("");
+    let hub = creates(FakeHub::default())
+        .metadata_replies([Ok(metadata("Parsed title"))])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([
+            Err(question(json!([
+                { "answer": "different_work", "note_required": true },
+                { "answer": "request_work", "note_required": false },
+            ]))),
+            Ok(status(Finalized)),
+        ])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize]))
+        .answer_replies([Ok(answered(ReadyToFinalize, None))]);
+    let given = Some(DuplicateAnswer {
+        author_position: Some(2),
+        ..answering(
+            QuestionAnswer::RequestWork,
+            WORK,
+            Some("I'm the second author."),
+        )
+        .unwrap()
+    });
+
+    run_answering(&hub, &dir, &Script::without_terminal(), given)
+        .await
+        .unwrap();
+
+    let sent = &answers_sent(&hub)[0];
+    assert_eq!(
+        (sent.answer, sent.author_position),
+        (QuestionAnswer::RequestWork, Some(2))
+    );
+    assert_eq!(sent.note.as_deref(), Some("I'm the second author."));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_with_no_answer_this_cli_knows_goes_to_the_review_page() {
+    let dir = folder("");
+    let hub = creates(FakeHub::default())
+        .metadata_replies([Ok(metadata("Parsed title"))])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Err(question(json!([
+            { "answer": "a_newer_answer", "note_required": false },
+        ])))])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+    let err = run_answering(&hub, &dir, &Script::without_terminal(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "finalize_refused");
 }
 
 #[tokio::test(start_paused = true)]

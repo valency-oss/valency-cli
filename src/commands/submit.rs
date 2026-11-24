@@ -203,6 +203,34 @@ pub struct DuplicateAnswer {
 /// The longest note Hub keeps, in characters after trimming.
 const NOTE_MAX: usize = 2000;
 
+impl DuplicateAnswer {
+    /// The rules that hold whatever Hub asks, checked before anything is sent.
+    fn check(&self) -> Result<(), CliError> {
+        let invalid = |why: &str| {
+            Err(CliError::DuplicateAnswer {
+                why: why.to_owned(),
+                asked: None,
+            })
+        };
+        let note = self.note.as_deref().map(str::trim).unwrap_or_default();
+        if !note.is_empty() && self.answer == QuestionAnswer::NewVersion {
+            return invalid("--duplicate-note goes with different-work or request-work.");
+        }
+        if note.chars().count() > NOTE_MAX {
+            return invalid(&format!("--duplicate-note is over {NOTE_MAX} characters."));
+        }
+        match self.author_position {
+            Some(_) if self.answer != QuestionAnswer::RequestWork => {
+                invalid("--duplicate-author goes with request-work only.")
+            }
+            Some(position) if position < 1 => {
+                invalid("--duplicate-author is a byline position: 1 is the first author.")
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 pub async fn submit(
     hub: &impl HubApi,
     root: &Path,
@@ -212,6 +240,9 @@ pub async fn submit(
     work: Option<WorkId>,
     duplicate: Option<DuplicateAnswer>,
 ) -> Result<Outcome, CliError> {
+    if let Some(duplicate) = &duplicate {
+        duplicate.check()?;
+    }
     let toml = root.join("valency.toml");
     let answers = valency_toml::read(&toml)?;
     let pointer = Pointer::from_toml(answers.hub.as_ref()).with_work(work)?;
@@ -616,7 +647,10 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
         err: Box<ApiError>,
         turns: &mut Turns,
     ) -> Result<(), CliError> {
-        let open = err.notice_status == Some(NoticeStatus::Unanswered) && !turns.answered;
+        // A question none of whose answers this CLI knows goes to the review page.
+        let open = err.notice_status == Some(NoticeStatus::Unanswered)
+            && !turns.answered
+            && err.question.as_ref().is_some_and(|q| !q.allowed.is_empty());
         let Some(question) = err.question.clone().filter(|_| open) else {
             return Err(self.refused(err));
         };
@@ -680,7 +714,13 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
     ) -> Result<Option<QuestionReply>, CliError> {
         let matched = err.duplicate.as_ref().and_then(|m| m.work.as_ref());
         if let Some(given) = &self.duplicate {
-            let invalid = |why: String| Err(CliError::DuplicateAnswer(why));
+            let review_url = self.review_url.borrow().clone().unwrap_or_default();
+            let invalid = |why: String| {
+                Err(CliError::DuplicateAnswer {
+                    why,
+                    asked: Some((Box::new(err.clone()), review_url.clone())),
+                })
+            };
             let Some((work, _)) = matched else {
                 return invalid(
                     "Hub didn't say which paper its question is about, so --duplicate-work can't \
@@ -707,25 +747,6 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 .map(str::trim)
                 .filter(|n| !n.is_empty())
                 .map(str::to_owned);
-            if note.is_some() && given.answer == QuestionAnswer::NewVersion {
-                return invalid(
-                    "--duplicate-note goes with different-work or request-work.".to_owned(),
-                );
-            }
-            if note.as_ref().is_some_and(|n| n.chars().count() > NOTE_MAX) {
-                return invalid(format!("--duplicate-note is over {NOTE_MAX} characters."));
-            }
-            match given.author_position {
-                Some(_) if given.answer != QuestionAnswer::RequestWork => {
-                    return invalid("--duplicate-author goes with request-work only.".to_owned());
-                }
-                Some(position) if position < 1 => {
-                    return invalid(
-                        "--duplicate-author is a byline position: 1 or more.".to_owned(),
-                    );
-                }
-                _ => {}
-            }
             if note_needed && note.is_none() {
                 return invalid(format!(
                     "--answer-duplicate {} needs --duplicate-note: a line on how it differs.",

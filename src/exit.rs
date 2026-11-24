@@ -31,7 +31,7 @@ impl From<&CliError> for Exit {
             CliError::Hub(HubError::RateLimited { .. }) => Exit::Incomplete,
             CliError::ConfirmationNeeded(_)
             | CliError::QuestionUnanswered { .. }
-            | CliError::DuplicateAnswer(_) => Exit::Usage,
+            | CliError::DuplicateAnswer { .. } => Exit::Usage,
             CliError::Pack(_)
             | CliError::TokenMissing
             | CliError::TokenMalformed
