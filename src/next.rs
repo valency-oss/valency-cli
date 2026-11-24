@@ -337,6 +337,12 @@ pub const DUPLICATE_QUESTION: Next = researcher(
     false,
 );
 
+/// Answer flags that don't fit together, found before the run sent anything.
+pub const DUPLICATE_FLAGS: Next = agent(
+    "Fix the answer flags as the message says, then run the same command again.",
+    false,
+);
+
 /// The `finalize_refused` reason for an unanswered integrity question.
 pub const INTEGRITY_RESPONSE_REQUIRED: &str = "integrity_response_required";
 

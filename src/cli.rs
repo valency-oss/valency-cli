@@ -99,7 +99,8 @@ integrity_response_required), with the match, finding_id, allowed_answers and an
 new version of that paper, their own; can't be undone), different-work (a separate paper; with
 --duplicate-note when allowed_answers says note_required) or request-work (it is that paper:
 ask Valency for it), with --duplicate-work naming match.work.id, so the answer applies only to a
-question about that paper. --yes never answers it. The researcher can also answer on Hub, with
+question about that paper. --yes never answers it, and a terminal always gets the prompt, even
+with --yes or --json. The researcher can also answer on Hub, with
 Save answer under \"Before you finalize\" at the submission's link, then run submit again.
 
 With --json, status is finalized, unchanged, failed or incomplete. Failed and incomplete results
@@ -561,6 +562,7 @@ impl CliError {
                 err.duplicate.is_some(),
             ),
             CliError::QuestionUnanswered { .. } => next::DUPLICATE_QUESTION,
+            CliError::DuplicateAnswer { asked: None, .. } => next::DUPLICATE_FLAGS,
             CliError::Answers(err) if err.is_attestation() => next::ATTEST,
             CliError::Pack(PackError::ChangedWhilePacked { .. }) => next::FILE_CHANGED,
             _ => next::for_code(self.code(), None),

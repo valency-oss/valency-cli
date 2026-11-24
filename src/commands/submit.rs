@@ -647,10 +647,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
         err: Box<ApiError>,
         turns: &mut Turns,
     ) -> Result<(), CliError> {
-        // A question none of whose answers this CLI knows goes to the review page.
-        let open = err.notice_status == Some(NoticeStatus::Unanswered)
-            && !turns.answered
-            && err.question.as_ref().is_some_and(|q| !q.allowed.is_empty());
+        let open = answerable(&err) && !turns.answered;
         let Some(question) = err.question.clone().filter(|_| open) else {
             return Err(self.refused(err));
         };
@@ -691,15 +688,10 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 Ok(())
             }
             // Hub asks another question: put to the researcher, never answered with these flags.
-            Err(HubError::Api(err))
-                if err.notice_status == Some(NoticeStatus::Unanswered)
-                    && err.question.is_some() =>
-            {
-                Err(CliError::QuestionUnanswered {
-                    review_url: self.review_url.borrow().clone().unwrap_or_default(),
-                    err,
-                })
-            }
+            Err(HubError::Api(err)) if answerable(&err) => Err(CliError::QuestionUnanswered {
+                review_url: self.review_url.borrow().clone().unwrap_or_default(),
+                err,
+            }),
             Err(HubError::Api(err)) if err.code == "finalize_refused" => Err(self.refused(err)),
             Err(err) => Err(err.into()),
         }
@@ -1226,4 +1218,12 @@ fn asked<T>(result: Result<T, PromptError>) -> Result<Option<T>, CliError> {
         Err(PromptError::Cancelled) => Ok(None),
         Err(err) => Err(CliError::Prompt(err)),
     }
+}
+
+/// Whether the CLI can answer the question a refusal names: an open question Hub put to the CLI,
+/// about a named work, with an answer this CLI knows. Anything else goes to the review page.
+fn answerable(err: &ApiError) -> bool {
+    err.notice_status == Some(NoticeStatus::Unanswered)
+        && err.question.as_ref().is_some_and(|q| !q.allowed.is_empty())
+        && err.duplicate.as_ref().is_some_and(|m| m.work.is_some())
 }
