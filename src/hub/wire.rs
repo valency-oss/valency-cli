@@ -61,6 +61,79 @@ impl ::std::convert::TryFrom<::std::string::String> for AiContributorsV1Kind {
         value.parse()
     }
 }
+///One answer a question takes, as the review page offers it.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct AllowedAnswerV1 {
+    /**`new_version`: this paper is a new version of the matched work, which
+    must be your own; the submission becomes one, and that can't be undone.
+    `different_work`: it is a separate paper. `request_work`: it is the
+    matched work, and you ask Valency staff for it.*/
+    pub answer: AllowedAnswerV1Answer,
+    ///Whether `note` must be sent with this answer.
+    pub note_required: bool,
+}
+/**`new_version`: this paper is a new version of the matched work, which
+must be your own; the submission becomes one, and that can't be undone.
+`different_work`: it is a separate paper. `request_work`: it is the
+matched work, and you ask Valency staff for it.*/
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum AllowedAnswerV1Answer {
+    #[serde(rename = "new_version")]
+    NewVersion,
+    #[serde(rename = "different_work")]
+    DifferentWork,
+    #[serde(rename = "request_work")]
+    RequestWork,
+    /// A value Hub added after this CLI was built.
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+impl ::std::fmt::Display for AllowedAnswerV1Answer {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::NewVersion => f.write_str("new_version"),
+            Self::DifferentWork => f.write_str("different_work"),
+            Self::RequestWork => f.write_str("request_work"),
+            Self::Unknown => f.write_str("unknown"),
+        }
+    }
+}
+impl ::std::str::FromStr for AllowedAnswerV1Answer {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "new_version" => Ok(Self::NewVersion),
+            "different_work" => Ok(Self::DifferentWork),
+            "request_work" => Ok(Self::RequestWork),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for AllowedAnswerV1Answer {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for AllowedAnswerV1Answer {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 ///Code, data, a formal proof or an ASTRA workflow behind the paper.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -661,6 +734,9 @@ time, so a client treats one it doesn't know as a plain failure and shows
 `message`. Some codes carry one of the other fields.*/
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct ErrorBodyV1 {
+    ///With `finding_id`: the answers that question takes.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub allowed_answers: ::std::option::Option<::std::vec::Vec<AllowedAnswerV1>>,
     ///`submission_cap_reached`: the most submissions an account may create in 24 hours.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub cap: ::std::option::Option<i64>,
@@ -670,6 +746,11 @@ pub struct ErrorBodyV1 {
     author with no name, as `authors[i]`.*/
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub errors: ::std::option::Option<::std::vec::Vec<FieldErrorV1>>,
+    /**`finalize_refused` with reason `integrity_response_required`: the
+    question to answer with `POST /submissions/{id}/integrity-answer`, when the
+    submission's own question names it.*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub finding_id: ::std::option::Option<::uuid::Uuid>,
     /**`duplicate_file`: what the archive matched on Hub. `finalize_refused` with
     reason `integrity_response_required`: the work the question is about, when
     the submission's own question names it.*/
@@ -874,6 +955,209 @@ impl ::std::convert::From<AuthorAttestationV1> for FinalizeV1Attestation {
 impl ::std::convert::From<OrganizationAttestationV1> for FinalizeV1Attestation {
     fn from(value: OrganizationAttestationV1) -> Self {
         Self::OrganizationAttestationV1(value)
+    }
+}
+/**An answer to the question a `finalize_refused` named
+(`integrity_response_required`), as the review page's card records it.*/
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct IntegrityAnswerV1 {
+    ///One of the refusal's `allowed_answers`.
+    pub answer: IntegrityAnswerV1Answer,
+    /**`request_work` only: which entry of the matched work's byline you are,
+    as the request for a work takes it.*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub author_position: ::std::option::Option<i64>,
+    ///The question: `finding_id` of the refusal.
+    pub finding_id: ::uuid::Uuid,
+    /**`different_work`: how it differs. `request_work`: a note to Valency
+    staff. Required where `allowed_answers[].note_required` says so; trimmed;
+    at most 2,000 characters.*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub note: ::std::option::Option<::std::string::String>,
+}
+///One of the refusal's `allowed_answers`.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum IntegrityAnswerV1Answer {
+    #[serde(rename = "new_version")]
+    NewVersion,
+    #[serde(rename = "different_work")]
+    DifferentWork,
+    #[serde(rename = "request_work")]
+    RequestWork,
+}
+impl ::std::fmt::Display for IntegrityAnswerV1Answer {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::NewVersion => f.write_str("new_version"),
+            Self::DifferentWork => f.write_str("different_work"),
+            Self::RequestWork => f.write_str("request_work"),
+        }
+    }
+}
+impl ::std::str::FromStr for IntegrityAnswerV1Answer {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "new_version" => Ok(Self::NewVersion),
+            "different_work" => Ok(Self::DifferentWork),
+            "request_work" => Ok(Self::RequestWork),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for IntegrityAnswerV1Answer {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for IntegrityAnswerV1Answer {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///How the submission stands after the answer.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct IntegrityAnsweredV1 {
+    pub answer: IntegrityAnsweredV1Answer,
+    ///`work_requested` after `request_work`: finalize waits on Valency staff.
+    pub notice_status: IntegrityAnsweredV1NoticeStatus,
+    /**`failed` with `version_bounds_exceeded` when version continuity judged
+    the new version is not an update of that work.*/
+    pub submission: SubmissionStatusV1,
+    /**Set after `new_version`: the work this submission is now a new version
+    of. Its metadata may have been filled from that work; read it again
+    before saving.*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub version_of: ::std::option::Option<::uuid::Uuid>,
+}
+///`IntegrityAnsweredV1Answer`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum IntegrityAnsweredV1Answer {
+    #[serde(rename = "new_version")]
+    NewVersion,
+    #[serde(rename = "different_work")]
+    DifferentWork,
+    #[serde(rename = "request_work")]
+    RequestWork,
+    /// A value Hub added after this CLI was built.
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+impl ::std::fmt::Display for IntegrityAnsweredV1Answer {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::NewVersion => f.write_str("new_version"),
+            Self::DifferentWork => f.write_str("different_work"),
+            Self::RequestWork => f.write_str("request_work"),
+            Self::Unknown => f.write_str("unknown"),
+        }
+    }
+}
+impl ::std::str::FromStr for IntegrityAnsweredV1Answer {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "new_version" => Ok(Self::NewVersion),
+            "different_work" => Ok(Self::DifferentWork),
+            "request_work" => Ok(Self::RequestWork),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for IntegrityAnsweredV1Answer {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for IntegrityAnsweredV1Answer {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///`work_requested` after `request_work`: finalize waits on Valency staff.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum IntegrityAnsweredV1NoticeStatus {
+    #[serde(rename = "answered")]
+    Answered,
+    #[serde(rename = "work_requested")]
+    WorkRequested,
+    /// A value Hub added after this CLI was built.
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+impl ::std::fmt::Display for IntegrityAnsweredV1NoticeStatus {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Answered => f.write_str("answered"),
+            Self::WorkRequested => f.write_str("work_requested"),
+            Self::Unknown => f.write_str("unknown"),
+        }
+    }
+}
+impl ::std::str::FromStr for IntegrityAnsweredV1NoticeStatus {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "answered" => Ok(Self::Answered),
+            "work_requested" => Ok(Self::WorkRequested),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for IntegrityAnsweredV1NoticeStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for IntegrityAnsweredV1NoticeStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
     }
 }
 /**What `duplicate_file` matched, or what the question a

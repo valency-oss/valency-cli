@@ -55,7 +55,16 @@ fn sha(dir: &TempDir) -> Sha256 {
 }
 
 async fn run(hub: &FakeHub, dir: &TempDir, ui: &Script) -> Result<Outcome, CliError> {
-    submit(hub, dir.path(), ui, std::future::pending(), None, None).await
+    submit(
+        hub,
+        dir.path(),
+        ui,
+        std::future::pending(),
+        None,
+        None,
+        None,
+    )
+    .await
 }
 
 fn creates(hub: FakeHub) -> FakeHub {
@@ -322,9 +331,17 @@ async fn the_wait_polls_every_2_s_backing_off_to_5_s() {
     let start = Instant::now();
     let interrupt = tokio::time::sleep(Duration::from_secs(30));
 
-    submit(&hub, dir.path(), &Script::default(), interrupt, None, None)
-        .await
-        .unwrap();
+    submit(
+        &hub,
+        dir.path(),
+        &Script::default(),
+        interrupt,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
 
     let reads_at_seconds = [0, 2, 5, 9, 14, 19, 24, 29];
     assert_eq!(hub.calls().len(), reads_at_seconds.len());
@@ -338,7 +355,7 @@ async fn ctrl_c_during_the_parse_stops_with_the_link_and_keeps_the_pointer() {
     let ui = Script::default();
     let ctrl_c = tokio::time::sleep(Duration::from_secs(10));
 
-    let outcome = submit(&hub, dir.path(), &ui, ctrl_c, None, None)
+    let outcome = submit(&hub, dir.path(), &ui, ctrl_c, None, None, None)
         .await
         .unwrap();
 
@@ -380,6 +397,7 @@ async fn the_wait_limit_stops_the_run() {
         std::future::pending(),
         Some(deadline),
         None,
+        None,
     )
     .await
     .unwrap();
@@ -413,6 +431,7 @@ async fn the_wait_limit_never_cuts_an_upload_or_a_question_short() {
         std::future::pending(),
         Some(start),
         None,
+        None,
     )
     .await
     .unwrap();
@@ -443,6 +462,7 @@ async fn the_wait_limit_never_cuts_an_upload_or_a_question_short() {
         &Script::answering([true]),
         std::future::pending(),
         Some(Instant::now()),
+        None,
         None,
     )
     .await
@@ -660,9 +680,17 @@ async fn a_discard_that_races_the_upload_reads_hub_again() {
         ));
     let interrupt = tokio::time::sleep(Duration::from_secs(40));
 
-    let outcome = submit(&hub, dir.path(), &Script::default(), interrupt, None, None)
-        .await
-        .unwrap();
+    let outcome = submit(
+        &hub,
+        dir.path(),
+        &Script::default(),
+        interrupt,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
 
     assert!(matches!(outcome, Outcome::Stopped { .. }), "{outcome:?}");
     assert_eq!(
@@ -752,6 +780,7 @@ async fn work_flag_sends_a_folder_with_no_hub_table_as_a_new_version() {
         std::future::pending(),
         None,
         Some(WORK),
+        None,
     )
     .await
     .unwrap();
@@ -790,6 +819,7 @@ async fn work_flag_against_another_hub_table_is_a_usage_error_naming_both() {
             std::future::pending(),
             None,
             Some(other),
+            None,
         )
         .await
         .unwrap_err();
@@ -831,6 +861,7 @@ async fn work_flag_never_turns_into_a_new_paper_or_a_stale_hub_table() {
             std::future::pending(),
             None,
             Some(WORK),
+            None,
         )
         .await
         .unwrap_err();
@@ -855,6 +886,7 @@ async fn work_flag_matching_the_hub_table_changes_nothing() {
         std::future::pending(),
         None,
         Some(WORK),
+        None,
     )
     .await
     .unwrap();
@@ -876,6 +908,7 @@ async fn a_new_version_in_flight_keeps_its_work_in_the_pointer() {
         dir.path(),
         &Script::answering([true]),
         interrupt,
+        None,
         None,
         None,
     )
@@ -1542,6 +1575,7 @@ async fn a_short_wait_still_gets_past_an_upload_an_earlier_run_left() {
         std::future::pending(),
         Some(deadline),
         None,
+        None,
     )
     .await
     .unwrap();
@@ -1619,6 +1653,7 @@ async fn the_wait_limit_returns_once_an_earlier_upload_arrives() {
         &ui,
         std::future::pending(),
         Some(deadline),
+        None,
         None,
     )
     .await
@@ -1946,4 +1981,376 @@ async fn the_second_save_restores_only_the_rows_hub_cleared() {
     assert_eq!(authors[1]["given_names"], "Charles Babbage");
     assert_eq!(authors[1]["no_given_name"], true);
     assert_eq!(authors[1]["carried"], true);
+}
+
+// ── Hub's possible-duplicate question, answered from the CLI ────────────────
+
+const FINDING: Uuid = Uuid::from_u128(0x5d1c);
+
+/// Finalize refused over an open question, from a Hub that takes the answer from the CLI.
+fn question(allowed: serde_json::Value) -> HubError {
+    fake::api_error_body(
+        422,
+        json!({ "error": {
+            "code": "finalize_refused",
+            "message": "Hub has a question about this submission. Answer it on Hub, then finalize again.",
+            "reason": "integrity_response_required",
+            "notice_status": "unanswered",
+            "finding_id": FINDING,
+            "allowed_answers": allowed,
+            "match": {
+                "relationship": "own_work",
+                "work": {
+                    "id": WORK.0,
+                    "title": "Seasonal drift of freshwater lenses",
+                    "state": "PUBLISHED",
+                    "valency_identifier": "W_7h3pd2qa",
+                    "version_number": 1,
+                    "url": format!("https://hub.valency.io/works/{}/manage", WORK.0),
+                },
+            },
+        }}),
+    )
+}
+
+fn own_question() -> HubError {
+    question(json!([
+        { "answer": "new_version", "note_required": false },
+        { "answer": "different_work", "note_required": true },
+    ]))
+}
+
+fn answered(state: SubmissionState, version_of: Option<WorkId>) -> crate::hub::Answered {
+    crate::hub::Answered {
+        requested: false,
+        version_of,
+        submission: status(state),
+    }
+}
+
+/// A run whose finalize Hub refuses over its question, then takes.
+fn asked(hub: FakeHub) -> FakeHub {
+    creates(hub)
+        .metadata_replies([Ok(metadata("Parsed title"))])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Err(own_question()), Ok(status(Finalized))])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize, Finalized]))
+}
+
+fn answering(answer: QuestionAnswer, work: WorkId, note: Option<&str>) -> Option<DuplicateAnswer> {
+    Some(DuplicateAnswer {
+        answer,
+        work,
+        note: note.map(str::to_owned),
+        author_position: None,
+    })
+}
+
+async fn run_answering(
+    hub: &FakeHub,
+    dir: &TempDir,
+    ui: &Script,
+    duplicate: Option<DuplicateAnswer>,
+) -> Result<Outcome, CliError> {
+    submit(
+        hub,
+        dir.path(),
+        ui,
+        std::future::pending(),
+        None,
+        None,
+        duplicate,
+    )
+    .await
+}
+
+fn answers_sent(hub: &FakeHub) -> Vec<QuestionReply> {
+    hub.calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            Call::Answer { reply, .. } => Some(reply),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_answer_flags_answer_hubs_question_and_finalize_runs_again() {
+    let dir = folder("");
+    let hub = asked(FakeHub::default()).answer_replies([Ok(answered(ReadyToFinalize, None))]);
+    let ui = Script::without_terminal();
+
+    let outcome = run_answering(
+        &hub,
+        &dir,
+        &ui,
+        answering(
+            QuestionAnswer::DifferentWork,
+            WORK,
+            Some("  A methods note.  "),
+        ),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(outcome, finalized(FinalizedBy::ThisRun));
+    assert_eq!(
+        answers_sent(&hub),
+        [QuestionReply {
+            finding: FINDING,
+            answer: QuestionAnswer::DifferentWork,
+            note: Some("A methods note.".into()),
+            author_position: None,
+        }]
+    );
+    assert_eq!(
+        calls_named(&hub, |c| matches!(c, Call::Finalize(_))).len(),
+        2
+    );
+    assert!(
+        ui.transcript()
+            .contains(&"Answered Hub's question: It's a different work.".to_owned()),
+        "{:?}",
+        ui.transcript()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_version_answer_converts_then_finalizes() {
+    let dir = folder("");
+    let hub = asked(FakeHub::default()).answer_replies([Ok(answered(ReadyToFinalize, Some(WORK)))]);
+    let ui = Script::without_terminal();
+
+    let outcome = run_answering(
+        &hub,
+        &dir,
+        &ui,
+        answering(QuestionAnswer::NewVersion, WORK, None),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(outcome, finalized(FinalizedBy::ThisRun));
+    assert!(
+        ui.transcript()
+            .contains(&"This submission is now a new version of that paper.".to_owned())
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn answer_flags_that_dont_fit_the_question_send_nothing() {
+    let other = WorkId(Uuid::from_u128(0x0e7e));
+    for (given, says) in [
+        (
+            answering(QuestionAnswer::DifferentWork, other, Some("x")),
+            "Hub's question is about paper",
+        ),
+        (
+            answering(QuestionAnswer::RequestWork, WORK, None),
+            "Hub doesn't take --answer-duplicate request-work for this question. It takes: \
+             new-version, different-work (with --duplicate-note)",
+        ),
+        (
+            answering(QuestionAnswer::DifferentWork, WORK, Some("   ")),
+            "--answer-duplicate different-work needs --duplicate-note",
+        ),
+    ] {
+        let dir = folder("");
+        let hub = asked(FakeHub::default());
+        let err = run_answering(&hub, &dir, &Script::without_terminal(), given)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "duplicate_answer_invalid");
+        assert!(err.to_string().contains(says), "{err}");
+        assert_eq!(Exit::from(&err), Exit::Usage);
+        assert!(answers_sent(&hub).is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_a_terminal_or_an_answer_it_stops_for_the_researcher() {
+    let dir = folder("");
+    let hub = asked(FakeHub::default());
+
+    let err = run_answering(&hub, &dir, &Script::without_terminal(), None)
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.code(), "confirmation_needed");
+    assert_eq!(Exit::from(&err), Exit::Usage);
+    assert!(answers_sent(&hub).is_empty());
+    let text = err.to_string();
+    assert!(
+        text.starts_with(
+            "Hub thinks this paper may duplicate your paper \"Seasonal drift of freshwater \
+             lenses\" (version 1), and asks which it is before it finalizes (confirmation_needed)."
+        ),
+        "{text}"
+    );
+    assert!(text.contains("answers: new-version, different-work (with --duplicate-note)"));
+    assert!(text.contains(&format!("--duplicate-work {}", WORK.0)));
+    let json = err.json();
+    let error = &json["error"];
+    assert_eq!(error["code"], "confirmation_needed");
+    assert_eq!(error["reason"], "integrity_response_required");
+    assert_eq!(error["finding_id"], FINDING.to_string());
+    assert_eq!(error["match"]["work"]["id"], WORK.0.to_string());
+    assert_eq!(error["allowed_answers"][1]["note_required"], true);
+    assert_eq!(
+        error["answer_with"],
+        format!(
+            "--answer-duplicate <new-version|different-work> --duplicate-work {}",
+            WORK.0
+        )
+    );
+    assert_eq!(error["review_url"], status(ReadyToFinalize).review_url);
+    assert_eq!(
+        (&error["who"], &error["retry"]),
+        (&"researcher".into(), &false.into())
+    );
+    assert!(error["next"].as_str().unwrap().contains("Save answer"));
+    // The folder keeps the submission for the run with the answer.
+    assert_eq!(pointer(&dir).submission, Some(SUBMISSION.0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn at_a_terminal_it_shows_the_match_and_asks() {
+    use crate::ui::fake::Reply;
+    let dir = folder("");
+    let hub = asked(FakeHub::default()).answer_replies([Ok(answered(ReadyToFinalize, None))]);
+    let ui = Script::new([
+        ("Which is it?", Reply::Pick("It's a different work")),
+        ("How it differs", Reply::Type("A methods note.")),
+    ]);
+
+    let outcome = run_answering(&hub, &dir, &ui, None).await.unwrap();
+
+    assert_eq!(outcome, finalized(FinalizedBy::ThisRun));
+    let transcript = ui.transcript();
+    assert!(transcript.contains(
+        &"Hub thinks this paper may duplicate your paper \"Seasonal drift of freshwater lenses\" \
+          (version 1)."
+            .to_owned()
+    ));
+    assert!(transcript.contains(&format!(
+        "The matching paper: https://hub.valency.io/works/{}/manage",
+        WORK.0
+    )));
+    assert_eq!(
+        answers_sent(&hub)[0].note.as_deref(),
+        Some("A methods note.")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn at_a_terminal_a_new_version_is_confirmed_and_hub_is_the_way_out() {
+    use crate::ui::fake::Reply;
+    // Declining the new version leaves the answer to Hub, with nothing sent.
+    let dir = folder("");
+    let hub = asked(FakeHub::default());
+    let ui = Script::new([
+        ("Which is it?", Reply::Pick("It's a new version")),
+        (
+            "Make this submission a new version of your paper",
+            Reply::No,
+        ),
+    ]);
+    let err = run_answering(&hub, &dir, &ui, None).await.unwrap_err();
+    assert_eq!(err.code(), "finalize_refused");
+    assert!(
+        err.next().step.contains("press Save answer"),
+        "{}",
+        err.next().step
+    );
+    assert!(answers_sent(&hub).is_empty());
+
+    let dir = folder("");
+    let hub = asked(FakeHub::default());
+    let ui = Script::new([("Which is it?", Reply::Pick("Answer it on Hub instead"))]);
+    let err = run_answering(&hub, &dir, &ui, None).await.unwrap_err();
+    assert_eq!(err.code(), "finalize_refused");
+    assert!(answers_sent(&hub).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_for_the_work_leaves_finalize_waiting_on_valency() {
+    let dir = folder("");
+    let waiting = fake::api_error_body(
+        422,
+        json!({ "error": {
+            "code": "finalize_refused",
+            "message": "Hub can't finalize this submission while a request to Valency staff for the matching work stands.",
+            "reason": "integrity_response_required",
+            "notice_status": "work_requested",
+            "finding_id": FINDING,
+            "allowed_answers": [{ "answer": "different_work", "note_required": true }],
+            "match": { "relationship": "other_work", "work": {
+                "id": WORK.0, "title": "Seasonal drift", "state": "PUBLISHED",
+                "valency_identifier": "W_7h3pd2qa", "version_number": 1,
+            }},
+        }}),
+    );
+    let hub = creates(FakeHub::default())
+        .metadata_replies([Ok(metadata("Parsed title"))])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([
+            Err(question(json!([
+                { "answer": "different_work", "note_required": true },
+                { "answer": "request_work", "note_required": false },
+            ]))),
+            Err(waiting),
+        ])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize]))
+        .answer_replies([Ok(crate::hub::Answered {
+            requested: true,
+            version_of: None,
+            submission: status(ReadyToFinalize),
+        })]);
+
+    let err = run_answering(
+        &hub,
+        &dir,
+        &Script::without_terminal(),
+        answering(QuestionAnswer::RequestWork, WORK, None),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(answers_sent(&hub).len(), 1);
+    assert_eq!(err.code(), "finalize_refused");
+    assert!(
+        err.next()
+            .step
+            .starts_with("You asked Valency for the matching paper")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_version_continuity_fails_is_reported_as_failed() {
+    let dir = folder("");
+    let mut failed = status(Failed);
+    failed.failure = Some(crate::hub::Failure {
+        code: "version_bounds_exceeded".into(),
+        disposition: Disposition::Rejected,
+    });
+    let hub = asked(FakeHub::default()).answer_replies([Ok(crate::hub::Answered {
+        requested: false,
+        version_of: Some(WORK),
+        submission: failed,
+    })]);
+
+    let outcome = run_answering(
+        &hub,
+        &dir,
+        &Script::without_terminal(),
+        answering(QuestionAnswer::NewVersion, WORK, None),
+    )
+    .await
+    .unwrap();
+
+    assert!(matches!(outcome, Outcome::Failed { .. }), "{outcome:?}");
+    assert_eq!(
+        calls_named(&hub, |c| matches!(c, Call::Finalize(_))).len(),
+        1
+    );
 }

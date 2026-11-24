@@ -29,7 +29,9 @@ impl From<&CliError> for Exit {
     fn from(err: &CliError) -> Self {
         match err {
             CliError::Hub(HubError::RateLimited { .. }) => Exit::Incomplete,
-            CliError::ConfirmationNeeded(_) => Exit::Usage,
+            CliError::ConfirmationNeeded(_)
+            | CliError::QuestionUnanswered { .. }
+            | CliError::DuplicateAnswer(_) => Exit::Usage,
             CliError::Pack(_)
             | CliError::TokenMissing
             | CliError::TokenMalformed

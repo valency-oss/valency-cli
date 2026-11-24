@@ -1,2 +1,7 @@
+<<<<<<< HEAD
 valency-hub c5fa3966319ae4e866d211c4fefb0f5b234e765b api/contracts/
 1dd30a50c50802914a672448af0f21bbfc5dd3b6188a807ad765b0be3a2d0bb0  cli_v1.openapi.json
+=======
+valency-hub f9c340c4a28996e6af7aae41ca956cb9637ebac5 api/contracts/
+842d8413741203baf19fdf0bffa5ea2090b5d6813e7a6caa858a09d18717fdb1  cli_v1.openapi.json
+>>>>>>> c7ce44f (Let submit answer Hub's possible-duplicate question)

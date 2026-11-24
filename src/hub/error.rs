@@ -49,6 +49,9 @@ pub struct ApiError {
     /// On `finalize_refused` for `integrity_response_required`, from a Hub whose review page saves
     /// an answer without finalizing. An older Hub leaves it out.
     pub notice_status: Option<NoticeStatus>,
+    /// With `notice_status`, when the submission's own question is in the way: the question to
+    /// answer, from a Hub that takes answers from the CLI.
+    pub question: Option<Question>,
     pub min_version: Option<String>,
     /// `submission_cap_reached`: how many submissions Hub allows in 24 hours, and how long until
     /// it takes this account's next one, from `Retry-After`.
@@ -86,6 +89,23 @@ pub struct DuplicateMatch {
     pub work_version: Option<i64>,
     /// Where the researcher opens the matched work, when Hub gives one.
     pub work_url: Option<String>,
+}
+
+/// The question a refusal names, and the answers it takes that this CLI knows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    pub finding: uuid::Uuid,
+    /// Each answer, and whether it needs a note.
+    pub allowed: Vec<(super::QuestionAnswer, bool)>,
+}
+
+impl Question {
+    pub fn takes(&self, answer: super::QuestionAnswer) -> Option<bool> {
+        self.allowed
+            .iter()
+            .find(|(allowed, _)| *allowed == answer)
+            .map(|(_, note)| *note)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -336,6 +356,27 @@ impl ApiError {
             reason: wire.reason,
             submission_status: wire.submission_status.map(SubmissionState::from),
             duplicate: wire.match_.map(DuplicateMatch::from),
+            question: wire.finding_id.map(|finding| {
+                use super::QuestionAnswer as Q;
+                use wire::AllowedAnswerV1Answer as A;
+                Question {
+                    finding,
+                    allowed: wire
+                        .allowed_answers
+                        .iter()
+                        .flatten()
+                        .filter_map(|allowed| {
+                            let answer = match allowed.answer {
+                                A::NewVersion => Q::NewVersion,
+                                A::DifferentWork => Q::DifferentWork,
+                                A::RequestWork => Q::RequestWork,
+                                A::Unknown => return None,
+                            };
+                            Some((answer, allowed.note_required))
+                        })
+                        .collect(),
+                }
+            }),
             notice_status: wire.notice_status.map(|status| {
                 use wire::ErrorBodyV1NoticeStatus as S;
                 match status {

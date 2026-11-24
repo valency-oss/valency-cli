@@ -297,6 +297,20 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
              list, then run the same command again.",
             false,
         ),
+        "duplicate_answer_invalid" => researcher(
+            "Check the answer flags against Hub's question (--json lists its allowed_answers and \
+             match.work.id), then run the same command again.",
+            false,
+        ),
+        "question_not_found" => agent(
+            "Run the same command without the answer flags; it shows the question Hub asks now.",
+            false,
+        ),
+        "answer_refused" => researcher(
+            "Hub didn't take the answer; `reason` says why. Fix the answer flags (note_required: \
+             add --duplicate-note), or answer on Hub, then run the same command again.",
+            false,
+        ),
         "finalize_refused" => researcher(
             "Open the submission on Hub; `reason` says why Hub won't make the draft.",
             false,
@@ -308,6 +322,18 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
         },
     }
 }
+
+/// Hub asks its duplicate question of a run with no answer flag and no terminal. Only the
+/// researcher knows the answer.
+pub const DUPLICATE_QUESTION: Next = researcher(
+    "Show the researcher the match and ask which it is: the same paper as theirs, updated, is \
+     new-version; a separate paper is different-work, with a line on how it differs; the matched \
+     paper itself is request-work. Then run the same command again with --answer-duplicate \
+     <answer> --duplicate-work <match.work.id>, and --duplicate-note \"...\" where \
+     allowed_answers says a note is needed. Or the researcher answers on Hub: the submission's \
+     last step, \"Review & submit\", Save answer, then the same command again.",
+    false,
+);
 
 /// The `finalize_refused` reason for an unanswered integrity question.
 pub const INTEGRITY_RESPONSE_REQUIRED: &str = "integrity_response_required";

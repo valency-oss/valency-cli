@@ -600,6 +600,30 @@ impl TryFrom<wire::WorkV1> for Work {
     }
 }
 
+pub(super) fn question_reply(reply: &QuestionReply) -> wire::IntegrityAnswerV1 {
+    use wire::IntegrityAnswerV1Answer as A;
+    wire::IntegrityAnswerV1 {
+        finding_id: reply.finding,
+        answer: match reply.answer {
+            QuestionAnswer::NewVersion => A::NewVersion,
+            QuestionAnswer::DifferentWork => A::DifferentWork,
+            QuestionAnswer::RequestWork => A::RequestWork,
+        },
+        note: reply.note.clone(),
+        author_position: reply.author_position,
+    }
+}
+
+impl From<wire::IntegrityAnsweredV1> for Answered {
+    fn from(w: wire::IntegrityAnsweredV1) -> Self {
+        Answered {
+            requested: w.notice_status == wire::IntegrityAnsweredV1NoticeStatus::WorkRequested,
+            version_of: w.version_of.map(WorkId),
+            submission: w.submission.into(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
