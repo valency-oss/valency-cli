@@ -243,7 +243,9 @@ fn full_name(given: &str, family: Option<&str>) -> String {
 
 /// Whether a save of `answer` over `row` makes Hub clear the name parts: Hub matches the row by
 /// its review row id or lineage, and takes a printed name changed with the same parts to mean
-/// the parts went stale (`reconcile_name_parts`).
+/// the parts went stale (`reconcile_name_parts`). A Hub with valency-hub#2220 keeps the parts sent
+/// with a save, so there the restore this drives is a harmless second save; it stays for a Hub
+/// without it.
 fn save_clears_parts(answer: &Person, row: &wire::PersonV1) -> bool {
     let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     // Hub's `clean_name_part`: whitespace collapsed, blank is none.
