@@ -12,7 +12,7 @@ use crate::authors_book::AuthorsBook;
 use crate::commands;
 use crate::commands::init::{AnswersError, AnswersSource};
 use crate::exit::Exit;
-use crate::hub::error::{ApiError, DuplicateMatch, MatchRelationship, coded};
+use crate::hub::error::{ApiError, DuplicateMatch, MatchRelationship, NoticeStatus, coded};
 use crate::hub::{Hub, HubError, UploadError, WorkId};
 use crate::next::{self, Next};
 use crate::output::{errln, outln};
@@ -298,6 +298,13 @@ fn integrity_question(err: &ApiError) -> String {
         }
         _ => "a paper already on Hub".to_owned(),
     };
+    if err.notice_status == Some(NoticeStatus::WorkRequested) {
+        // Hub's own words say whose request holds it and whether changing the answer helps.
+        return format!(
+            "Hub thinks this paper may duplicate {paper}. {}",
+            coded(&err.message, "finalize_refused")
+        );
+    }
     format!(
         "Hub thinks this paper may duplicate {paper}, and asks you about it before it finalizes \
          (finalize_refused)."
@@ -420,9 +427,11 @@ impl CliError {
     pub(crate) fn next(&self) -> Next {
         match self {
             CliError::Hub(err) => err.next(),
-            CliError::FinalizeRefused { err, .. } => {
-                next::for_finalize_refused(err.reason.as_deref(), err.notice_status)
-            }
+            CliError::FinalizeRefused { err, .. } => next::for_finalize_refused(
+                err.reason.as_deref(),
+                err.notice_status,
+                err.duplicate.is_some(),
+            ),
             CliError::Answers(err) if err.is_attestation() => next::ATTEST,
             CliError::Pack(PackError::ChangedWhilePacked { .. }) => next::FILE_CHANGED,
             _ => next::for_code(self.code(), None),
@@ -800,7 +809,8 @@ mod tests {
             "Open the submission on Hub and go to its last step, \"Review & submit\". Answer the \
              question under \"Before you finalize\" and press Save answer. Then run the same \
              command again: it asks before it finishes with valency.toml's answers (--yes \
-             agrees), and the saved answer stays."
+             agrees), and the saved answer stays. If it's that paper, choose \"Request this \
+             work…\" there instead and wait for Valency's reply."
         );
         let json = err.json();
         let error = &json["error"];
@@ -854,19 +864,35 @@ mod tests {
 
     #[test]
     fn a_question_waiting_on_a_request_says_to_wait_or_change_the_answer() {
-        let err = question("work_requested", None);
-        assert!(
-            err.to_string()
-                .starts_with("Hub thinks this paper may duplicate a paper already on Hub,")
+        let mut body = matched("own_work", Some(1), None);
+        body["relationship"] = "own_work".into();
+        let own = question("work_requested", Some(body));
+        if let CliError::FinalizeRefused { err, .. } = &own {
+            assert!(err.duplicate.is_some());
+        }
+        assert_eq!(
+            own.next().step,
+            "You asked Valency for the matching paper, so Hub won't finalize this one as a \
+             separate paper. Wait for their reply, or change your answer on the submission's last \
+             step, \"Review & submit\", and press Save answer. Then run the same command again: \
+             it asks before it finishes with valency.toml's answers (--yes agrees)."
+        );
+
+        // A replacement held by its original's request: Hub names no work, and there is no
+        // answer here to change.
+        let held = question("work_requested", None);
+        assert_eq!(
+            held.next().step,
+            "A request to Valency for the matching paper holds this submission. Wait for their \
+             reply, then run the same command again."
         );
         assert!(
-            err.next()
-                .step
-                .starts_with("You asked Valency for the matching paper"),
-            "{}",
-            err.next().step
+            held.to_string().starts_with(
+                "Hub thinks this paper may duplicate a paper already on Hub. Hub has a question"
+            ),
+            "{held}"
         );
-        assert_eq!(err.next().who, next::Who::Researcher);
+        assert_eq!(held.next().who, next::Who::Researcher);
     }
 
     #[test]

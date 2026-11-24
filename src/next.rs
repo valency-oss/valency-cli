@@ -314,10 +314,13 @@ pub const INTEGRITY_RESPONSE_REQUIRED: &str = "integrity_response_required";
 
 /// What a `finalize_refused` asks of the researcher, by Hub's `reason` and, for a question, how
 /// it stands. Only a Hub whose review page saves an answer without finalizing sends the status;
-/// without it, the answer goes in with a finalize on Hub.
+/// without it, or with one this CLI doesn't know, the answer goes in with a finalize on Hub.
+/// `named` is whether Hub named the work, which it does only for this submission's own question:
+/// a replacement held by its original's request has no answer here to change.
 pub fn for_finalize_refused(
     reason: Option<&str>,
     status: Option<crate::hub::error::NoticeStatus>,
+    named: bool,
 ) -> Next {
     use crate::hub::error::NoticeStatus as S;
     match (reason, status) {
@@ -325,22 +328,28 @@ pub fn for_finalize_refused(
             "Open the submission on Hub and go to its last step, \"Review & submit\". Answer \
              the question under \"Before you finalize\" and press Save answer. Then run the \
              same command again: it asks before it finishes with valency.toml's answers (--yes \
-             agrees), and the saved answer stays.",
+             agrees), and the saved answer stays. If it's that paper, choose \"Request this \
+             work…\" there instead and wait for Valency's reply.",
             false,
         ),
-        (Some(INTEGRITY_RESPONSE_REQUIRED), Some(S::WorkRequested)) => researcher(
+        (Some(INTEGRITY_RESPONSE_REQUIRED), Some(S::WorkRequested)) if named => researcher(
             "You asked Valency for the matching paper, so Hub won't finalize this one as a \
              separate paper. Wait for their reply, or change your answer on the submission's \
              last step, \"Review & submit\", and press Save answer. Then run the same command \
              again: it asks before it finishes with valency.toml's answers (--yes agrees).",
             false,
         ),
+        (Some(INTEGRITY_RESPONSE_REQUIRED), Some(S::WorkRequested)) => researcher(
+            "A request to Valency for the matching paper holds this submission. Wait for their \
+             reply, then run the same command again.",
+            false,
+        ),
         (Some(INTEGRITY_RESPONSE_REQUIRED), _) => researcher(
             "Open the submission on Hub and go to its last step, \"Review & submit\". Answer \
              the question under \"Before you finalize\", finish whatever the page marks as \
-             needed, then press Finalize submission there: Hub records the answer only when it \
-             finalizes. Then run the same command again; it links this folder to the paper. If \
-             you asked Valency for the matching paper, wait for their reply instead.",
+             needed, then press Finalize submission there. Then run the same command again; it \
+             links this folder to the paper. If you asked Valency for the matching paper, wait \
+             for their reply instead.",
             false,
         ),
         _ => for_code("finalize_refused", None),
