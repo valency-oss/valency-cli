@@ -573,6 +573,12 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 turns.conflict_retried = true;
                 turns.finish_conflicted = true;
             }
+            Err(HubError::Api(err)) if err.code == "finalize_refused" => {
+                return Err(match self.review_url.borrow().clone() {
+                    Some(review_url) => CliError::FinalizeRefused { err, review_url },
+                    None => HubError::Api(err).into(),
+                });
+            }
             Err(err) => return Err(err.into()),
         }
         Ok(())

@@ -12,7 +12,7 @@ use crate::authors_book::AuthorsBook;
 use crate::commands;
 use crate::commands::init::{AnswersError, AnswersSource};
 use crate::exit::Exit;
-use crate::hub::error::coded;
+use crate::hub::error::{ApiError, coded};
 use crate::hub::{Hub, HubError, UploadError, WorkId};
 use crate::next::{self, Next};
 use crate::output::{errln, outln};
@@ -275,6 +275,11 @@ pub enum SkillCommand {
     },
 }
 
+/// What a `finalize_refused` for `integrity_response_required` means, in place of Hub's
+/// "Answer it on Hub, then finalize again", which reads as "run the command again".
+const INTEGRITY_QUESTION: &str = "Hub thinks this paper may duplicate a paper already on Hub, \
+                                  and asks you about it before it finalizes (finalize_refused).";
+
 #[derive(Debug)]
 pub enum CliError {
     Pack(PackError),
@@ -290,6 +295,11 @@ pub enum CliError {
     },
     Upload {
         err: UploadError,
+        review_url: String,
+    },
+    /// Hub won't finalize until the researcher acts on the submission, so it carries the link.
+    FinalizeRefused {
+        err: Box<ApiError>,
         review_url: String,
     },
     ConfirmationNeeded(String),
@@ -366,6 +376,7 @@ impl CliError {
             CliError::ValencyToml(FileError::Parse { .. }) => "valency_toml_invalid",
             CliError::TomlWrite { .. } => "valency_toml_unwritable",
             CliError::Upload { err, .. } => err.code(),
+            CliError::FinalizeRefused { err, .. } => &err.code,
             CliError::ConfirmationNeeded(_) => "confirmation_needed",
             CliError::NotATerminal => "not_a_terminal",
             CliError::ValencyTomlExists => "valency_toml_exists",
@@ -385,6 +396,9 @@ impl CliError {
     pub(crate) fn next(&self) -> Next {
         match self {
             CliError::Hub(err) => err.next(),
+            CliError::FinalizeRefused { err, .. } => {
+                next::for_finalize_refused(err.reason.as_deref())
+            }
             CliError::Answers(err) if err.is_attestation() => next::ATTEST,
             CliError::Pack(PackError::ChangedWhilePacked { .. }) => next::FILE_CHANGED,
             _ => next::for_code(self.code(), None),
@@ -394,6 +408,15 @@ impl CliError {
     pub(crate) fn json(&self) -> serde_json::Value {
         let message = match self {
             CliError::Hub(err) => return err.json(),
+            CliError::FinalizeRefused { err, review_url } => {
+                let mut error = err.body.as_object().cloned().unwrap_or_default();
+                error.insert("review_url".into(), review_url.as_str().into());
+                if err.reason.as_deref() == Some(next::INTEGRITY_RESPONSE_REQUIRED) {
+                    error.insert("message".into(), INTEGRITY_QUESTION.into());
+                }
+                self.next().add_to(&mut error);
+                return serde_json::json!({ "error": error });
+            }
             CliError::ConfirmationNeeded(question) => question.clone(),
             _ => self.to_string(),
         };
@@ -434,6 +457,21 @@ impl fmt::Display for CliError {
             ),
             CliError::Upload { err, review_url } => {
                 write!(f, "{err} (upload_failed). The submission: {review_url}")
+            }
+            CliError::FinalizeRefused { err, review_url } => {
+                if err.reason.as_deref() == Some(next::INTEGRITY_RESPONSE_REQUIRED) {
+                    write!(
+                        f,
+                        "{INTEGRITY_QUESTION}\n  reason: {}\nThe submission: {review_url}",
+                        next::INTEGRITY_RESPONSE_REQUIRED
+                    )
+                } else {
+                    write!(
+                        f,
+                        "{}\nThe submission: {review_url}",
+                        HubError::Api(err.clone())
+                    )
+                }
             }
             CliError::ConfirmationNeeded(question) => write!(
                 f,
@@ -661,6 +699,75 @@ mod tests {
         Cli::command().debug_assert();
     }
 
+    fn refusal(reason: Option<&str>) -> Box<ApiError> {
+        let body = serde_json::json!({ "error": {
+            "code": "finalize_refused",
+            "message": "Hub has a question about this submission. Answer it on Hub, then finalize again.",
+            "reason": reason,
+        }});
+        match crate::hub::fake::api_error_body(422, body) {
+            HubError::Api(err) => err,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_integrity_refusal_says_where_the_question_is_and_links_it() {
+        let url = "https://hub.valency.io/submit/7c1e2f4a-3b5d-4e6f-8a9b-0c1d2e3f4a5b";
+        let err = CliError::FinalizeRefused {
+            err: refusal(Some("integrity_response_required")),
+            review_url: url.into(),
+        };
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "Hub thinks this paper may duplicate a paper already on Hub, and asks you about \
+                 it before it finalizes (finalize_refused).\n  reason: \
+                 integrity_response_required\nThe submission: {url}"
+            )
+        );
+        let json = err.json();
+        let error = &json["error"];
+        assert_eq!(error["code"], "finalize_refused");
+        assert_eq!(error["message"], INTEGRITY_QUESTION);
+        assert_eq!(error["reason"], "integrity_response_required");
+        assert_eq!(error["review_url"], url);
+        assert_eq!(error["who"], "researcher");
+        assert_eq!(error["retry"], false);
+        assert!(
+            error["next"]
+                .as_str()
+                .unwrap()
+                .contains("\"Before you finalize\""),
+            "{error}"
+        );
+        assert_eq!(Exit::from(&err), Exit::Error);
+    }
+
+    #[test]
+    fn another_finalize_refusal_keeps_hubs_words_and_adds_the_link() {
+        let err = CliError::FinalizeRefused {
+            err: refusal(Some("version_bounds_exceeded")),
+            review_url: "https://hub.valency.io/submit/x".into(),
+        };
+        assert_eq!(
+            err.to_string(),
+            "Hub has a question about this submission. Answer it on Hub, then finalize again \
+             (finalize_refused).\n  reason: version_bounds_exceeded\nThe submission: \
+             https://hub.valency.io/submit/x"
+        );
+        assert_eq!(err.next(), next::for_code("finalize_refused", None));
+        let json = err.json();
+        assert_eq!(
+            json["error"]["review_url"],
+            "https://hub.valency.io/submit/x"
+        );
+        assert_eq!(
+            json["error"]["message"],
+            "Hub has a question about this submission. Answer it on Hub, then finalize again."
+        );
+    }
+
     #[test]
     fn every_error_the_cli_makes_has_a_next_step() {
         use crate::archive::PackError;
@@ -671,6 +778,18 @@ mod tests {
         let answers =
             |source: AnswersSource| CliError::Answers(source.read(&b"{"[..]).unwrap_err());
         let errors = [
+            CliError::FinalizeRefused {
+                err: refusal(None),
+                review_url: "u".into(),
+            },
+            CliError::FinalizeRefused {
+                err: refusal(Some("version_bounds_exceeded")),
+                review_url: "u".into(),
+            },
+            CliError::FinalizeRefused {
+                err: refusal(Some(next::INTEGRITY_RESPONSE_REQUIRED)),
+                review_url: "u".into(),
+            },
             CliError::Pack(PackError::IgnoreFile {
                 message: "x".into(),
             }),
