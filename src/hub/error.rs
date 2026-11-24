@@ -368,7 +368,10 @@ impl From<wire::IntegrityMatchV1> for DuplicateMatch {
                 .map(|s| (SubmissionId(s.id), SubmissionState::from(s.status))),
             work_version: wire.work.as_ref().and_then(|w| w.version_number),
             work_url: wire.work.as_ref().and_then(|w| w.url.clone()),
-            work: wire.work.map(|w| (WorkId(w.id), w.title)),
+            // Printed on the terminal, and for `other_work` another researcher's words.
+            work: wire
+                .work
+                .map(|w| (WorkId(w.id), super::byline::printable(&w.title))),
         }
     }
 }

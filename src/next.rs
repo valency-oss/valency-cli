@@ -323,15 +323,16 @@ pub fn for_finalize_refused(
     match (reason, status) {
         (Some(INTEGRITY_RESPONSE_REQUIRED), Some(S::Unanswered)) => researcher(
             "Open the submission on Hub and go to its last step, \"Review & submit\". Answer \
-             the question under \"Before you finalize\" and press Save answer, then run the \
-             same command again.",
+             the question under \"Before you finalize\" and press Save answer. Then run the \
+             same command again: it asks before it finishes with valency.toml's answers (--yes \
+             agrees), and the saved answer stays.",
             false,
         ),
         (Some(INTEGRITY_RESPONSE_REQUIRED), Some(S::WorkRequested)) => researcher(
             "You asked Valency for the matching paper, so Hub won't finalize this one as a \
              separate paper. Wait for their reply, or change your answer on the submission's \
              last step, \"Review & submit\", and press Save answer. Then run the same command \
-             again.",
+             again: it asks before it finishes with valency.toml's answers (--yes agrees).",
             false,
         ),
         (Some(INTEGRITY_RESPONSE_REQUIRED), _) => researcher(

@@ -313,8 +313,8 @@ pub(super) fn notes(stored: &[Stored]) -> Vec<AuthorNote> {
         .collect()
 }
 
-/// A name Hub sent, safe for one terminal line.
-fn printable(name: &str) -> String {
+/// A name or title Hub sent, safe for one terminal line.
+pub(crate) fn printable(name: &str) -> String {
     name.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect::<String>()

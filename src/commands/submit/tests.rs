@@ -1258,7 +1258,7 @@ async fn a_question_hub_names_at_finalize_names_the_paper_and_keeps_the_submissi
     assert!(
         err.next()
             .step
-            .contains("press Save answer, then run the same command again")
+            .contains("press Save answer. Then run the same command again")
     );
     let json = err.json();
     assert_eq!(json["error"]["match"]["work"]["id"], WORK.0.to_string());
@@ -1266,6 +1266,17 @@ async fn a_question_hub_names_at_finalize_names_the_paper_and_keeps_the_submissi
     // The next run picks the same submission up and finalizes it with valency.toml's answers.
     assert_eq!(pointer(&dir).submission, Some(SUBMISSION.0));
     assert_eq!(pointer(&dir).work, None);
+
+    // Answered on Hub, the same command again: it asks, then finalizes.
+    let hub = finishes(FakeHub::default()).submission_replies(states([ReadyToFinalize]));
+    let ui = Script::answering([true]);
+    let outcome = run(&hub, &dir, &ui).await.unwrap();
+    assert_eq!(outcome, finalized(FinalizedBy::ThisRun));
+    assert_eq!(ui.asked.borrow().len(), 1);
+    assert_eq!(
+        calls_named(&hub, |c| matches!(c, Call::Finalize(_))).len(),
+        1
+    );
 }
 
 #[tokio::test(start_paused = true)]

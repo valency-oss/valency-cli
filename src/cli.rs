@@ -798,8 +798,9 @@ mod tests {
         assert_eq!(
             err.next().step,
             "Open the submission on Hub and go to its last step, \"Review & submit\". Answer the \
-             question under \"Before you finalize\" and press Save answer, then run the same \
-             command again."
+             question under \"Before you finalize\" and press Save answer. Then run the same \
+             command again: it asks before it finishes with valency.toml's answers (--yes \
+             agrees), and the saved answer stays."
         );
         let json = err.json();
         let error = &json["error"];
@@ -835,6 +836,20 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("The matching paper"), "{text}");
+    }
+
+    #[test]
+    fn a_matched_title_prints_on_one_line_without_control_characters() {
+        let mut work = matched("other_work", Some(1), None);
+        work["work"]["title"] = "Seasonal drift\n\u{1b}[31mof lenses".into();
+        let text = question("unanswered", Some(work)).to_string();
+        assert!(
+            text.starts_with(
+                "Hub thinks this paper may duplicate \"Seasonal drift [31mof lenses\""
+            ),
+            "{text}"
+        );
+        assert!(!text.contains('\u{1b}'), "{text}");
     }
 
     #[test]
