@@ -634,7 +634,13 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
             turns.finalized = Some(answered.submission);
             return Ok(());
         }
-        if answered.version_of.is_some() {
+        if let Some(work) = answered.version_of {
+            // Hub kept every answer saved here and filled only the blanks from that paper, and
+            // merged its links: a save now would drop those, so finalize goes straight on.
+            self.set_pointer(Pointer {
+                submission: Some(id),
+                work: Some(work),
+            })?;
             self.ui
                 .say("This submission is now a new version of that paper.");
         }
@@ -643,6 +649,22 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 turns.finalized_here = true;
                 turns.finalized = Some(status);
                 Ok(())
+            }
+            // Finalized in the wizard meanwhile, as at the first finalize: the loop reads it.
+            Err(err) if moved_on(&err) && !turns.conflict_retried => {
+                turns.conflict_retried = true;
+                turns.finish_conflicted = true;
+                Ok(())
+            }
+            // Hub asks another question: put to the researcher, never answered with these flags.
+            Err(HubError::Api(err))
+                if err.notice_status == Some(NoticeStatus::Unanswered)
+                    && err.question.is_some() =>
+            {
+                Err(CliError::QuestionUnanswered {
+                    review_url: self.review_url.borrow().clone().unwrap_or_default(),
+                    err,
+                })
             }
             Err(HubError::Api(err)) if err.code == "finalize_refused" => Err(self.refused(err)),
             Err(err) => Err(err.into()),
@@ -685,6 +707,25 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 .map(str::trim)
                 .filter(|n| !n.is_empty())
                 .map(str::to_owned);
+            if note.is_some() && given.answer == QuestionAnswer::NewVersion {
+                return invalid(
+                    "--duplicate-note goes with different-work or request-work.".to_owned(),
+                );
+            }
+            if note.as_ref().is_some_and(|n| n.chars().count() > NOTE_MAX) {
+                return invalid(format!("--duplicate-note is over {NOTE_MAX} characters."));
+            }
+            match given.author_position {
+                Some(_) if given.answer != QuestionAnswer::RequestWork => {
+                    return invalid("--duplicate-author goes with request-work only.".to_owned());
+                }
+                Some(position) if position < 1 => {
+                    return invalid(
+                        "--duplicate-author is a byline position: 1 or more.".to_owned(),
+                    );
+                }
+                _ => {}
+            }
             if note_needed && note.is_none() {
                 return invalid(format!(
                     "--answer-duplicate {} needs --duplicate-note: a line on how it differs.",
@@ -709,6 +750,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
 
     /// Shows the match and asks. Esc, or "on Hub", leaves the answer to the review page.
     fn ask(&self, err: &ApiError, question: &Question) -> Result<Option<QuestionReply>, CliError> {
+        self.ui.esc_cancels();
         let paper = crate::cli::matched_paper(err);
         self.ui
             .say(&format!("Hub thinks this paper may duplicate {paper}."));
@@ -734,10 +776,9 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
             return Ok(None);
         };
         if answer == QuestionAnswer::NewVersion
-            && asked(self.ui.yes_no(
+            && asked(self.ui.offer(
                 &format!("Make this submission a new version of {paper}? This can't be undone."),
-                "",
-                false,
+                "Esc or no leaves it to answer on Hub.",
             ))? != Some(true)
         {
             return Ok(None);

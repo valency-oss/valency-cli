@@ -70,27 +70,12 @@ pub enum QuestionAnswer {
 }
 
 impl QuestionAnswer {
-    pub const ALL: [QuestionAnswer; 3] = [
-        QuestionAnswer::NewVersion,
-        QuestionAnswer::DifferentWork,
-        QuestionAnswer::RequestWork,
-    ];
-
     /// As `--answer-duplicate` takes it.
     pub fn flag(self) -> &'static str {
         match self {
             QuestionAnswer::NewVersion => "new-version",
             QuestionAnswer::DifferentWork => "different-work",
             QuestionAnswer::RequestWork => "request-work",
-        }
-    }
-
-    /// As Hub's contract names it.
-    pub fn wire(self) -> &'static str {
-        match self {
-            QuestionAnswer::NewVersion => "new_version",
-            QuestionAnswer::DifferentWork => "different_work",
-            QuestionAnswer::RequestWork => "request_work",
         }
     }
 

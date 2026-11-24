@@ -747,8 +747,9 @@ pub struct ErrorBodyV1 {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub errors: ::std::option::Option<::std::vec::Vec<FieldErrorV1>>,
     /**`finalize_refused` with reason `integrity_response_required`: the
-    question to answer with `POST /submissions/{id}/integrity-answer`, when the
-    submission's own question names it.*/
+    question to answer with `POST /submissions/{id}/integrity-answer`, when it
+    is the submission's own and has no answer yet (`notice_status`
+    `unanswered`). An answered question is changed on the review page.*/
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub finding_id: ::std::option::Option<::uuid::Uuid>,
     /**`duplicate_file`: what the archive matched on Hub. `finalize_refused` with
@@ -965,7 +966,7 @@ pub struct IntegrityAnswerV1 {
     ///One of the refusal's `allowed_answers`.
     pub answer: IntegrityAnswerV1Answer,
     /**`request_work` only: which entry of the matched work's byline you are,
-    as the request for a work takes it.*/
+    as the request for a work takes it; 1 is the first author.*/
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub author_position: ::std::option::Option<i64>,
     ///The question: `finding_id` of the refusal.
@@ -2038,7 +2039,8 @@ pub struct SubmissionStatusV1 {
     pub failure: ::std::option::Option<FailureV1>,
     pub id: ::uuid::Uuid,
     pub status: SubmissionStateV1,
-    ///The submission on Hub, where the researcher previews and publishes it.
+    /**The submission on Hub, where the researcher previews and publishes it. Opens
+    the submission in whichever UI that Hub serves.*/
     pub submission_url: ::std::string::String,
     ///Set once `status` is `finalized`.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]

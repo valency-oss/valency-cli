@@ -49,6 +49,9 @@ pub trait Ui {
     /// A yes or no asked after `valency.toml` is written, defaulting to no: Esc is `Cancelled`,
     /// not the interview's "Stop without writing valency.toml?".
     fn offer(&self, message: &str, help: &str) -> Result<bool, PromptError>;
+    /// From now on, Esc at a prompt is `Cancelled` at once, without the interview's stop
+    /// question: `submit` asks after `valency.toml` is written, and Esc there leaves the answer.
+    fn esc_cancels(&self) {}
 }
 
 #[derive(Debug)]
@@ -81,6 +84,7 @@ impl From<InquireError> for PromptError {
 pub struct Terminal {
     yes: bool,
     can_ask: bool,
+    esc_cancels: Cell<bool>,
     spinner: Option<ProgressBar>,
     shown: RefCell<Option<String>>,
     prompt_open: Cell<bool>,
@@ -101,6 +105,7 @@ impl Terminal {
         Terminal {
             yes,
             can_ask: std::io::stdin().is_terminal() && stderr,
+            esc_cancels: Cell::new(false),
             spinner,
             shown: RefCell::new(None),
             prompt_open: Cell::new(false),
@@ -237,7 +242,7 @@ impl Ui for Terminal {
         cursor: usize,
     ) -> Result<usize, PromptError> {
         self.done_waiting();
-        until_answered(|| {
+        self.until_answered(|| {
             let mut prompt = Select::new(message, options.to_vec()).with_starting_cursor(cursor);
             if !help.is_empty() {
                 prompt = prompt.with_help_message(help);
@@ -255,7 +260,7 @@ impl Ui for Terminal {
         max: usize,
     ) -> Result<Vec<usize>, PromptError> {
         self.done_waiting();
-        until_answered(|| {
+        self.until_answered(|| {
             let mut prompt = MultiSelect::new(message, options.to_vec()).with_validator(
                 move |picked: &[ListOption<&String>]| {
                     Ok(match count_error(picked.len(), min, max) {
@@ -282,7 +287,7 @@ impl Ui for Terminal {
         C: Fn(&str) -> Result<(), String> + Clone + 'static,
     {
         self.done_waiting();
-        until_answered(|| {
+        self.until_answered(|| {
             let check = check.clone();
             let mut prompt = Text::new(message)
                 .with_initial_value(initial)
@@ -301,13 +306,17 @@ impl Ui for Terminal {
 
     fn yes_no(&self, message: &str, help: &str, default: bool) -> Result<bool, PromptError> {
         self.done_waiting();
-        until_answered(|| {
+        self.until_answered(|| {
             let mut prompt = Confirm::new(message).with_default(default);
             if !help.is_empty() {
                 prompt = prompt.with_help_message(help);
             }
             prompt.prompt()
         })
+    }
+
+    fn esc_cancels(&self) {
+        self.esc_cancels.set(true);
     }
 
     fn offer(&self, message: &str, help: &str) -> Result<bool, PromptError> {
@@ -317,6 +326,18 @@ impl Ui for Terminal {
             .with_help_message(help)
             .prompt()
             .map_err(PromptError::from)
+    }
+}
+
+impl Terminal {
+    fn until_answered<T>(
+        &self,
+        ask: impl Fn() -> Result<T, InquireError>,
+    ) -> Result<T, PromptError> {
+        if self.esc_cancels.get() {
+            return ask().map_err(PromptError::from);
+        }
+        until_answered(ask)
     }
 }
 

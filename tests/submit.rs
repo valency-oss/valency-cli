@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use assert_cmd::cargo::CommandCargoExt;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use wiremock::matchers::{header, method, path};
+use wiremock::matchers::{body_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const SUBMISSION: &str = "7c1e2f4a-3b5d-4e6f-8a9b-0c1d2e3f4a5b";
@@ -240,6 +240,140 @@ async fn yes_finishes_work_in_review_without_a_terminal() {
     );
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(body["status"], "finalized");
+}
+
+/// Hub's duplicate question: an unattended run stops for the researcher, and the run with their
+/// answer sends it through Hub's answer route, then finalizes.
+#[tokio::test]
+async fn hubs_duplicate_question_is_answered_on_the_run_that_gives_the_answer() {
+    const FINDING: &str = "5d1c1d8e-3b0a-4f0e-9d63-0f4a6a6f2b11";
+    let server = MockServer::start().await;
+    reply(
+        &server,
+        "GET",
+        &format!("submissions/{SUBMISSION}"),
+        200,
+        Some(submission("ready_to_finalize")),
+    )
+    .await;
+    reply(
+        &server,
+        "GET",
+        &format!("submissions/{SUBMISSION}/metadata"),
+        200,
+        Some(example("MetadataReadV1")),
+    )
+    .await;
+    reply(
+        &server,
+        "PATCH",
+        &format!("submissions/{SUBMISSION}"),
+        204,
+        None,
+    )
+    .await;
+    let question = json!({ "error": {
+        "code": "finalize_refused",
+        "message": "Hub has a question about this submission. Answer it on Hub, then finalize again.",
+        "reason": "integrity_response_required",
+        "notice_status": "unanswered",
+        "finding_id": FINDING,
+        "allowed_answers": [
+            { "answer": "new_version", "note_required": false },
+            { "answer": "different_work", "note_required": true },
+        ],
+        "match": { "relationship": "own_work", "work": {
+            "id": WORK, "title": "Seasonal drift of freshwater lenses", "state": "PUBLISHED",
+            "valency_identifier": "W_7h3pd2qa", "version_number": 1,
+        }},
+    }});
+    let finalize = format!("/api/cli/v1/submissions/{SUBMISSION}/finalize");
+    Mock::given(method("POST"))
+        .and(path(finalize.clone()))
+        .respond_with(ResponseTemplate::new(422).set_body_json(question))
+        .up_to_n_times(2)
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(finalize))
+        .respond_with(ResponseTemplate::new(200).set_body_json(submission("finalized")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut answered = example("IntegrityAnsweredV1");
+    answered["answer"] = "different_work".into();
+    answered["version_of"] = Value::Null;
+    answered["submission"] = submission("ready_to_finalize");
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "/api/cli/v1/submissions/{SUBMISSION}/integrity-answer"
+        )))
+        .and(body_json(json!({
+            "finding_id": FINDING,
+            "answer": "different_work",
+            "note": "A methods note.",
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(answered))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let dir = folder(&format!("[hub]\nsubmission = \"{SUBMISSION}\"\n"));
+
+    let first = valency(&server, &dir, &["submit", "--json", "--yes"])
+        .output()
+        .unwrap();
+    assert_eq!(first.status.code(), Some(2), "{}", text(&first.stderr));
+    let body: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(body["error"]["code"], "confirmation_needed");
+    assert_eq!(
+        body["error"]["answer_with"],
+        format!("--answer-duplicate <new-version|different-work> --duplicate-work {WORK}")
+    );
+
+    let second = valency(
+        &server,
+        &dir,
+        &[
+            "submit",
+            "--json",
+            "--yes",
+            "--answer-duplicate",
+            "different-work",
+            "--duplicate-work",
+            WORK,
+            "--duplicate-note",
+            "  A methods note.  ",
+        ],
+    )
+    .output()
+    .unwrap();
+    let stderr = text(&second.stderr);
+    assert_eq!(second.status.code(), Some(0), "{stderr}");
+    assert!(
+        stderr.contains("Answered Hub's question: It's a different work."),
+        "{stderr}"
+    );
+    let body: Value = serde_json::from_slice(&second.stdout).unwrap();
+    assert_eq!(body["status"], "finalized");
+}
+
+#[test]
+fn the_answer_flags_need_the_work_they_are_about() {
+    let dir = folder("");
+    let out = Process::cargo_bin("valency")
+        .unwrap()
+        .args(["submit", "--answer-duplicate", "new-version"])
+        .current_dir(dir.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        text(&out.stderr).contains("--duplicate-work"),
+        "{}",
+        text(&out.stderr)
+    );
 }
 
 #[cfg(unix)]

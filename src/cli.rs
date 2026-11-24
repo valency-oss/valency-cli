@@ -109,10 +109,10 @@ status is ready, and plan gives the action submit would take, whether it may ask
 first, and a message.
 
 Exit 2: submit needs a yes, with no terminal and no --yes, or an answer to Hub's duplicate
-question (confirmation_needed). The question is the error's message. Also when the answer flags
-don't fit Hub's question (duplicate_answer_invalid). Also when --work names another paper than valency.toml's [hub] table,
-or [hub] holds a submission for a new paper (work_mismatch), or DIR isn't a folder
-(dir_invalid).
+question (confirmation_needed). The question is the error's message. Also when the answer
+flags don't fit Hub's question (duplicate_answer_invalid), when --work names another paper
+than valency.toml's [hub] table, or [hub] holds a submission for a new paper (work_mismatch),
+or DIR isn't a folder (dir_invalid).
 Exit 75: stopped before it finished, at the --wait limit, on Ctrl-C, or because Hub is rate
 limiting requests. Run the same command again: it asks Hub where the submission stands and
 does only what is left. At a terminal, it also exits 75 after valency updated itself; run the

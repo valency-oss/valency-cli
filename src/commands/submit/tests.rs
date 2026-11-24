@@ -2135,6 +2135,62 @@ async fn a_new_version_answer_converts_then_finalizes() {
         ui.transcript()
             .contains(&"This submission is now a new version of that paper.".to_owned())
     );
+    // No save between the conversion and the second finalize: it would drop what Hub filled in.
+    let after_answer: Vec<_> = hub
+        .calls()
+        .into_iter()
+        .skip_while(|c| !matches!(c, Call::Answer { .. }))
+        .collect();
+    assert!(
+        !after_answer
+            .iter()
+            .any(|c| matches!(c, Call::SaveMetadata { .. })),
+        "{after_answer:?}"
+    );
+    assert_eq!(pointer(&dir).work, Some(WORK.0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn after_the_answer_a_wizard_finalize_or_a_new_question_is_handled() {
+    // Finalized in the wizard between the answer and the second finalize.
+    let dir = folder("");
+    let hub = creates(FakeHub::default())
+        .metadata_replies([Ok(metadata("Parsed title"))])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([
+            Err(own_question()),
+            Err(fake::api_error(409, "wrong_status")),
+        ])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize, Finalized]))
+        .answer_replies([Ok(answered(ReadyToFinalize, None))]);
+    let outcome = run_answering(
+        &hub,
+        &dir,
+        &Script::without_terminal(),
+        answering(QuestionAnswer::DifferentWork, WORK, Some("A note.")),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(outcome, Outcome::Finalized { .. }), "{outcome:?}");
+
+    // Another question at the second finalize: put to the researcher, not answered again.
+    let dir = folder("");
+    let hub = creates(FakeHub::default())
+        .metadata_replies([Ok(metadata("Parsed title"))])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Err(own_question())])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize]))
+        .answer_replies([Ok(answered(ReadyToFinalize, None))]);
+    let err = run_answering(
+        &hub,
+        &dir,
+        &Script::without_terminal(),
+        answering(QuestionAnswer::DifferentWork, WORK, Some("A note.")),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code(), "confirmation_needed");
+    assert_eq!(answers_sent(&hub).len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -2153,6 +2209,21 @@ async fn answer_flags_that_dont_fit_the_question_send_nothing() {
         (
             answering(QuestionAnswer::DifferentWork, WORK, Some("   ")),
             "--answer-duplicate different-work needs --duplicate-note",
+        ),
+        (
+            answering(QuestionAnswer::NewVersion, WORK, Some("why")),
+            "--duplicate-note goes with different-work or request-work",
+        ),
+        (
+            answering(QuestionAnswer::DifferentWork, WORK, Some(&"x".repeat(2001))),
+            "--duplicate-note is over 2000 characters",
+        ),
+        (
+            Some(DuplicateAnswer {
+                author_position: Some(2),
+                ..answering(QuestionAnswer::NewVersion, WORK, None).unwrap()
+            }),
+            "--duplicate-author goes with request-work only",
         ),
     ] {
         let dir = folder("");

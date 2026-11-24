@@ -132,7 +132,7 @@ For several papers in one repository, pass the paper's folder as DIR: `valency s
   Ask them the question in `error.message`, word for word. On a yes, run the same command with
   `--yes`. On a no, stop, and tell them that step wasn't taken. For Hub's duplicate question
   (`reason` `integrity_response_required`), ask which of `allowed_answers` fits `match` (see
-  `submit --help`) and rerun with `answer_with`'s flags, never `--yes`; or they answer on Hub.
+  `submit --help`) and rerun with `answer_with`'s flags (plus `--yes`, which never answers it).
 - **Exit 75**: the command stopped before it finished. Run the same command again, after the wait
   `next` names; each run picks up where the last one stopped. With the researcher present, leave
   `--yes` off `submit` (each yes answers one question, and the next run may ask a new one), and
