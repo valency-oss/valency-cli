@@ -1219,6 +1219,56 @@ async fn an_integrity_question_at_finalize_sends_the_researcher_to_it_with_the_l
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_question_hub_names_at_finalize_names_the_paper_and_keeps_the_submission() {
+    let dir = folder("");
+    let hub = creates(FakeHub::default())
+        .metadata_replies([Ok(metadata("Parsed title"))])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Err(fake::api_error_body(
+            422,
+            json!({ "error": {
+                "code": "finalize_refused",
+                "message": "Hub has a question about this submission. Answer it on Hub, then finalize again.",
+                "reason": "integrity_response_required",
+                "notice_status": "unanswered",
+                "match": {
+                    "relationship": "own_work",
+                    "work": {
+                        "id": WORK.0,
+                        "title": "Seasonal drift of freshwater lenses",
+                        "state": "PUBLISHED",
+                        "valency_identifier": "W_7h3pd2qa",
+                        "version_number": 1,
+                        "url": "https://hub.valency.io/works/W_7h3pd2qa",
+                    },
+                },
+            }}),
+        ))])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+
+    let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
+
+    assert!(
+        err.to_string().starts_with(
+            "Hub thinks this paper may duplicate your paper \"Seasonal drift of freshwater \
+             lenses\" (version 1)"
+        ),
+        "{err}"
+    );
+    assert!(
+        err.next()
+            .step
+            .contains("press Save answer, then run the same command again")
+    );
+    let json = err.json();
+    assert_eq!(json["error"]["match"]["work"]["id"], WORK.0.to_string());
+    assert_eq!(json["error"]["notice_status"], "unanswered");
+    // The next run picks the same submission up and finalizes it with valency.toml's answers.
+    assert_eq!(pointer(&dir).submission, Some(SUBMISSION.0));
+    assert_eq!(pointer(&dir).work, None);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_second_conflict_in_one_run_is_an_error() {
     let dir = folder(&submission_pointer());
     let hub = FakeHub::default()

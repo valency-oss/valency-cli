@@ -605,10 +605,13 @@ pub struct ErrorBodyV1 {
     pub cap: ::std::option::Option<i64>,
     pub code: ::std::string::String,
     /**`request_invalid`, `answers_invalid` and `metadata_invalid`: every problem found.
-    `identifier_on_valency`: the `related` entry Hub refused.*/
+    `identifier_on_valency`: the `related` entry Hub refused. `author_unnamed`: the
+    author with no name, as `authors[i]`.*/
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub errors: ::std::option::Option<::std::vec::Vec<FieldErrorV1>>,
-    ///`duplicate_file`: what the archive matched on Hub.
+    /**`duplicate_file`: what the archive matched on Hub. `finalize_refused` with
+    reason `integrity_response_required`: the work the question is about, when
+    the submission's own question names it.*/
     #[serde(
         rename = "match",
         skip_serializing_if = "::std::option::Option::is_none"
@@ -621,6 +624,13 @@ pub struct ErrorBodyV1 {
     ///`cli_upgrade_required`: the oldest CLI Hub serves.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub min_version: ::std::option::Option<::std::string::String>,
+    /**`finalize_refused` with reason `integrity_response_required`: the question
+    has no answer yet (`unanswered`), or a request to Valency staff for the
+    matched work holds finalize (`work_requested`): this submission's own answer,
+    or, for a replacement upload, the request its original made. An answer saved
+    on the submission's review page counts at the next finalize.*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub notice_status: ::std::option::Option<ErrorBodyV1NoticeStatus>,
     ///`archive_unsafe`: the paths in the manifest Hub refuses.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub paths: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
@@ -633,6 +643,61 @@ pub struct ErrorBodyV1 {
     ///`wrong_status`: the submission's status now.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub submission_status: ::std::option::Option<SubmissionStateV1>,
+}
+///`ErrorBodyV1NoticeStatus`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ErrorBodyV1NoticeStatus {
+    #[serde(rename = "unanswered")]
+    Unanswered,
+    #[serde(rename = "work_requested")]
+    WorkRequested,
+    /// A value Hub added after this CLI was built.
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+impl ::std::fmt::Display for ErrorBodyV1NoticeStatus {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Unanswered => f.write_str("unanswered"),
+            Self::WorkRequested => f.write_str("work_requested"),
+            Self::Unknown => f.write_str("unknown"),
+        }
+    }
+}
+impl ::std::str::FromStr for ErrorBodyV1NoticeStatus {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "unanswered" => Ok(Self::Unanswered),
+            "work_requested" => Ok(Self::WorkRequested),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for ErrorBodyV1NoticeStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ErrorBodyV1NoticeStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 ///Every error answer from `/api/cli/v1`.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -750,8 +815,10 @@ impl ::std::convert::From<OrganizationAttestationV1> for FinalizeV1Attestation {
         Self::OrganizationAttestationV1(value)
     }
 }
-/**What `duplicate_file` matched. `submission` is set for
-`own_submission`; `work` for the other three.*/
+/**What `duplicate_file` matched, or what the question a
+`finalize_refused` names (`integrity_response_required`) is about.
+`submission` is set for `own_submission`; `work` for the other three. A
+question is always about a work: `own_work` or `other_work`.*/
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct IntegrityMatchV1 {
     pub relationship: IntegrityMatchV1Relationship,
@@ -938,6 +1005,11 @@ pub struct MatchedWorkV1 {
     pub id: ::uuid::Uuid,
     pub state: MatchedWorkV1State,
     pub title: ::std::string::String,
+    /**Where to open the matched version on Hub: the manage page for the
+    caller's own work or an unpublished version, else the page of that
+    published or retracted version (`W_…_vN`).*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub url: ::std::option::Option<::std::string::String>,
     ///None until the work is first published.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub valency_identifier: ::std::option::Option<::std::string::String>,
@@ -1013,8 +1085,10 @@ pub struct MetadataPatchV1 {
 ///`MetadataReadV1`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct MetadataReadV1 {
-    /**True for a new version: it keeps the previous version's authors, and a PATCH leaves
-    them unchanged.*/
+    /**True for a new version whose authors Hub copies from the previous version: a PATCH
+    leaves them unchanged. False for a first submission. Also false for a new version
+    whose author list is in review: each row that continues an author from the previous
+    version comes with that author's `author_key`, and a PATCH saves the list.*/
     pub authors_read_only: bool,
     ///Send it back as `If-Match` on the PATCH.
     pub etag: ::std::string::String,
@@ -1309,9 +1383,8 @@ pub struct PermissionsV1 {
 pub struct PersonV1 {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub affiliations: ::std::vec::Vec<AffiliationV1>,
-    /**The name as printed on the paper. Defaults to "given family". On a row Hub
-    already holds, changing it without changing the name parts clears them: they're
-    taken to be the old name's.*/
+    /**The name as printed on the paper. Defaults to "given family". A save keeps the
+    name parts sent with it.*/
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub appears_as: ::std::option::Option<::std::string::String>,
     /**On a new version, the person on the previous version this row continues. A row

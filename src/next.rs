@@ -312,10 +312,29 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
 /// The `finalize_refused` reason for an unanswered integrity question.
 pub const INTEGRITY_RESPONSE_REQUIRED: &str = "integrity_response_required";
 
-/// What a `finalize_refused` asks of the researcher, by Hub's `reason`.
-pub fn for_finalize_refused(reason: Option<&str>) -> Next {
-    match reason {
-        Some(INTEGRITY_RESPONSE_REQUIRED) => researcher(
+/// What a `finalize_refused` asks of the researcher, by Hub's `reason` and, for a question, how
+/// it stands. Only a Hub whose review page saves an answer without finalizing sends the status;
+/// without it, the answer goes in with a finalize on Hub.
+pub fn for_finalize_refused(
+    reason: Option<&str>,
+    status: Option<crate::hub::error::NoticeStatus>,
+) -> Next {
+    use crate::hub::error::NoticeStatus as S;
+    match (reason, status) {
+        (Some(INTEGRITY_RESPONSE_REQUIRED), Some(S::Unanswered)) => researcher(
+            "Open the submission on Hub and go to its last step, \"Review & submit\". Answer \
+             the question under \"Before you finalize\" and press Save answer, then run the \
+             same command again.",
+            false,
+        ),
+        (Some(INTEGRITY_RESPONSE_REQUIRED), Some(S::WorkRequested)) => researcher(
+            "You asked Valency for the matching paper, so Hub won't finalize this one as a \
+             separate paper. Wait for their reply, or change your answer on the submission's \
+             last step, \"Review & submit\", and press Save answer. Then run the same command \
+             again.",
+            false,
+        ),
+        (Some(INTEGRITY_RESPONSE_REQUIRED), _) => researcher(
             "Open the submission on Hub and go to its last step, \"Review & submit\". Answer \
              the question under \"Before you finalize\", finish whatever the page marks as \
              needed, then press Finalize submission there: Hub records the answer only when it \
