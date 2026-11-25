@@ -542,8 +542,38 @@
           }
         ],
         "properties": {
+          "declared_format": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pdf",
+                  "latex"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How Hub must read the paper. The submission fails with\n`declared_format_mismatch` when Hub reads it another way.",
+            "title": "Declared Format"
+          },
           "file": {
             "$ref": "#/components/schemas/FileV1"
+          },
+          "main_file": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The LaTeX root, as a manifest path ending in `.tex`. Hub reads this\nfile as the paper and does not pick a root itself; when the file lacks\n`\\documentclass` or `\\begin{document}`, the submission fails with\n`latex_no_root`. Needs `declared_format` `latex` or none.",
+            "title": "Main File"
           },
           "target": {
             "anyOf": [
@@ -3084,7 +3114,7 @@
     },
     "/api/cli/v1/submissions": {
       "post": {
-        "description": "Hub checks the manifest with ingest's archive limits, then authorizes\none upload of exactly these bytes. 422 `archive_unsafe` carries `paths`\nand `reason` (`too_many_files`, `file_too_large`, `total_too_large`,\n`path_unsafe` or `duplicate_path`); 409 `duplicate_file` carries `match`, an\n`IntegrityMatchV1`; 413 `archive_too_large` carries `max_bytes`. 429\n`submission_cap_reached` carries `cap`, the most submissions an account\nmay create in 24 hours, and Retry-After.",
+        "description": "Hub checks the manifest with ingest's archive limits, then authorizes\none upload of exactly these bytes. 422 `archive_unsafe` carries `paths`\nand `reason` (`too_many_files`, `file_too_large`, `total_too_large`,\n`path_unsafe` or `duplicate_path`); 409 `duplicate_file` carries `match`, an\n`IntegrityMatchV1`; 413 `archive_too_large` carries `max_bytes`. 429\n`submission_cap_reached` carries `cap`, the most submissions an account\nmay create in 24 hours, and Retry-After. A `main_file` that isn't a `.tex`\npath in the manifest, or comes with `declared_format` `pdf`, is 422\n`request_invalid` naming `main_file`.",
         "operationId": "create_submission_api_cli_v1_submissions_post",
         "requestBody": {
           "content": {

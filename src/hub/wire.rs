@@ -442,10 +442,71 @@ pub struct ComponentV1 {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct CreateSubmissionV1 {
+    /**How Hub must read the paper. The submission fails with
+    `declared_format_mismatch` when Hub reads it another way.*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub declared_format: ::std::option::Option<CreateSubmissionV1DeclaredFormat>,
     pub file: FileV1,
+    /**The LaTeX root, as a manifest path ending in `.tex`. Hub reads this
+    file as the paper and does not pick a root itself; when the file lacks
+    `\documentclass` or `\begin{document}`, the submission fails with
+    `latex_no_root`. Needs `declared_format` `latex` or none.*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub main_file: ::std::option::Option<::std::string::String>,
     ///A work the caller created: submit the archive as its new version.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub target: ::std::option::Option<::uuid::Uuid>,
+}
+///`CreateSubmissionV1DeclaredFormat`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum CreateSubmissionV1DeclaredFormat {
+    #[serde(rename = "pdf")]
+    Pdf,
+    #[serde(rename = "latex")]
+    Latex,
+}
+impl ::std::fmt::Display for CreateSubmissionV1DeclaredFormat {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Pdf => f.write_str("pdf"),
+            Self::Latex => f.write_str("latex"),
+        }
+    }
+}
+impl ::std::str::FromStr for CreateSubmissionV1DeclaredFormat {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "pdf" => Ok(Self::Pdf),
+            "latex" => Ok(Self::Latex),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for CreateSubmissionV1DeclaredFormat {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CreateSubmissionV1DeclaredFormat {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 ///`CreatedV1`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
