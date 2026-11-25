@@ -43,8 +43,12 @@ pub struct ApiError {
     pub reason: Option<String>,
     /// The submission's state, on 409 `wrong_status`.
     pub submission_status: Option<SubmissionState>,
-    /// On 409 `duplicate_file`.
+    /// On 409 `duplicate_file`, and on `finalize_refused` for `integrity_response_required` when
+    /// Hub names the work its question is about.
     pub duplicate: Option<DuplicateMatch>,
+    /// On `finalize_refused` for `integrity_response_required`, from a Hub whose review page saves
+    /// an answer without finalizing. An older Hub leaves it out.
+    pub notice_status: Option<NoticeStatus>,
     pub min_version: Option<String>,
     /// `submission_cap_reached`: how many submissions Hub allows in 24 hours, and how long until
     /// it takes this account's next one, from `Retry-After`.
@@ -78,6 +82,19 @@ pub struct DuplicateMatch {
     pub relationship: MatchRelationship,
     pub submission: Option<(SubmissionId, SubmissionState)>,
     pub work: Option<(WorkId, String)>,
+    /// The matched work's version; none for an unpublished draft.
+    pub work_version: Option<i64>,
+    /// Where the researcher opens the matched work, when Hub gives one.
+    pub work_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeStatus {
+    /// The question has no answer yet.
+    Unanswered,
+    /// The answer asked Valency staff for the matched work.
+    WorkRequested,
+    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -319,6 +336,14 @@ impl ApiError {
             reason: wire.reason,
             submission_status: wire.submission_status.map(SubmissionState::from),
             duplicate: wire.match_.map(DuplicateMatch::from),
+            notice_status: wire.notice_status.map(|status| {
+                use wire::ErrorBodyV1NoticeStatus as S;
+                match status {
+                    S::Unanswered => NoticeStatus::Unanswered,
+                    S::WorkRequested => NoticeStatus::WorkRequested,
+                    S::Unknown => NoticeStatus::Unknown,
+                }
+            }),
             min_version: wire.min_version,
             cap: wire.cap,
             retry_after: None,
@@ -341,7 +366,12 @@ impl From<wire::IntegrityMatchV1> for DuplicateMatch {
             submission: wire
                 .submission
                 .map(|s| (SubmissionId(s.id), SubmissionState::from(s.status))),
-            work: wire.work.map(|w| (WorkId(w.id), w.title)),
+            work_version: wire.work.as_ref().and_then(|w| w.version_number),
+            work_url: wire.work.as_ref().and_then(|w| w.url.clone()),
+            // Printed on the terminal, and for `other_work` another researcher's words.
+            work: wire
+                .work
+                .map(|w| (WorkId(w.id), super::byline::printable(&w.title))),
         }
     }
 }

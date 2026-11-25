@@ -243,7 +243,9 @@ fn full_name(given: &str, family: Option<&str>) -> String {
 
 /// Whether a save of `answer` over `row` makes Hub clear the name parts: Hub matches the row by
 /// its review row id or lineage, and takes a printed name changed with the same parts to mean
-/// the parts went stale (`reconcile_name_parts`).
+/// the parts went stale (`reconcile_name_parts`). A newer Hub keeps the parts sent
+/// with a save, so there the restore this drives is a harmless second save; it stays for a Hub
+/// without it.
 fn save_clears_parts(answer: &Person, row: &wire::PersonV1) -> bool {
     let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     // Hub's `clean_name_part`: whitespace collapsed, blank is none.
@@ -313,10 +315,23 @@ pub(super) fn notes(stored: &[Stored]) -> Vec<AuthorNote> {
         .collect()
 }
 
-/// A name Hub sent, safe for one terminal line.
-fn printable(name: &str) -> String {
+/// A name or title Hub sent, safe for one terminal line: control characters and the bidi and
+/// zero-width formatting marks, which can reorder or hide the rest of the line, become spaces.
+pub(crate) fn printable(name: &str) -> String {
+    let formatting = |c: char| {
+        matches!(
+            c,
+            '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+        )
+    };
     name.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| {
+            if c.is_control() || formatting(c) {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
