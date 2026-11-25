@@ -75,6 +75,38 @@
         "title": "AiContributorsV1",
         "type": "object"
       },
+      "AllowedAnswerV1": {
+        "description": "One answer a question takes, as the review page offers it.",
+        "examples": [
+          {
+            "answer": "different_work",
+            "note_required": true
+          }
+        ],
+        "properties": {
+          "answer": {
+            "description": "`new_version`: this paper is a new version of the matched work, which\nmust be your own; the submission becomes one, and that can't be undone.\n`different_work`: it is a separate paper. `request_work`: it is the\nmatched work, and you ask Valency staff for it.",
+            "enum": [
+              "new_version",
+              "different_work",
+              "request_work"
+            ],
+            "title": "Answer",
+            "type": "string"
+          },
+          "note_required": {
+            "description": "Whether `note` must be sent with this answer.",
+            "title": "Note Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "answer",
+          "note_required"
+        ],
+        "title": "AllowedAnswerV1",
+        "type": "object"
+      },
       "AncillaryItemV1": {
         "additionalProperties": false,
         "description": "Code, data, a formal proof or an ASTRA workflow behind the paper.",
@@ -835,7 +867,18 @@
         "description": "`code` is stable and is what a client branches on. Codes are added over\ntime, so a client treats one it doesn't know as a plain failure and shows\n`message`. Some codes carry one of the other fields.",
         "examples": [
           {
+            "allowed_answers": [
+              {
+                "answer": "new_version",
+                "note_required": false
+              },
+              {
+                "answer": "different_work",
+                "note_required": true
+              }
+            ],
             "code": "finalize_refused",
+            "finding_id": "5d1c1d8e-3b0a-4f0e-9d63-0f4a6a6f2b11",
             "match": {
               "relationship": "own_work",
               "work": {
@@ -853,6 +896,21 @@
           }
         ],
         "properties": {
+          "allowed_answers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AllowedAnswerV1"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `finding_id`: the answers that question takes.",
+            "title": "Allowed Answers"
+          },
           "cap": {
             "anyOf": [
               {
@@ -883,6 +941,19 @@
             ],
             "description": "`request_invalid`, `answers_invalid` and `metadata_invalid`: every problem found.\n`identifier_on_valency`: the `related` entry Hub refused. `author_unnamed`: the\nauthor with no name, as `authors[i]`.",
             "title": "Errors"
+          },
+          "finding_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`finalize_refused` with reason `integrity_response_required`: the\nquestion to answer with `POST /submissions/{id}/integrity-answer`, when it\nis the submission's own and has no answer yet (`notice_status`\n`unanswered`). An answered question is changed on the review page.",
+            "title": "Finding Id"
           },
           "match": {
             "anyOf": [
@@ -1309,6 +1380,124 @@
           "attestation"
         ],
         "title": "FinalizeV1",
+        "type": "object"
+      },
+      "IntegrityAnswerV1": {
+        "additionalProperties": false,
+        "description": "An answer to the question a `finalize_refused` named\n(`integrity_response_required`), as the review page's card records it.",
+        "examples": [
+          {
+            "answer": "different_work",
+            "finding_id": "5d1c1d8e-3b0a-4f0e-9d63-0f4a6a6f2b11",
+            "note": "A methods note, not a new version of the study."
+          }
+        ],
+        "properties": {
+          "answer": {
+            "description": "One of the refusal's `allowed_answers`.",
+            "enum": [
+              "new_version",
+              "different_work",
+              "request_work"
+            ],
+            "title": "Answer",
+            "type": "string"
+          },
+          "author_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`request_work` only: which entry of the matched work's byline you are,\nas the request for a work takes it; 1 is the first author.",
+            "title": "Author Position"
+          },
+          "finding_id": {
+            "description": "The question: `finding_id` of the refusal.",
+            "format": "uuid",
+            "title": "Finding Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`different_work`: how it differs. `request_work`: a note to Valency\nstaff. Required where `allowed_answers[].note_required` says so; trimmed;\nat most 2,000 characters.",
+            "title": "Note"
+          }
+        },
+        "required": [
+          "finding_id",
+          "answer"
+        ],
+        "title": "IntegrityAnswerV1",
+        "type": "object"
+      },
+      "IntegrityAnsweredV1": {
+        "description": "How the submission stands after the answer.",
+        "examples": [
+          {
+            "answer": "new_version",
+            "notice_status": "answered",
+            "submission": {
+              "id": "7c1e2f4a-3b5d-4e6f-8a9b-0c1d2e3f4a5b",
+              "status": "ready_to_finalize",
+              "submission_url": "https://hub.valency.io/submit/7c1e2f4a-3b5d-4e6f-8a9b-0c1d2e3f4a5b"
+            },
+            "version_of": "0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d"
+          }
+        ],
+        "properties": {
+          "answer": {
+            "enum": [
+              "new_version",
+              "different_work",
+              "request_work"
+            ],
+            "title": "Answer",
+            "type": "string"
+          },
+          "notice_status": {
+            "description": "`work_requested` after `request_work`: finalize waits on Valency staff.",
+            "enum": [
+              "answered",
+              "work_requested"
+            ],
+            "title": "Notice Status",
+            "type": "string"
+          },
+          "submission": {
+            "$ref": "#/components/schemas/SubmissionStatusV1",
+            "description": "`failed` with `version_bounds_exceeded` when version continuity judged\nthe new version is not an update of that work."
+          },
+          "version_of": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set after `new_version`: the work this submission is now a new version\nof. Its metadata may have been filled from that work; read it again\nbefore saving.",
+            "title": "Version Of"
+          }
+        },
+        "required": [
+          "answer",
+          "notice_status",
+          "submission"
+        ],
+        "title": "IntegrityAnsweredV1",
         "type": "object"
       },
       "IntegrityMatchV1": {
@@ -2450,7 +2639,7 @@
             "document": "processing",
             "id": "7c1e2f4a-3b5d-4e6f-8a9b-0c1d2e3f4a5b",
             "status": "finalized",
-            "submission_url": "https://hub.valency.io/submit/7c1e2f4a-3b5d-4e6f-8a9b-0c1d2e3f4a5b",
+            "submission_url": "https://hub.valency.io/submit/continue/7c1e2f4a-3b5d-4e6f-8a9b-0c1d2e3f4a5b",
             "work_id": "0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d"
           }
         ],
@@ -2492,7 +2681,7 @@
             "$ref": "#/components/schemas/SubmissionStateV1"
           },
           "submission_url": {
-            "description": "The submission on Hub, where the researcher previews and publishes it.",
+            "description": "The submission on Hub, where the researcher previews and publishes it. Opens\nthe submission in whichever UI that Hub serves.",
             "title": "Submission Url",
             "type": "string"
           },
@@ -3711,6 +3900,130 @@
           }
         },
         "summary": "Finalize",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/submissions/{submission_id}/integrity-answer": {
+      "post": {
+        "description": "Answer the question a `finalize_refused` named (`integrity_response_required`),\nas the review page's card does, then finalize again.\n\nThe same answers, rules and effects as the review page\n(`POST /api/v1/submissions/{id}/integrity-responses`, docs/INTEGRITY_CHECKS.md):\n`new_version` makes the submission a new version of your own matched work\nand can't be undone; `request_work` files your request for the matched\nwork with Valency staff, and finalize waits on them while it is the answer.\n\n404 `question_not_found` for anything that is not one of the submission's\nopen questions; 409 `wrong_status` when the submission is not waiting in\nreview; 409 `conflict` when it changed under the answer, or the question\nhas an answer by now, a conversion included (given on the web since the\nfinalize that asked it):\nthe CLI answers only an open question, and an answer is changed on the\nreview page; 409\n`duplicate_file`, with `match`, when `new_version` would make this archive\na copy of a version the work already has; 422 `answer_refused`, with\n`reason`: `answer_not_allowed`, `note_required`, `note_too_long`,\n`work_unavailable`, `request_already_decided` or `invalid_author_position`.",
+        "operationId": "answer_integrity_question_api_cli_v1_submissions__submission_id__integrity_answer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntegrityAnswerV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrityAnsweredV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`, `question_not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`conflict`, `duplicate_file`, `wrong_status`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`answer_refused`, `request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Answer Integrity Question",
         "tags": [
           "cli"
         ]

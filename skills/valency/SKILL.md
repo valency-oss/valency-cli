@@ -40,10 +40,10 @@ On the unattended path:
   confirmation that they are an author or are authorized to submit it. Set `attested` to `true` on
   that basis: it records what they gave, not a statement you make yourself.
 - **Co-author emails** come from the paper, the author book (`draft.book`) or an earlier
-  `valency.toml`, and go into the answers you write. `submit` sends only what `valency.toml`
-  holds. Never invent one. Unattended submission needs every co-author's email known in advance;
-  when one is missing, Hub refuses the answers with `who` set to `researcher`. Report that and
-  stop.
+  `valency.toml`; `submit` sends only what `valency.toml` holds. Never invent one. When one is
+  missing, Hub refuses the answers with `who` set to `researcher`: report that and stop.
+- **Hub's duplicate question**: answer it only when you know (an update of the matched paper is
+  `new-version`); otherwise report it, as the researcher's call, and stop.
 - **Pass `--yes`** to `init` and `submit`, so a question doesn't stop the run.
 - **Stop only on an error whose `who` is `researcher`**, and report it with `next` and any
   `review_url`. Retry the others as `next` says.
@@ -78,8 +78,8 @@ them as above:
 - **Version notes**, for a new version only.
 - **The attestation.** Ask it word for word, as `valency init --help` gives it, and set `attested`
   only on their yes.
-- **Any yes** a command asks for: replacing earlier answers, `submit`'s question, installing the
-  skill.
+- **Any yes** a command asks for (replacing earlier answers, `submit`'s question, installing the
+  skill), and the answer to Hub's duplicate question.
 
 Hub reads the title and abstract from the paper. Set them only when the researcher asks to.
 
@@ -124,15 +124,15 @@ Hub reads the title and abstract from the paper. Set them only when the research
    elsewhere.
 7. **Hand over**, as below. `valency status --json` says where the paper stands at any time.
 
-With several papers in one repository, give the paper's folder as DIR from the root, as in
-`valency submit works/ice-trends --json`; the command runs as if started there.
+For several papers in one repository, pass the paper's folder as DIR: `valency submit works/x`.
 
 ## Stop points
 
 - **`confirmation_needed`** (exit 2): `submit` has a question only the researcher can answer.
   Ask them the question in `error.message`, word for word. On a yes, run the same command with
-  `--yes`. On a no, stop, and tell them that step wasn't taken. The unattended path passes
-  `--yes`, so it doesn't stop here.
+  `--yes`. On a no, stop, and tell them that step wasn't taken. For Hub's duplicate question
+  (`reason` `integrity_response_required`), ask which of `allowed_answers` fits `match` (see
+  `submit --help`) and rerun with `answer_with`'s flags (plus `--yes`, which never answers it).
 - **Exit 75**: the command stopped before it finished. Run the same command again, after the wait
   `next` names; each run picks up where the last one stopped. With the researcher present, leave
   `--yes` off `submit` (each yes answers one question, and the next run may ask a new one), and

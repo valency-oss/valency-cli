@@ -266,6 +266,18 @@ impl HubApi for Hub {
         Ok(w.into())
     }
 
+    async fn answer_question(
+        &self,
+        id: SubmissionId,
+        answer: &QuestionReply,
+    ) -> Result<Answered, HubError> {
+        let request = self
+            .request(Method::POST, &format!("submissions/{id}/integrity-answer"))
+            .json(&convert::question_reply(answer));
+        let w: wire::IntegrityAnsweredV1 = self.read(request).await?;
+        Ok(w.into())
+    }
+
     async fn discard(&self, id: SubmissionId) -> Result<(), HubError> {
         self.send(self.request(Method::DELETE, &format!("submissions/{id}")))
             .await?;

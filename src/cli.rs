@@ -92,16 +92,27 @@ removed from Hub stops it (work_removed): --work never sends a new paper.
 In CI or a script, run submit --yes --json --wait DURATION. The README's Automation and CI
 section shows a full job.
 
+Hub may ask whether the paper duplicates one already on Hub before it finalizes. At a terminal,
+submit shows the paper Hub matched and asks. Otherwise it exits 2 (confirmation_needed, reason
+integrity_response_required), with the match, finding_id, allowed_answers and answer_with in
+--json. The researcher's answer goes on the next run: --answer-duplicate new-version (this is a
+new version of that paper, their own; can't be undone), different-work (a separate paper; with
+--duplicate-note when allowed_answers says note_required) or request-work (it is that paper:
+ask Valency for it), with --duplicate-work naming match.work.id, so the answer applies only to a
+question about that paper. --yes never answers it, and a terminal always gets the prompt, even
+with --yes or --json. Or the researcher answers it on Hub, at the submission's link.
+
 With --json, status is finalized, unchanged, failed or incomplete. Failed and incomplete results
 carry next, retry and who beside status. unchanged has linked: true when Hub already had these
 files as one of your papers and this run linked the folder to it (exit 0). With --dry-run,
 status is ready, and plan gives the action submit would take, whether it may ask a question
 first, and a message.
 
-Exit 2: submit needs a yes, with no terminal and no --yes (confirmation_needed). The question
-is the error's message. Also when --work names another paper than valency.toml's [hub] table,
-or [hub] holds a submission for a new paper (work_mismatch), or DIR isn't a folder
-(dir_invalid).
+Exit 2: submit needs a yes, with no terminal and no --yes, or an answer to Hub's duplicate
+question (confirmation_needed). The question is the error's message. Also when the answer
+flags don't fit Hub's question (duplicate_answer_invalid), when --work names another paper
+than valency.toml's [hub] table, or [hub] holds a submission for a new paper (work_mismatch),
+or DIR isn't a folder (dir_invalid).
 Exit 75: stopped before it finished, at the --wait limit, on Ctrl-C, or because Hub is rate
 limiting requests. Run the same command again: it asks Hub where the submission stands and
 does only what is left. At a terminal, it also exits 75 after valency updated itself; run the
@@ -213,6 +224,31 @@ pub enum Command {
         #[arg(long, value_name = "WORK_ID")]
         work: Option<Uuid>,
 
+        /// Answer Hub's possible-duplicate question, if it asks one: new-version (this paper is a
+        /// new version of your matched paper; can't be undone), different-work (a separate
+        /// paper; may need --duplicate-note) or request-work (it is the matched paper; ask
+        /// Valency for it). --yes never answers it
+        #[arg(
+            long,
+            value_name = "ANSWER",
+            requires = "duplicate_work",
+            conflicts_with = "dry_run"
+        )]
+        answer_duplicate: Option<DuplicateFlag>,
+
+        /// The work id of the paper Hub matched (its error's match.work.id): the answer is
+        /// sent only for a question about this paper
+        #[arg(long, value_name = "WORK_ID", requires = "answer_duplicate")]
+        duplicate_work: Option<Uuid>,
+
+        /// With different-work, how it differs; with request-work, a note to Valency staff
+        #[arg(long, value_name = "TEXT", requires = "answer_duplicate")]
+        duplicate_note: Option<String>,
+
+        /// With request-work, which entry of the matched paper's byline you are (its position)
+        #[arg(long, value_name = "N", requires = "answer_duplicate")]
+        duplicate_author: Option<i64>,
+
         /// The paper's folder; defaults to this one. Runs as if started in DIR
         #[arg(value_name = "DIR")]
         dir: Option<PathBuf>,
@@ -279,7 +315,80 @@ pub enum SkillCommand {
 /// "Answer it on Hub, then finalize again", which reads as "run the command again". It names the
 /// paper when Hub does.
 fn integrity_question(err: &ApiError) -> String {
-    let paper = match &err.duplicate {
+    let paper = matched_paper(err);
+    if err.notice_status == Some(NoticeStatus::WorkRequested) {
+        // Hub's own words say whose request holds it and whether changing the answer helps.
+        return format!(
+            "Hub thinks this paper may duplicate {paper}. {}",
+            coded(&err.message, "finalize_refused")
+        );
+    }
+    format!(
+        "Hub thinks this paper may duplicate {paper}, and asks you about it before it finalizes \
+         (finalize_refused)."
+    )
+}
+
+/// Hub's body for its question, with where to answer it and the flags' form.
+fn question_json(err: &ApiError, review_url: &str) -> serde_json::Map<String, serde_json::Value> {
+    let mut error = err.body.as_object().cloned().unwrap_or_default();
+    error.insert("review_url".into(), review_url.into());
+    if let Some(question) = &err.question {
+        let answers: Vec<_> = question.allowed.iter().map(|(a, _)| a.flag()).collect();
+        let work = matched_work(err).map_or("<WORK_ID>".to_owned(), |w| w.to_string());
+        error.insert(
+            "answer_with".into(),
+            format!(
+                "--answer-duplicate <{}> --duplicate-work {work}",
+                answers.join("|")
+            )
+            .into(),
+        );
+    }
+    error
+}
+
+/// The answers, the work id and the links, under a question's first line.
+fn write_question(f: &mut fmt::Formatter<'_>, err: &ApiError, review_url: &str) -> fmt::Result {
+    if let Some(question) = &err.question {
+        write!(
+            f,
+            "\n  answers: {}",
+            commands::submit::allowed_flags(question)
+        )?;
+    }
+    if let Some(work) = matched_work(err) {
+        write!(f, "\n  --duplicate-work {work}")?;
+    }
+    if !review_url.is_empty() {
+        write!(f, "\nThe submission: {review_url}")?;
+    }
+    match err.duplicate.as_ref().and_then(|m| m.work_url.as_ref()) {
+        Some(url) => write!(f, "\nThe matching paper: {url}"),
+        None => Ok(()),
+    }
+}
+
+/// Hub's duplicate question, put to whoever runs the CLI without a terminal.
+fn question_unanswered(err: &ApiError) -> String {
+    format!(
+        "Hub thinks this paper may duplicate {}, and asks which it is before it finalizes \
+         (confirmation_needed).",
+        matched_paper(err)
+    )
+}
+
+fn matched_work(err: &ApiError) -> Option<uuid::Uuid> {
+    err.duplicate
+        .as_ref()
+        .and_then(|m| m.work.as_ref())
+        .map(|(work, _)| work.0)
+}
+
+/// The paper Hub's question is about, as a sentence names it: "your paper "<title>" (version
+/// N)", another researcher's as a paper already on Hub, or none named.
+pub(crate) fn matched_paper(err: &ApiError) -> String {
+    match &err.duplicate {
         Some(DuplicateMatch {
             relationship,
             work: Some((_, title)),
@@ -297,18 +406,25 @@ fn integrity_question(err: &ApiError) -> String {
             }
         }
         _ => "a paper already on Hub".to_owned(),
-    };
-    if err.notice_status == Some(NoticeStatus::WorkRequested) {
-        // Hub's own words say whose request holds it and whether changing the answer helps.
-        return format!(
-            "Hub thinks this paper may duplicate {paper}. {}",
-            coded(&err.message, "finalize_refused")
-        );
     }
-    format!(
-        "Hub thinks this paper may duplicate {paper}, and asks you about it before it finalizes \
-         (finalize_refused)."
-    )
+}
+
+/// `--answer-duplicate`'s values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum DuplicateFlag {
+    NewVersion,
+    DifferentWork,
+    RequestWork,
+}
+
+impl From<DuplicateFlag> for crate::hub::QuestionAnswer {
+    fn from(flag: DuplicateFlag) -> Self {
+        match flag {
+            DuplicateFlag::NewVersion => crate::hub::QuestionAnswer::NewVersion,
+            DuplicateFlag::DifferentWork => crate::hub::QuestionAnswer::DifferentWork,
+            DuplicateFlag::RequestWork => crate::hub::QuestionAnswer::RequestWork,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -327,6 +443,16 @@ pub enum CliError {
     Upload {
         err: UploadError,
         review_url: String,
+    },
+    /// Hub asks its duplicate question, and there is neither an answer flag nor a terminal.
+    QuestionUnanswered {
+        err: Box<ApiError>,
+        review_url: String,
+    },
+    /// The answer flags don't fit: why, and Hub's question when it asked one.
+    DuplicateAnswer {
+        why: String,
+        asked: Option<(Box<ApiError>, String)>,
     },
     /// Hub won't finalize until the researcher acts on the submission, so it carries the link.
     FinalizeRefused {
@@ -408,6 +534,8 @@ impl CliError {
             CliError::TomlWrite { .. } => "valency_toml_unwritable",
             CliError::Upload { err, .. } => err.code(),
             CliError::FinalizeRefused { err, .. } => &err.code,
+            CliError::QuestionUnanswered { .. } => "confirmation_needed",
+            CliError::DuplicateAnswer { .. } => "duplicate_answer_invalid",
             CliError::ConfirmationNeeded(_) => "confirmation_needed",
             CliError::NotATerminal => "not_a_terminal",
             CliError::ValencyTomlExists => "valency_toml_exists",
@@ -432,6 +560,8 @@ impl CliError {
                 err.notice_status,
                 err.duplicate.is_some(),
             ),
+            CliError::QuestionUnanswered { .. } => next::DUPLICATE_QUESTION,
+            CliError::DuplicateAnswer { asked: None, .. } => next::DUPLICATE_FLAGS,
             CliError::Answers(err) if err.is_attestation() => next::ATTEST,
             CliError::Pack(PackError::ChangedWhilePacked { .. }) => next::FILE_CHANGED,
             _ => next::for_code(self.code(), None),
@@ -447,6 +577,23 @@ impl CliError {
                 if err.reason.as_deref() == Some(next::INTEGRITY_RESPONSE_REQUIRED) {
                     error.insert("message".into(), integrity_question(err).into());
                 }
+                self.next().add_to(&mut error);
+                return serde_json::json!({ "error": error });
+            }
+            CliError::QuestionUnanswered { err, review_url } => {
+                let mut error = question_json(err, review_url);
+                error.insert("code".into(), self.code().into());
+                error.insert("message".into(), question_unanswered(err).into());
+                self.next().add_to(&mut error);
+                return serde_json::json!({ "error": error });
+            }
+            CliError::DuplicateAnswer {
+                asked: Some((err, review_url)),
+                ..
+            } => {
+                let mut error = question_json(err, review_url);
+                error.insert("code".into(), self.code().into());
+                error.insert("message".into(), self.to_string().into());
                 self.next().add_to(&mut error);
                 return serde_json::json!({ "error": error });
             }
@@ -509,6 +656,28 @@ impl fmt::Display for CliError {
                         "{}\nThe submission: {review_url}",
                         HubError::Api(err.clone())
                     )
+                }
+            }
+            CliError::QuestionUnanswered { err, review_url } => {
+                write!(f, "{}", question_unanswered(err))?;
+                write_question(f, err, review_url)
+            }
+            CliError::DuplicateAnswer { why, asked } => {
+                write!(
+                    f,
+                    "{} (duplicate_answer_invalid).",
+                    why.trim_end_matches('.')
+                )?;
+                match asked {
+                    Some((err, review_url)) => {
+                        write!(
+                            f,
+                            "\nHub asks if this paper duplicates {}.",
+                            matched_paper(err)
+                        )?;
+                        write_question(f, err, review_url)
+                    }
+                    None => Ok(()),
                 }
             }
             CliError::ConfirmationNeeded(question) => write!(
@@ -630,7 +799,14 @@ async fn command(mut cli: Cli) -> Exit {
             }
         }
         Command::Submit {
-            wait, yes, work, ..
+            wait,
+            yes,
+            work,
+            answer_duplicate,
+            duplicate_work,
+            duplicate_note,
+            duplicate_author,
+            ..
         } => {
             let deadline = wait.and_then(|wait| tokio::time::Instant::now().checked_add(wait));
             let ui = Terminal::new(yes);
@@ -642,8 +818,23 @@ async fn command(mut cli: Cli) -> Exit {
                         }
                     };
                     let work = work.map(WorkId);
-                    commands::submit::submit(&hub, Path::new("."), &ui, interrupt, deadline, work)
-                        .await
+                    let duplicate =
+                        answer_duplicate.map(|answer| commands::submit::DuplicateAnswer {
+                            answer: answer.into(),
+                            work: WorkId(duplicate_work.expect("clap requires it")),
+                            note: duplicate_note,
+                            author_position: duplicate_author,
+                        });
+                    commands::submit::submit(
+                        &hub,
+                        Path::new("."),
+                        &ui,
+                        interrupt,
+                        deadline,
+                        work,
+                        duplicate,
+                    )
+                    .await
                 }
                 Err(err) => Err(err),
             };
