@@ -19,8 +19,7 @@ format with a full example. Read the help for a command before you first run it.
 Run every command from a plain, non-interactive shell, so a question comes back as JSON rather
 than a prompt that waits. With `--json`, a failure carries `next`, `retry` and `who`. Do what
 `next` says. When `who` is `researcher`, the step is **the researcher's call**: tell them `next`,
-with the JSON's `review_url` when it has one, and wait for them. On the unattended path, report it
-and stop.
+with any `review_url` the JSON has, and wait for them. On the unattended path, report it and stop.
 
 ## Two paths
 
@@ -64,6 +63,8 @@ These are **the researcher's call**. With the researcher present, propose option
 `reference` and `draft`, ask, and record exactly what they answer. On the unattended path, fill
 them as above:
 
+- **Which file is the paper**, first, when `paper.ambiguous`: one of `paper.candidates`, or a built
+  PDF such as `build/main.pdf`. Then rerun step 2 with `--pdf` or `--tex` for its author draft.
 - **The license**, and whether the paper was published elsewhere (a DOI or URL).
 - **The fields, topics and keywords.**
 - **The authors.** Show the draft in byline order and have them confirm each name, the order and
@@ -71,9 +72,8 @@ them as above:
   can't place them; if they sign for an organization on the byline and aren't an author, remove
   that entry and add the organization, whose id comes from them.
 - **AI use**: each tool, and its credit roles. "None" is a valid answer. A tool named without its
-  model, such as "Claude", gets a follow-up question for the model; use the template named
-  "Other" only when they don't know. If you helped with this paper, say so, and let them decide
-  how to record it.
+  model, such as "Claude", gets a follow-up question for the model; use the "Other" template only
+  when they don't know. If you helped with this paper, say so; they decide how to record it.
 - **Code, data or proofs** that go with the paper.
 - **Version notes**, for a new version only.
 - **The attestation.** Ask it word for word, as `valency init --help` gives it, and set `attested`
@@ -106,17 +106,17 @@ Hub reads the title and abstract from the paper. Set them only when the research
      and the new `version_notes` (step 4, with `--yes`), then go to step 5.
    - **No `[hub]` table**: if the researcher confirms the earlier answers, go to step 5.
 2. **Gather the choices.** Run `valency init --questions --json`. It prints `reference`, the lists
-   Hub accepts, and `draft`, the author draft.
+   Hub accepts, `draft`, the author draft, and `paper`, the files that could be the paper.
 3. **Ask** for each of the researcher's calls above, one topic at a time, in that order. On the
    unattended path, fill them instead.
 4. **Write the answers** in the format `valency init --help` gives, then run
    `valency init --answers <file> --json`. On the unattended path, run
    `valency init --answers <file> --yes --json`.
 5. **Dry run.** Run `valency submit --dry-run --json`, with step 6's `--work <id>` if any. Show
-   the researcher the files in the archive and those left out, and tell them `plan.message`: what
-   `submit` would do. A file they want left out goes in `.hubignore`. If they asked only to prepare
-   the paper, stop here. Unattended, check the list yourself: build output, notes and data the
-   paper doesn't need go in `.hubignore`.
+   the researcher the files in the archive and those left out, and tell them `paper.message` and
+   `plan.message`: how Hub reads it and what `submit` would do. Files they want left out go in
+   `.hubignore`. If they asked only to prepare the paper, stop here. Unattended, check the list
+   yourself: build output, notes and data the paper doesn't need go in `.hubignore`.
 6. **Submit.** Run `valency submit --json --wait 90s`, or `valency submit --json --wait 90s --yes`
    on the unattended path. When the researcher named the paper this is a new version of, add
    `--work <id>` with that paper's work id, here, in step 5 and on every retry, whatever `[hub]`

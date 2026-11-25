@@ -5,36 +5,124 @@ use std::fmt::Write;
 use std::io;
 use std::path::Path;
 
+use serde_json::{Value, json};
+
+use crate::archive;
 use crate::authors_book::AuthorsBook;
 use crate::cli::CliError;
 use crate::commands::authors;
 use crate::hub::{HubApi, Reference};
 use crate::output::{err, errln, outln};
+use crate::paper::{self, By, Choice, Chosen, Survey};
+use crate::valency_toml;
 
-/// With `--json`, one object: `reference` is what `GET reference` returns, and `draft` is the
-/// merged author draft. Without it, both lists on stderr. Reads the author book, never writes it.
+/// With `--json`, one object: `reference` is what `GET reference` returns, `draft` is the merged
+/// author draft, and `paper` says which files could be the paper. Without it, the same on stderr.
+/// Reads the author book, never writes it.
 pub async fn questions(
     hub: &impl HubApi,
     root: &Path,
     book: io::Result<AuthorsBook>,
     json: bool,
+    paper: Option<Choice>,
 ) -> Result<(), CliError> {
     let book = authors::book_or_warn(book, |line| errln!("{line}"));
     let reference = hub.reference().await?;
     let me = hub.whoami().await?;
     let entries = book.as_ref().map_or(&[][..], AuthorsBook::entries);
-    let draft = authors::draft(hub, root, &me.user, entries).await?;
+    let listed = paper::list_uncapped(root)?;
+    let survey = Survey::of(root, &listed)?;
+    let chosen = chosen(root, &listed, paper)?;
+    let choice = chosen.as_ref().map(|c| &c.choice);
+    let draft = authors::draft(hub, root, &me.user, entries, choice).await?;
+    let paper = paper_json(&survey, choice);
     if json {
-        let out = serde_json::json!({
+        let out = json!({
             "reference": reference,
             "draft": authors::draft_json(&draft),
+            "paper": paper,
         });
         outln!("{out}");
     } else {
         err!("{}", listing(&reference));
         err!("{}", authors::listing(&draft, &me.user.organizations));
+        err!("{}", paper_listing(&survey, chosen.as_ref()));
     }
     Ok(())
+}
+
+/// The flag's choice, else the `pdf` or `tex` an earlier `init` wrote. A valency.toml that
+/// doesn't parse is left for `submit` to report, but a choice in it that `submit` would refuse
+/// is refused here too, rather than drafting from a file the researcher didn't choose.
+fn chosen(
+    root: &Path,
+    listed: &archive::Listing,
+    flag: Option<Choice>,
+) -> Result<Option<Chosen>, CliError> {
+    let chosen = match flag {
+        Some(choice) => Chosen {
+            choice,
+            by: By::Flag,
+        },
+        None => {
+            let Ok(answers) = valency_toml::read(&root.join("valency.toml")) else {
+                return Ok(None);
+            };
+            match paper::from_answers(&answers).map_err(CliError::Paper)? {
+                Some(choice) => Chosen {
+                    choice,
+                    by: By::ValencyToml,
+                },
+                None => return Ok(None),
+            }
+        }
+    };
+    let choice = paper::check(root, listed, &chosen).map_err(CliError::Paper)?;
+    Ok(Some(Chosen {
+        choice,
+        by: chosen.by,
+    }))
+}
+
+fn choice_json(choice: &Choice) -> Value {
+    json!({ choice.key(): choice.path() })
+}
+
+fn paper_json(survey: &Survey, chosen: Option<&Choice>) -> Value {
+    let reading = chosen.map_or_else(|| survey.reading(), Choice::reading);
+    json!({
+        "ambiguous": survey.ambiguous(),
+        "candidates": survey.candidates().iter().map(choice_json).collect::<Vec<_>>(),
+        "chosen": chosen.map(choice_json),
+        "hub_reads": reading.json(),
+    })
+}
+
+fn paper_listing(survey: &Survey, chosen: Option<&Chosen>) -> String {
+    let mut out = match chosen {
+        Some(Chosen { choice, by }) => format!(
+            "The paper (pdf or tex), from {}: {} {}\n",
+            match by {
+                By::Flag => format!("--{}", choice.key()),
+                By::ValencyToml | By::Answers => "valency.toml".to_owned(),
+            },
+            choice.key(),
+            choice.path()
+        ),
+        None => String::new(),
+    };
+    let chosen = chosen.map(|c| &c.choice);
+    if chosen.is_none() && survey.ambiguous() {
+        out += "The paper could be any of these; ask which (pdf or tex):\n";
+        for choice in survey.candidates() {
+            let _ = writeln!(out, "  {} {}", choice.key(), choice.path());
+        }
+    }
+    out += &chosen
+        .map_or_else(|| survey.reading(), Choice::reading)
+        .line();
+    out.push('\n');
+    out
 }
 
 fn listing(reference: &Reference) -> String {
@@ -164,7 +252,7 @@ mod tests {
         let (paper_before, home_before) = (files(paper.path()), files(home.path()));
         let hub = answering();
 
-        questions(&hub, paper.path(), AuthorsBook::open_at(path), true)
+        questions(&hub, paper.path(), AuthorsBook::open_at(path), true, None)
             .await
             .unwrap();
 
@@ -191,6 +279,7 @@ mod tests {
             paper.path(),
             AuthorsBook::open_at(path),
             false,
+            None,
         )
         .await
         .unwrap();
@@ -206,7 +295,7 @@ mod tests {
             .whoami_replies([Ok(fake::whoami(true))]);
         let unreadable = Err(io::Error::new(io::ErrorKind::InvalidData, "not JSON"));
 
-        questions(&hub, paper.path(), unreadable, false)
+        questions(&hub, paper.path(), unreadable, false, None)
             .await
             .unwrap();
 
@@ -218,9 +307,15 @@ mod tests {
         let hub =
             FakeHub::default().reference_replies([Err(fake::api_error(401, "cli_token_invalid"))]);
 
-        let err = questions(&hub, folder().path(), Err(io::Error::other("x")), true)
-            .await
-            .unwrap_err();
+        let err = questions(
+            &hub,
+            folder().path(),
+            Err(io::Error::other("x")),
+            true,
+            None,
+        )
+        .await
+        .unwrap_err();
 
         assert!(
             matches!(err, CliError::Hub(HubError::Unauthorized(_))),

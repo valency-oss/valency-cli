@@ -86,11 +86,17 @@ routes! {
 pub struct FakeHub {
     replies: RefCell<Replies>,
     calls: RefCell<Vec<Call>>,
+    created: RefCell<Vec<Value>>,
 }
 
 impl FakeHub {
     pub fn calls(&self) -> Vec<Call> {
         self.calls.borrow().clone()
+    }
+
+    /// Each create's request body, as Hub would get it.
+    pub fn created(&self) -> Vec<Value> {
+        self.created.borrow().clone()
     }
 
     fn answer<T: Clone, E: Clone>(
@@ -132,9 +138,14 @@ impl HubApi for FakeHub {
         &self,
         archive: &Packed,
         target: Option<WorkId>,
+        paper: Option<&Choice>,
     ) -> Result<Created, HubError> {
+        let body = convert::create(archive, target, paper);
+        self.created
+            .borrow_mut()
+            .push(serde_json::to_value(&body).expect("the request serializes"));
         let call = Call::Create {
-            sha256: convert::create(archive, target).file.sha256,
+            sha256: body.file.sha256,
             target,
         };
         self.answer(call, |r| &mut r.create)
@@ -355,7 +366,7 @@ mod tests {
         let (answers, packed) = (answers(), packed());
 
         hub.check(&answers, None).await.unwrap();
-        let created = hub.create_submission(&packed, None).await.unwrap();
+        let created = hub.create_submission(&packed, None, None).await.unwrap();
         hub.upload(&created.upload, &packed).await.unwrap();
         let mut seen = Vec::new();
         loop {
@@ -427,7 +438,9 @@ mod tests {
         assert_eq!(unchanged.work(WORK).await.unwrap().raw_sha256, Some(sha));
 
         let duplicate = FakeHub::default().create_replies([Err(api_error(409, "duplicate_file"))]);
-        let Err(HubError::Api(err)) = duplicate.create_submission(&packed(), Some(WORK)).await
+        let Err(HubError::Api(err)) = duplicate
+            .create_submission(&packed(), Some(WORK), None)
+            .await
         else {
             panic!("expected duplicate_file");
         };

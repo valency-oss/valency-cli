@@ -58,6 +58,8 @@ pub fn ask_all(
     }
     Ok(Answers {
         schema_version: SchemaVersion,
+        pdf: None,
+        tex: None,
         license,
         related,
         fields,

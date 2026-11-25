@@ -8,7 +8,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::answers::{Answers, HubPointer};
-use crate::archive::{self, Packed, Sha256};
+use crate::archive::{Packed, Sha256};
 use crate::cli::CliError;
 use crate::exit::Exit;
 use crate::hub::error::{ApiError, MatchRelationship, NoticeStatus, Question};
@@ -18,6 +18,7 @@ use crate::hub::{
 };
 use crate::next::{self, Next};
 use crate::output::outln;
+use crate::paper::{self, By, Choice, Chosen};
 use crate::ui::{PromptError, Ui};
 use crate::valency_toml;
 
@@ -231,15 +232,30 @@ impl DuplicateAnswer {
     }
 }
 
+/// What the researcher asked of this run, beyond the folder: each is an optional flag.
+#[derive(Debug, Default)]
+pub struct SubmitOptions {
+    /// `--work`: send this folder as a new version of that paper.
+    pub work: Option<WorkId>,
+    /// `--answer-duplicate` and its companions: the answer to Hub's duplicate question.
+    pub duplicate: Option<DuplicateAnswer>,
+    /// `--pdf` or `--tex`: which file is the paper, over valency.toml's choice.
+    pub paper: Option<Choice>,
+}
+
 pub async fn submit(
     hub: &impl HubApi,
     root: &Path,
     ui: &impl Ui,
     interrupt: impl Future<Output = ()>,
     wait_deadline: Option<Instant>,
-    work: Option<WorkId>,
-    duplicate: Option<DuplicateAnswer>,
+    options: SubmitOptions,
 ) -> Result<Outcome, CliError> {
+    let SubmitOptions {
+        work,
+        duplicate,
+        paper,
+    } = options;
     if let Some(duplicate) = &duplicate {
         duplicate.check()?;
     }
@@ -248,8 +264,9 @@ pub async fn submit(
     let pointer = Pointer::from_toml(answers.hub.as_ref()).with_work(work)?;
     tokio::pin!(interrupt);
     let folder = root.to_owned();
-    let packed = tokio::select! {
-        packed = tokio::task::spawn_blocking(move || archive::pack(&folder)) => {
+    let read = answers.clone();
+    let (packed, chosen) = tokio::select! {
+        packed = tokio::task::spawn_blocking(move || paper::pack(&folder, paper, &read)) => {
             packed.unwrap_or_else(|panic| std::panic::resume_unwind(panic.into_panic()))?
         }
         () = &mut interrupt => {
@@ -262,6 +279,7 @@ pub async fn submit(
         toml,
         answers: &answers,
         packed: &packed,
+        paper: chosen,
         pointer: RefCell::new(pointer),
         review_url: RefCell::new(None),
         wait_deadline,
@@ -285,6 +303,8 @@ struct Run<'a, H, U> {
     toml: PathBuf,
     answers: &'a Answers,
     packed: &'a Packed,
+    /// The file chosen as the paper, checked, as the archive names it.
+    paper: Option<Chosen>,
     pointer: RefCell<Pointer>,
     review_url: RefCell<Option<String>>,
     wait_deadline: Option<Instant>,
@@ -356,6 +376,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                     short(s.id.0),
                     s.review_url
                 ));
+                self.say_choice_not_applied(s.id);
             }
             match step {
                 Step::Done(outcome) => return self.settle(outcome, &turns),
@@ -440,13 +461,28 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
 
     async fn create(&self, target: Option<WorkId>, turns: &mut Turns) -> Result<(), CliError> {
         self.hub.check(self.answers, target).await?;
-        let created = match self.hub.create_submission(self.packed, target).await {
-            Ok(created) => created,
-            Err(HubError::Api(err)) if err.code == "duplicate_file" => {
-                turns.duplicates += 1;
-                return self.adopt_duplicate(err, target, turns);
+        let mut declared = self.paper.as_ref().map(|c| &c.choice);
+        let created = loop {
+            match self
+                .hub
+                .create_submission(self.packed, target, declared)
+                .await
+            {
+                Ok(created) => break created,
+                Err(HubError::Api(err)) if err.code == "duplicate_file" => {
+                    turns.duplicates += 1;
+                    return self.adopt_duplicate(err, target, turns);
+                }
+                Err(HubError::Api(err)) if predates_paper_choice(&err) => match declared {
+                    // An archive of one PDF at its top level reads as that PDF on any Hub.
+                    Some(Choice::Pdf(_)) => declared = None,
+                    Some(Choice::Tex(tex)) => {
+                        return Err(CliError::MainFileUnsupported { tex: tex.clone() });
+                    }
+                    None => return Err(HubError::Api(err).into()),
+                },
+                Err(err) => return Err(err.into()),
             }
-            Err(err) => return Err(err.into()),
         };
         self.set_pointer(Pointer {
             submission: Some(created.id),
@@ -842,6 +878,23 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
         }))
     }
 
+    /// An earlier upload keeps the reading it was sent with, which this CLI can't see.
+    fn say_choice_not_applied(&self, id: SubmissionId) {
+        if let Some(Chosen { choice, by }) = &self.paper {
+            let named = match by {
+                By::Flag => format!("--{} {}", choice.key(), choice.path()),
+                By::ValencyToml | By::Answers => {
+                    format!("{} = \"{}\" in valency.toml", choice.key(), choice.path())
+                }
+            };
+            self.ui.say(&format!(
+                "Submission {} keeps the files and the paper file it was uploaded with. If that \
+                 wasn't {named}, discard it on Hub, then run submit again to send this choice.",
+                short(id.0)
+            ));
+        }
+    }
+
     /// On a new version, after the save: whose entry Hub holds unconfirmed, and who is new.
     /// The notes only report what Hub decided, so a failed read skips them and nothing else.
     async fn say_author_notes(&self, id: SubmissionId) {
@@ -964,6 +1017,17 @@ async fn read(
         };
     }
     Ok(Remote::Nothing)
+}
+
+/// A Hub from before `declared_format` and `main_file` refuses them as unknown fields, and
+/// creates nothing.
+fn predates_paper_choice(err: &ApiError) -> bool {
+    err.status == 422
+        && err.code == "request_invalid"
+        && err.errors.iter().any(|e| {
+            e.code == "extra_forbidden"
+                && matches!(e.path.as_str(), "declared_format" | "main_file")
+        })
 }
 
 fn not_found(err: &HubError) -> bool {

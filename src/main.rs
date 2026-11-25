@@ -10,6 +10,7 @@ mod exit;
 mod hub;
 mod next;
 mod output;
+mod paper;
 mod prompts;
 mod ui;
 mod update;
