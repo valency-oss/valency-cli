@@ -45,9 +45,20 @@ impl Run {
         token: Option<&str>,
         json: bool,
     ) -> std::process::Output {
+        self.questions_with(server, token, json, &[])
+    }
+
+    fn questions_with(
+        &self,
+        server: &MockServer,
+        token: Option<&str>,
+        json: bool,
+        args: &[&str],
+    ) -> std::process::Output {
         let mut cmd = Command::cargo_bin("valency").unwrap();
         cmd.current_dir(self.folder.path())
             .args(["init", "--questions"])
+            .args(args)
             .env("HOME", self.home.path())
             .env("APPDATA", self.home.path())
             .env("XDG_CONFIG_HOME", self.home.path().join("config"))
@@ -151,7 +162,16 @@ async fn json_nests_the_reference_and_the_merged_draft_and_writes_nothing() {
             "book": [theo],
         })
     );
-    assert_eq!(body.as_object().unwrap().len(), 2);
+    assert_eq!(
+        body["paper"],
+        json!({
+            "ambiguous": false,
+            "candidates": [],
+            "chosen": null,
+            "hub_reads": { "format": null, "main_file": null },
+        })
+    );
+    assert_eq!(body.as_object().unwrap().len(), 3);
     assert_eq!((files(run.folder.path()), files(run.home.path())), before);
     let routes: Vec<_> = server
         .received_requests()
@@ -210,5 +230,120 @@ async fn no_token_exits_1_before_calling_hub() {
     assert_eq!(out.status.code(), Some(1));
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(body["error"]["code"], "cli_token_missing");
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+const ROOT_TEX: &str = "\\documentclass{article}\\author{Charles Babbage}\\begin{document}";
+
+async fn drafted(server: &MockServer) -> Vec<Value> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path() == "/api/cli/v1/authors/draft")
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn an_ambiguous_folder_lists_the_candidates_and_a_flag_drafts_for_one() {
+    let server = hub().await;
+    Mock::given(method("POST"))
+        .and(path("/api/cli/v1/authors/draft"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(example("DraftV1")))
+        .mount(&server)
+        .await;
+    let run = Run::new();
+    let root = run.folder.path();
+    fs::write(root.join("main.tex"), ROOT_TEX).unwrap();
+    fs::create_dir(root.join("v2")).unwrap();
+    fs::write(root.join("v2/main.tex"), ROOT_TEX).unwrap();
+    fs::write(root.join("main.pdf"), "%PDF").unwrap();
+
+    let out = run.questions(&server, Some("tok_good"), true);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        body["paper"],
+        json!({
+            "ambiguous": true,
+            "candidates": [{ "tex": "main.tex" }, { "tex": "v2/main.tex" }, { "pdf": "main.pdf" }],
+            "chosen": null,
+            "hub_reads": { "format": "latex", "main_file": "main.tex" },
+        })
+    );
+    assert_eq!(
+        drafted(&server).await[0]["tex"].as_array().unwrap().len(),
+        2
+    );
+
+    let out = run.questions_with(&server, Some("tok_good"), true, &["--tex", "v2/main.tex"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["paper"]["chosen"], json!({ "tex": "v2/main.tex" }));
+    let sent = &drafted(&server).await[1]["tex"];
+    assert_eq!(sent.as_array().unwrap().len(), 1);
+    assert_eq!(sent[0]["path"], "v2/main.tex");
+
+    let out = run.questions_with(&server, Some("tok_good"), true, &["--pdf", "main.pdf"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        body["paper"]["hub_reads"],
+        json!({ "format": "pdf", "main_file": "main.pdf" })
+    );
+    assert_eq!(body["draft"]["main_file"], Value::Null);
+    assert_eq!(drafted(&server).await.len(), 2, "a PDF drafts nothing");
+}
+
+#[tokio::test]
+async fn a_saved_choice_submit_would_refuse_is_refused_here_too() {
+    let server = hub().await;
+    let run = Run::new();
+    let root = run.folder.path();
+    fs::write(root.join("other.tex"), ROOT_TEX).unwrap();
+    let example = include_str!("fixtures/answers/example.toml");
+    let answers = example[..example.find("[hub]").unwrap()].replacen(
+        "schema_version = 1\n",
+        "schema_version = 1\ntex = \"renamed.tex\"\n",
+        1,
+    );
+    fs::write(root.join("valency.toml"), answers).unwrap();
+
+    let out = run.questions(&server, Some("tok_good"), true);
+
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["error"]["code"], "paper_file_invalid");
+    assert!(
+        body["error"]["next"]
+            .as_str()
+            .unwrap()
+            .contains("valency.toml"),
+        "{body}"
+    );
+    assert!(drafted(&server).await.is_empty());
+}
+
+#[tokio::test]
+async fn pdf_and_tex_need_questions() {
+    let server = hub().await;
+    let run = Run::new();
+    let mut cmd = Command::cargo_bin("valency").unwrap();
+    let out = cmd
+        .current_dir(run.folder.path())
+        .args(["init", "--tex", "main.tex"])
+        .env("HOME", run.home.path())
+        .env("APPDATA", run.home.path())
+        .env("XDG_CONFIG_HOME", run.home.path().join("config"))
+        .env("VALENCY_HUB_URL", server.uri())
+        .env("VALENCY_TOKEN", "tok_good")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("--questions"), "{stderr}");
+    assert!(!stderr.contains("not_a_terminal"), "{stderr}");
     assert!(server.received_requests().await.unwrap().is_empty());
 }

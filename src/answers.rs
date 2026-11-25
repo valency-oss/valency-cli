@@ -9,6 +9,9 @@ the `reference` that `valency init --questions --json` prints, except an organiz
 the researcher gives. Keys marked * are required.
 
   schema_version *    1
+  pdf, tex            Which file is the paper, by its path in the folder; at most one. pdf
+                      sends only that PDF. tex sends the folder, with that file as the LaTeX
+                      main file. Leave both out to let Hub find the paper.
   license *           A license id from licenses.
   related             Where else the paper appears: a list of {scheme: "doi" or "url", value,
                       attested_relation}. attested_relation is optional: "isPreprintOf",
@@ -54,6 +57,12 @@ pub const EXAMPLE: &str = include_str!("answers.example.json");
 #[serde(deny_unknown_fields)]
 pub struct Answers {
     pub schema_version: SchemaVersion,
+    /// The paper is this PDF, alone. At most one of `pdf` and `tex`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf: Option<String>,
+    /// The paper is the folder, with this LaTeX main file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tex: Option<String>,
     pub license: LicenseId,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub related: Vec<RelatedIdentifier>,

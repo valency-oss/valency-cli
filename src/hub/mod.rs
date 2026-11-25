@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::answers::Answers;
 use crate::archive::{Packed, Sha256};
+use crate::paper::Choice;
 
 pub use byline::AuthorNote;
 pub use client::Hub;
@@ -28,10 +29,12 @@ pub trait HubApi {
     async fn reference(&self) -> Result<Reference, HubError>;
     async fn draft_authors(&self, tex: &[TexHead]) -> Result<AuthorDraft, HubError>;
     async fn check(&self, answers: &Answers, target: Option<WorkId>) -> Result<(), HubError>;
+    /// `paper` is sent as `declared_format`, with `main_file` for `--tex`.
     async fn create_submission(
         &self,
         archive: &Packed,
         target: Option<WorkId>,
+        paper: Option<&Choice>,
     ) -> Result<Created, HubError>;
     async fn submission(&self, id: SubmissionId) -> Result<SubmissionStatus, HubError>;
     async fn metadata(&self, id: SubmissionId) -> Result<(Metadata, Etag), HubError>;

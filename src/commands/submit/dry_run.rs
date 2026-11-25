@@ -5,12 +5,16 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::{Gone, Outcome, Pointer, Remote, Step, next_step, read, short};
-use crate::archive::{self, Packed};
+use crate::archive::{self, Limits, Packed};
 use crate::cli::CliError;
 use crate::exit::Exit;
 use crate::hub::{HubApi, WorkId};
 use crate::output::{err, errln, outln};
+use crate::paper::{self, By, Choice, Chosen, Survey};
 use crate::valency_toml;
+
+const NOT_SENT: &str = "This run sends no files, so how Hub reads them applies only to a new \
+                        upload; Hub keeps how it read the files it already has.";
 
 pub const LIMIT: &str = "Hub reads the paper only after the upload, so a dry run can't tell \
                          whether Hub will find a duplicate or fail to parse it.";
@@ -80,6 +84,17 @@ impl Plan {
             },
             Step::Done(outcome) => return Err(outcome),
         })
+    }
+
+    /// Whether `submit` would upload this folder, so that how Hub reads it applies.
+    fn uploads(&self) -> bool {
+        matches!(
+            self,
+            Plan::NewPaper
+                | Plan::NewVersion { .. }
+                | Plan::NewPaperAgain { .. }
+                | Plan::ReplaceStaleUpload { .. }
+        )
     }
 
     fn action(&self) -> &'static str {
@@ -174,11 +189,27 @@ pub async fn dry_run(
     root: &Path,
     json: bool,
     work: Option<WorkId>,
+    paper: Option<Choice>,
 ) -> Result<Exit, CliError> {
     let answers = valency_toml::read(&root.join("valency.toml"))?;
     let pointer = Pointer::from_toml(answers.hub.as_ref()).with_work(work)?;
-    let packed = archive::pack(root)?;
+    let (packed, chosen) = paper::pack(root, paper, &answers)?;
+    // A chosen PDF is the whole reading, and nothing beside it is sent to warn about.
+    let survey = match chosen.as_ref().map(|c| &c.choice) {
+        Some(Choice::Pdf(_)) => Survey::default(),
+        _ => Survey::of(root, &archive::list(root, Limits::HUB)?)?,
+    };
     err!("{}", files(&packed));
+    let ignored = match &chosen {
+        Some(c) if paper::ignored(root, &c.choice)? => Some(format!(
+            "{} is sent although a .gitignore or .hubignore lists it: naming it with --pdf or \
+             pdf chooses it.",
+            c.choice.path()
+        )),
+        _ => None,
+    };
+    let mut paper = paper_json(&survey, chosen.as_ref(), ignored);
+    errln!("{}", paper["message"].as_str().expect("a string"));
     let remote = read(hub, pointer, work).await?;
     if let (Some(_), Remote::Work(removed)) = (work, &remote)
         && removed.removed
@@ -208,12 +239,42 @@ pub async fn dry_run(
         }
     };
     errln!("{}\n{LIMIT}", plan.message());
+    paper["applies"] = json!(plan.uploads());
+    if !plan.uploads() {
+        errln!("{NOT_SENT}");
+        let message = format!(
+            "{}\n{NOT_SENT}",
+            paper["message"].as_str().expect("a string")
+        );
+        paper["message"] = json!(message);
+    }
     if json {
         let mut ready = ready_json(&packed);
         ready["plan"] = plan.json();
+        ready["paper"] = paper;
         outln!("{ready}");
     }
     Ok(Exit::Ok)
+}
+
+/// How Hub will read the paper, and anything the researcher may want to change about it.
+fn paper_json(survey: &Survey, chosen: Option<&Chosen>, ignored: Option<String>) -> Value {
+    let reading = chosen.map_or_else(|| survey.reading(), |c| c.choice.reading());
+    let mut warnings = survey.warnings(chosen);
+    warnings.extend(ignored);
+    let mut message = reading.line();
+    for warning in &warnings {
+        message += "\n";
+        message += warning;
+    }
+    let mut out = reading.json();
+    out["chosen_by"] = json!(chosen.map(|c| match c.by {
+        By::Flag => "flag",
+        By::ValencyToml | By::Answers => "valency_toml",
+    }));
+    out["warnings"] = json!(warnings);
+    out["message"] = json!(message);
+    out
 }
 
 fn files(packed: &Packed) -> String {
@@ -302,7 +363,7 @@ mod tests {
         let dir = folder(Some(""));
         let hub = FakeHub::default().check_replies([Ok(())]);
 
-        let exit = dry_run(&hub, dir.path(), false, None).await.unwrap();
+        let exit = dry_run(&hub, dir.path(), false, None, None).await.unwrap();
 
         assert_eq!(exit, Exit::Ok);
         assert_eq!(hub.calls(), [Call::Check(None)]);
@@ -315,7 +376,7 @@ mod tests {
             .work_replies([Ok(work(None))])
             .check_replies([Ok(())]);
 
-        dry_run(&hub, dir.path(), true, None).await.unwrap();
+        dry_run(&hub, dir.path(), true, None, None).await.unwrap();
 
         assert_eq!(hub.calls(), [Call::Work(WORK), Call::Check(Some(WORK))]);
     }
@@ -328,7 +389,9 @@ mod tests {
             .work_replies([Ok(work(None))])
             .check_replies([Ok(())]);
 
-        let exit = dry_run(&hub, dir.path(), true, Some(WORK)).await.unwrap();
+        let exit = dry_run(&hub, dir.path(), true, Some(WORK), None)
+            .await
+            .unwrap();
 
         assert_eq!(exit, Exit::Ok);
         assert_eq!(hub.calls(), [Call::Work(WORK), Call::Check(Some(WORK))]);
@@ -353,7 +416,7 @@ mod tests {
             let dir = folder(Some(""));
             let hub = FakeHub::default().work_replies([reply]);
 
-            let err = dry_run(&hub, dir.path(), true, Some(WORK))
+            let err = dry_run(&hub, dir.path(), true, Some(WORK), None)
                 .await
                 .unwrap_err();
 
@@ -373,7 +436,7 @@ mod tests {
             .work_replies([Ok(removed)])
             .check_replies([Ok(())]);
 
-        dry_run(&hub, dir.path(), false, None).await.unwrap();
+        dry_run(&hub, dir.path(), false, None, None).await.unwrap();
 
         assert_eq!(hub.calls(), [Call::Work(WORK), Call::Check(None)]);
     }
@@ -426,7 +489,7 @@ mod tests {
             let before = fs::read(&toml).unwrap();
             let hub = hub.check_replies([Ok(())]);
 
-            let exit = dry_run(&hub, dir.path(), true, None).await.unwrap();
+            let exit = dry_run(&hub, dir.path(), true, None, None).await.unwrap();
 
             assert_eq!(exit, expected, "{pointer} {:?}", hub.calls());
             let calls = hub.calls();
@@ -542,7 +605,9 @@ mod tests {
         }});
         let hub = FakeHub::default().check_replies([Err(fake::api_error_body(422, refusal))]);
 
-        let err = dry_run(&hub, dir.path(), false, None).await.unwrap_err();
+        let err = dry_run(&hub, dir.path(), false, None, None)
+            .await
+            .unwrap_err();
 
         assert_eq!(Exit::from(&err), Exit::Error);
         assert_eq!(
@@ -566,7 +631,9 @@ mod tests {
             .submission_replies([Err(fake::api_error(404, "not_found"))])
             .check_replies([Err(fake::api_error_body(422, refusal))]);
 
-        let err = dry_run(&hub, dir.path(), false, None).await.unwrap_err();
+        let err = dry_run(&hub, dir.path(), false, None, None)
+            .await
+            .unwrap_err();
 
         assert_eq!(err.code(), "answers_invalid");
         assert_eq!(
@@ -580,7 +647,9 @@ mod tests {
         let dir = folder(None);
         let hub = FakeHub::default();
 
-        let err = dry_run(&hub, dir.path(), false, None).await.unwrap_err();
+        let err = dry_run(&hub, dir.path(), false, None, None)
+            .await
+            .unwrap_err();
 
         assert_eq!(Exit::from(&err), Exit::Error);
         assert!(err.next().step.starts_with("Run valency init"), "{err}");
@@ -597,7 +666,9 @@ mod tests {
         .unwrap();
         let hub = FakeHub::default();
 
-        let err = dry_run(&hub, dir.path(), false, None).await.unwrap_err();
+        let err = dry_run(&hub, dir.path(), false, None, None)
+            .await
+            .unwrap_err();
 
         assert_eq!(Exit::from(&err), Exit::Error);
         let message = err.to_string();

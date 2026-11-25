@@ -35,6 +35,8 @@ pub enum Reason {
     Symlink,
     NotRegular,
     Answers,
+    /// `--pdf` sends only the paper's PDF.
+    NotThePaper,
 }
 
 impl Reason {
@@ -45,6 +47,7 @@ impl Reason {
             Reason::Symlink => "symlink",
             Reason::NotRegular => "not a regular file",
             Reason::Answers => "answers, sent separately",
+            Reason::NotThePaper => "not the PDF chosen as the paper",
         }
     }
 }
@@ -232,6 +235,38 @@ impl Listing {
             .iter()
             .map(|f| (f.name.as_str(), f.rel.as_path()))
     }
+
+    /// Only the file at `rel`, which the archive names `name`, moved to the archive's top level;
+    /// every other file is skipped as not the paper. The file needn't be listed: a file an
+    /// ignore file excludes can still be named on its own.
+    pub(crate) fn only(self, root: &Path, name: &str, rel: &Path) -> Result<Listing, PackError> {
+        let (mut kept, others): (Vec<Listed>, Vec<Listed>) =
+            self.files.into_iter().partition(|f| f.name == name);
+        let mut skipped = self.skipped;
+        if kept.is_empty() {
+            skipped.retain(|s| s.path != name);
+            kept.push(Listed {
+                name: name.to_owned(),
+                rel: rel.to_path_buf(),
+                size: fs::symlink_metadata(root.join(rel))
+                    .map_err(read_err(rel))?
+                    .len(),
+            });
+        }
+        skipped.extend(others.into_iter().map(|f| Skipped {
+            path: f.name,
+            reason: Reason::NotThePaper,
+        }));
+        skipped.sort_by(|a, b| a.path.cmp(&b.path));
+        let files = kept
+            .into_iter()
+            .map(|f| Listed {
+                name: f.name.rsplit('/').next().unwrap_or(&f.name).to_owned(),
+                ..f
+            })
+            .collect();
+        Ok(Listing { files, skipped })
+    }
 }
 
 pub(crate) fn list(root: &Path, limits: Limits) -> Result<Listing, PackError> {
@@ -345,8 +380,21 @@ pub(crate) fn write_archive(
         .operating_system(255)
         .write(out, Compression::default());
     let mut tar = tar::Builder::new(gz);
+    if listing.files.len() > limits.files {
+        return Err(PackError::TooManyFiles {
+            kind: "files",
+            limit: limits.files,
+        });
+    }
     let mut manifest = Vec::with_capacity(listing.files.len());
     for Listed { name, rel, size } in listing.files {
+        if size > limits.file_bytes {
+            return Err(PackError::FileTooLarge {
+                path: rel,
+                size,
+                limit: limits.file_bytes,
+            });
+        }
         let file = fs::File::open(root.join(&rel)).map_err(read_err(&rel))?;
         let mut reader = Hashing {
             inner: file.take(size),

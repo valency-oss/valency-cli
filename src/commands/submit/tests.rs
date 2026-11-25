@@ -5,6 +5,7 @@ use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
+use crate::archive;
 use crate::hub::fake::{self, Call, FakeHub, SUBMISSION, WORK, created, metadata, status, work};
 use crate::hub::{Disposition, Etag, UploadError};
 use crate::ui::fake::Script;
@@ -61,8 +62,7 @@ async fn run(hub: &FakeHub, dir: &TempDir, ui: &Script) -> Result<Outcome, CliEr
         ui,
         std::future::pending(),
         None,
-        None,
-        None,
+        SubmitOptions::default(),
     )
     .await
 }
@@ -337,8 +337,7 @@ async fn the_wait_polls_every_2_s_backing_off_to_5_s() {
         &Script::default(),
         interrupt,
         None,
-        None,
-        None,
+        SubmitOptions::default(),
     )
     .await
     .unwrap();
@@ -355,9 +354,16 @@ async fn ctrl_c_during_the_parse_stops_with_the_link_and_keeps_the_pointer() {
     let ui = Script::default();
     let ctrl_c = tokio::time::sleep(Duration::from_secs(10));
 
-    let outcome = submit(&hub, dir.path(), &ui, ctrl_c, None, None, None)
-        .await
-        .unwrap();
+    let outcome = submit(
+        &hub,
+        dir.path(),
+        &ui,
+        ctrl_c,
+        None,
+        SubmitOptions::default(),
+    )
+    .await
+    .unwrap();
 
     let url = status(Processing).review_url;
     assert_eq!(
@@ -396,8 +402,7 @@ async fn the_wait_limit_stops_the_run() {
         &Script::default(),
         std::future::pending(),
         Some(deadline),
-        None,
-        None,
+        SubmitOptions::default(),
     )
     .await
     .unwrap();
@@ -430,8 +435,7 @@ async fn the_wait_limit_never_cuts_an_upload_or_a_question_short() {
         &Script::default(),
         std::future::pending(),
         Some(start),
-        None,
-        None,
+        SubmitOptions::default(),
     )
     .await
     .unwrap();
@@ -462,8 +466,7 @@ async fn the_wait_limit_never_cuts_an_upload_or_a_question_short() {
         &Script::answering([true]),
         std::future::pending(),
         Some(Instant::now()),
-        None,
-        None,
+        SubmitOptions::default(),
     )
     .await
     .unwrap();
@@ -686,8 +689,7 @@ async fn a_discard_that_races_the_upload_reads_hub_again() {
         &Script::default(),
         interrupt,
         None,
-        None,
-        None,
+        SubmitOptions::default(),
     )
     .await
     .unwrap();
@@ -779,8 +781,10 @@ async fn work_flag_sends_a_folder_with_no_hub_table_as_a_new_version() {
         &ui,
         std::future::pending(),
         None,
-        Some(WORK),
-        None,
+        SubmitOptions {
+            work: Some(WORK),
+            ..Default::default()
+        },
     )
     .await
     .unwrap();
@@ -818,8 +822,10 @@ async fn work_flag_against_another_hub_table_is_a_usage_error_naming_both() {
             &Script::default(),
             std::future::pending(),
             None,
-            Some(other),
-            None,
+            SubmitOptions {
+                work: Some(other),
+                ..Default::default()
+            },
         )
         .await
         .unwrap_err();
@@ -860,8 +866,10 @@ async fn work_flag_never_turns_into_a_new_paper_or_a_stale_hub_table() {
             &ui,
             std::future::pending(),
             None,
-            Some(WORK),
-            None,
+            SubmitOptions {
+                work: Some(WORK),
+                ..Default::default()
+            },
         )
         .await
         .unwrap_err();
@@ -885,8 +893,10 @@ async fn work_flag_matching_the_hub_table_changes_nothing() {
         &Script::default(),
         std::future::pending(),
         None,
-        Some(WORK),
-        None,
+        SubmitOptions {
+            work: Some(WORK),
+            ..Default::default()
+        },
     )
     .await
     .unwrap();
@@ -909,8 +919,7 @@ async fn a_new_version_in_flight_keeps_its_work_in_the_pointer() {
         &Script::answering([true]),
         interrupt,
         None,
-        None,
-        None,
+        SubmitOptions::default(),
     )
     .await
     .unwrap();
@@ -1574,8 +1583,7 @@ async fn a_short_wait_still_gets_past_an_upload_an_earlier_run_left() {
         &Script::default(),
         std::future::pending(),
         Some(deadline),
-        None,
-        None,
+        SubmitOptions::default(),
     )
     .await
     .unwrap();
@@ -1653,8 +1661,7 @@ async fn the_wait_limit_returns_once_an_earlier_upload_arrives() {
         &ui,
         std::future::pending(),
         Some(deadline),
-        None,
-        None,
+        SubmitOptions::default(),
     )
     .await
     .unwrap();
@@ -2058,8 +2065,10 @@ async fn run_answering(
         ui,
         std::future::pending(),
         None,
-        None,
-        duplicate,
+        SubmitOptions {
+            duplicate,
+            ..Default::default()
+        },
     )
     .await
 }
@@ -2539,4 +2548,310 @@ async fn an_answer_hub_refuses_as_moved_on_reads_where_the_submission_stands() {
     .unwrap();
 
     assert!(matches!(outcome, Outcome::Finalized { .. }), "{outcome:?}");
+}
+
+async fn run_choosing(
+    hub: &FakeHub,
+    dir: &TempDir,
+    ui: &Script,
+    paper: Choice,
+) -> Result<Outcome, CliError> {
+    submit(
+        hub,
+        dir.path(),
+        ui,
+        std::future::pending(),
+        None,
+        SubmitOptions {
+            paper: Some(paper),
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+fn with_built_pdf(hub: &str) -> TempDir {
+    let dir = folder(hub);
+    fs::create_dir(dir.path().join("out")).unwrap();
+    fs::write(dir.path().join("out/paper.pdf"), "%PDF-1.7 built").unwrap();
+    dir
+}
+
+fn pdf_sha(dir: &TempDir) -> Sha256 {
+    let (packed, _) = crate::paper::pack(
+        dir.path(),
+        Some(Choice::Pdf("out/paper.pdf".into())),
+        &valency_toml::read(&dir.path().join("valency.toml")).unwrap(),
+    )
+    .unwrap();
+    packed.sha256
+}
+
+fn unknown_field(path: &str) -> HubError {
+    fake::api_error_body(
+        422,
+        json!({ "error": {
+            "code": "request_invalid",
+            "message": "Hub couldn't accept that request. Each error names the field.",
+            "errors": [{ "path": path, "code": "extra_forbidden",
+                         "message": "Extra inputs are not permitted" }],
+        }}),
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn tex_sends_the_folder_and_names_the_main_file() {
+    let dir = folder("");
+    fs::write(
+        dir.path().join("sections/thesis.tex"),
+        "\\documentclass{book}\\begin{document}",
+    )
+    .unwrap();
+    let hub = finishes(creates(FakeHub::default())).submission_replies(states([
+        AwaitingUpload,
+        ReadyToFinalize,
+        Finalized,
+    ]));
+
+    let outcome = run_choosing(
+        &hub,
+        &dir,
+        &Script::default(),
+        Choice::Tex("./sections/thesis.tex".into()),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(outcome, finalized(FinalizedBy::ThisRun));
+    let body = &hub.created()[0];
+    assert_eq!(body["declared_format"], "latex");
+    assert_eq!(body["main_file"], "sections/thesis.tex");
+    assert_eq!(body["file"]["sha256"], sha(&dir).to_string());
+}
+
+#[tokio::test(start_paused = true)]
+async fn pdf_sends_only_the_pdf_and_declares_it() {
+    let dir = with_built_pdf("");
+    let hub = finishes(creates(FakeHub::default())).submission_replies(states([
+        AwaitingUpload,
+        ReadyToFinalize,
+        Finalized,
+    ]));
+
+    run_choosing(
+        &hub,
+        &dir,
+        &Script::default(),
+        Choice::Pdf("out/paper.pdf".into()),
+    )
+    .await
+    .unwrap();
+
+    let body = &hub.created()[0];
+    assert_eq!(body["declared_format"], "pdf");
+    assert_eq!(body.get("main_file"), None);
+    assert_eq!(body["file"]["sha256"], pdf_sha(&dir).to_string());
+    assert_eq!(body["file"]["manifest"][0]["path"], "paper.pdf", "{body}");
+    assert_eq!(body["file"]["manifest"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn valency_toml_chooses_when_no_flag_does_and_the_flag_wins() {
+    let choosing_pdf = || {
+        let dir = with_built_pdf("");
+        let toml = dir.path().join("valency.toml");
+        let text = fs::read_to_string(&toml).unwrap().replacen(
+            "schema_version = 1\n",
+            "schema_version = 1\npdf = \"out/paper.pdf\"\n",
+            1,
+        );
+        fs::write(&toml, text).unwrap();
+        dir
+    };
+    let finishing = || {
+        finishes(creates(FakeHub::default())).submission_replies(states([
+            AwaitingUpload,
+            ReadyToFinalize,
+            Finalized,
+        ]))
+    };
+
+    let dir = choosing_pdf();
+    let hub = finishing();
+    run(&hub, &dir, &Script::default()).await.unwrap();
+    assert_eq!(hub.created()[0]["declared_format"], "pdf");
+
+    let dir = choosing_pdf();
+    let hub = finishing();
+    run_choosing(
+        &hub,
+        &dir,
+        &Script::default(),
+        Choice::Tex("main.tex".into()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(hub.created()[0]["declared_format"], "latex");
+    assert_eq!(hub.created()[0]["main_file"], "main.tex");
+}
+
+#[tokio::test]
+async fn a_file_that_cant_be_the_paper_stops_before_hub_is_asked_anything() {
+    let dir = folder("");
+    let hub = FakeHub::default();
+
+    let err = run_choosing(
+        &hub,
+        &dir,
+        &Script::default(),
+        Choice::Tex("sections/intro.tex".into()),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(err.code(), "paper_file_invalid");
+    assert_eq!(Exit::from(&err), Exit::Usage);
+    assert!(hub.calls().is_empty());
+}
+
+#[tokio::test]
+async fn tex_against_a_hub_without_main_file_stops_and_sends_nothing() {
+    let dir = folder("");
+    let hub = FakeHub::default()
+        .check_replies([Ok(())])
+        .create_replies([Err(unknown_field("main_file"))]);
+
+    let err = run_choosing(
+        &hub,
+        &dir,
+        &Script::default(),
+        Choice::Tex("main.tex".into()),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(err.code(), "main_file_unsupported");
+    assert_eq!(
+        err.to_string(),
+        "This Hub can't take main.tex as the LaTeX main file (main_file_unsupported), so nothing \
+         was sent. It would pick the main file itself."
+    );
+    assert_eq!(err.next().who, crate::next::Who::Researcher);
+    assert_eq!(
+        calls_named(&hub, |c| matches!(
+            c,
+            Call::Create { .. } | Call::Upload { .. }
+        ))
+        .len(),
+        1
+    );
+    assert_eq!(pointer(&dir), HubPointer::default());
+}
+
+#[tokio::test(start_paused = true)]
+async fn pdf_against_a_hub_without_declared_format_sends_the_pdf_alone_without_it() {
+    let dir = with_built_pdf("");
+    let hub = finishes(FakeHub::default())
+        .check_replies([Ok(())])
+        .create_replies([Err(unknown_field("declared_format")), Ok(created())])
+        .upload_replies([Ok(())])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize, Finalized]));
+
+    let outcome = run_choosing(
+        &hub,
+        &dir,
+        &Script::default(),
+        Choice::Pdf("out/paper.pdf".into()),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(outcome, finalized(FinalizedBy::ThisRun));
+    let bodies = hub.created();
+    assert_eq!(bodies[0]["declared_format"], "pdf");
+    assert_eq!(bodies[1].get("declared_format"), None);
+    assert_eq!(bodies[1]["file"], bodies[0]["file"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn switching_from_the_folder_to_its_pdf_asks_for_a_new_version() {
+    let dir = with_built_pdf(&work_pointer());
+    let folder_sha = sha(&dir);
+    let hub = finishes(creates(FakeHub::default()))
+        .work_replies([Ok(work(Some(folder_sha)))])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize, Finalized]));
+    let ui = Script::answering([true]);
+
+    run_choosing(&hub, &dir, &ui, Choice::Pdf("out/paper.pdf".into()))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        *ui.asked.borrow(),
+        [
+            "This folder changed since \"Ocean heat uptake since 2005\" was last submitted. \
+             Submit it as a new version of \"Ocean heat uptake since 2005\"?"
+        ]
+    );
+    assert_eq!(
+        hub.created()[0]["file"]["sha256"],
+        pdf_sha(&dir).to_string()
+    );
+}
+
+#[tokio::test]
+async fn the_same_pdf_again_changes_nothing() {
+    let dir = with_built_pdf(&work_pointer());
+    let hub = FakeHub::default().work_replies([Ok(work(Some(pdf_sha(&dir))))]);
+
+    let outcome = run_choosing(
+        &hub,
+        &dir,
+        &Script::default(),
+        Choice::Pdf("out/paper.pdf".into()),
+    )
+    .await
+    .unwrap();
+
+    assert!(matches!(outcome, Outcome::Unchanged { .. }), "{outcome:?}");
+    assert_eq!(hub.calls(), [Call::Work(WORK)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn continuing_an_earlier_submission_says_a_choice_may_not_apply_to_it() {
+    let lines_for = |paper: Option<Choice>| async move {
+        let dir = folder(&submission_pointer());
+        let hub = finishes(FakeHub::default())
+            .check_replies([Ok(())])
+            .submission_replies(states([ReadyToFinalize, Finalized]));
+        let ui = Script::answering([true]);
+        submit(
+            &hub,
+            dir.path(),
+            &ui,
+            std::future::pending(),
+            None,
+            SubmitOptions {
+                paper,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        ui.lines.borrow().clone()
+    };
+    let note = |named: &str| {
+        format!(
+            "Submission 00000000 keeps the files and the paper file it was uploaded with. If \
+             that wasn't {named}, discard it on Hub, then run submit again to send this choice."
+        )
+    };
+
+    let with = lines_for(Some(Choice::Tex("main.tex".into()))).await;
+    assert!(with.contains(&note("--tex main.tex")), "{with:?}");
+    let without = lines_for(None).await;
+    assert!(
+        !without.iter().any(|l| l.contains("keeps the files")),
+        "{without:?}"
+    );
 }

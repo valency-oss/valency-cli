@@ -28,6 +28,22 @@ repository), symlinks, and `valency.toml`. The archive depends only on file path
 so an unchanged folder always has the same SHA-256. A file over 100 MiB, or an archive over 50 MiB,
 stops the command with an error.
 
+Hub reads the paper as LaTeX when a `.tex` file has both `\documentclass` and `\begin{document}`
+in its first 64 KiB, taking the shortest path when several do. With no `.tex` files, it reads the
+folder's only PDF, when that PDF is at the top level. To choose the file yourself, pass one of:
+
+- `--pdf FILE`: send only that PDF, and have Hub read it. It works with any Hub.
+- `--tex FILE`: send the folder as usual, and have Hub read that file as the LaTeX main file.
+
+`FILE` is a path inside the folder, not a symlink, hidden or in a symlinked folder. `--pdf` may
+name a PDF that a `.gitignore` or `.hubignore` lists, such as `build/main.pdf`, and
+`submit --dry-run` says it is sent anyway; a `--tex` file must be one the folder archive holds. Set
+`pdf = "…"` or `tex = "…"` in `valency.toml` to make the choice stick; a flag overrides it for one
+run. `valency init` asks only when the folder could be read more than one way, and
+`valency submit --dry-run` says how Hub will read it. Switching between `--pdf` and the folder
+changes the archive, so `submit` asks to send a new version. Choosing another main file for files
+Hub already has changes nothing on Hub; change a file first.
+
 ## Install
 
 macOS and Linux:

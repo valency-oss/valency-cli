@@ -12,6 +12,7 @@ use crate::cli::CliError;
 use crate::commands::{authors, skill};
 use crate::hub::{HubApi, WhoAmI, WorkId};
 use crate::output::outln;
+use crate::paper::{self, Choice, Survey};
 use crate::prompts;
 use crate::ui::Ui;
 use crate::valency_toml;
@@ -117,7 +118,11 @@ pub fn prepare(
     stdin: impl Read,
 ) -> Result<Option<Ready>, CliError> {
     let given = match &options.answers {
-        Some(source) => Some(source.read(stdin).map_err(CliError::Answers)?),
+        Some(source) => {
+            let mut answers = source.read(stdin).map_err(CliError::Answers)?;
+            paper::check_answers(root, &mut answers)?;
+            Some(answers)
+        }
         None if ui.is_terminal() => None,
         None => return Err(CliError::NotATerminal),
     };
@@ -196,9 +201,12 @@ pub async fn init(
         None => {
             let reference = hub.reference().await?;
             let entries = book.as_ref().map_or(&[][..], AuthorsBook::entries);
-            let draft = authors::draft(hub, root, &me.user, entries).await?;
+            let chosen = ask_paper(ui, root)?;
+            let draft = authors::draft(hub, root, &me.user, entries, chosen.as_ref()).await?;
             ui.say(&authors::found_line(&draft));
-            prompts::ask_all(ui, &reference, draft, &me.user, target.is_some())?
+            let mut answers = prompts::ask_all(ui, &reference, draft, &me.user, target.is_some())?;
+            paper::set(&mut answers, chosen);
+            answers
         }
     };
     answers.hub = kept_hub;
@@ -236,6 +244,36 @@ pub async fn init(
     }
     print_json(json, &path, true);
     Ok(())
+}
+
+/// Asked only when the folder could be read more than one way; otherwise Hub decides, and
+/// valency.toml says nothing about it.
+fn ask_paper(ui: &impl Ui, root: &Path) -> Result<Option<Choice>, CliError> {
+    let survey = Survey::of(root, &paper::list_uncapped(root)?)?;
+    if !survey.ambiguous() {
+        return Ok(None);
+    }
+    let candidates = survey.candidates();
+    let options: Vec<String> = candidates
+        .iter()
+        .map(|choice| match choice {
+            Choice::Tex(tex) => format!("{tex}: LaTeX, sending the folder"),
+            Choice::Pdf(pdf) => format!("{pdf}: this PDF alone"),
+        })
+        .collect();
+    let hubs = survey.reading();
+    let cursor = candidates
+        .iter()
+        .position(|c| c.reading() == hubs)
+        .unwrap_or(0);
+    let picked = ui.select(
+        "Which file is the paper?",
+        "This folder could be read more than one way. valency.toml records the choice as pdf or \
+         tex.",
+        &options,
+        cursor,
+    )?;
+    Ok(Some(candidates[picked].clone()))
 }
 
 /// The archive's own file list decides, so `.hubignore`, `.gitignore` and hidden names count.
@@ -849,6 +887,117 @@ mod tests {
         let written = valency_toml::read(&folder.toml()).unwrap();
         assert_eq!(written.license.0, "CC-BY-4.0");
         assert_eq!(folder.book_names(), ["Ada"]);
+    }
+
+    const ROOT_TEX: &str = "\\documentclass{article}\\author{Ada Lovelace}\\begin{document}";
+
+    #[tokio::test]
+    async fn an_ambiguous_folder_asks_which_file_is_the_paper_and_records_it() {
+        let mut folder = Folder::new();
+        fs::write(folder.root().join("main.tex"), ROOT_TEX).unwrap();
+        fs::write(folder.root().join("main.pdf"), "%PDF").unwrap();
+        let hub = terminal_hub().check_replies([Ok(())]);
+        let mut replies = vec![("Which file is the paper?", Pick("main.pdf"))];
+        replies.extend(interview_replies());
+        let ui = Script::new(replies);
+
+        folder.init(&hub, &ui, None, false, "").await.unwrap();
+
+        assert!(
+            ui.transcript().contains(
+                &"The paper is main.pdf, a PDF, so the author list starts with you.".into()
+            ),
+            "{:?}",
+            ui.transcript()
+        );
+        assert!(
+            !hub.calls()
+                .iter()
+                .any(|c| matches!(c, Call::DraftAuthors(_)))
+        );
+        let written = valency_toml::read(&folder.toml()).unwrap();
+        assert_eq!(
+            (written.pdf.as_deref(), written.tex.as_deref()),
+            (Some("main.pdf"), None)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_chosen_main_file_is_the_only_one_drafted_from() {
+        let mut folder = Folder::new();
+        fs::write(folder.root().join("main.tex"), ROOT_TEX).unwrap();
+        fs::create_dir(folder.root().join("thesis")).unwrap();
+        fs::write(folder.root().join("thesis/thesis.tex"), ROOT_TEX).unwrap();
+        let hub = terminal_hub().check_replies([Ok(())]);
+        let mut replies = vec![("Which file is the paper?", Pick("thesis/thesis.tex"))];
+        replies.extend(interview_replies());
+        let ui = Script::new(replies);
+
+        folder.init(&hub, &ui, None, false, "").await.unwrap();
+
+        let drafted: Vec<_> = hub
+            .calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                Call::DraftAuthors(tex) => {
+                    Some(tex.into_iter().map(|t| t.path).collect::<Vec<_>>())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(drafted, [["thesis/thesis.tex"]]);
+        let written = valency_toml::read(&folder.toml()).unwrap();
+        assert_eq!(written.tex.as_deref(), Some("thesis/thesis.tex"));
+        let text = fs::read_to_string(folder.toml()).unwrap();
+        assert!(
+            text.contains("schema_version = 1\ntex = \"thesis/thesis.tex\"\n"),
+            "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn answers_naming_the_paper_are_checked_against_the_folder_before_hub() {
+        let mut folder = Folder::new();
+        fs::write(folder.root().join("main.tex"), ROOT_TEX).unwrap();
+        let with = |tex: &str| {
+            ANSWERS.replacen(
+                "\"schema_version\": 1,",
+                &format!("\"schema_version\": 1, \"tex\": \"{tex}\","),
+                1,
+            )
+        };
+
+        let hub = hub();
+        folder
+            .init(
+                &hub,
+                &Script::without_terminal(),
+                Some(AnswersSource::Stdin),
+                false,
+                &with("./main.tex"),
+            )
+            .await
+            .unwrap();
+        let written = valency_toml::read(&folder.toml()).unwrap();
+        assert_eq!(written.tex.as_deref(), Some("main.tex"));
+
+        let untouched = FakeHub::default();
+        let err = folder
+            .init(
+                &untouched,
+                &Script::without_terminal(),
+                Some(AnswersSource::Stdin),
+                true,
+                &with("missing.tex"),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "paper_file_invalid");
+        assert!(untouched.calls().is_empty());
+        assert_eq!(
+            valency_toml::read(&folder.toml()).unwrap().tex.as_deref(),
+            Some("main.tex")
+        );
     }
 
     #[tokio::test]
