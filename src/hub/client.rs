@@ -217,10 +217,11 @@ impl HubApi for Hub {
         &self,
         archive: &Packed,
         target: Option<WorkId>,
+        paper: Option<&Choice>,
     ) -> Result<Created, HubError> {
         let request = self
             .request(Method::POST, "submissions")
-            .json(&convert::create(archive, target));
+            .json(&convert::create(archive, target, paper));
         let w: wire::CreatedV1 = self.read(request).await?;
         Ok(w.into())
     }
@@ -441,7 +442,7 @@ mod tests {
         let reference = hub.reference().await.unwrap();
         let draft = hub.draft_authors(&[]).await.unwrap();
         hub.check(&answers(), None).await.unwrap();
-        let created = hub.create_submission(&packed(), None).await.unwrap();
+        let created = hub.create_submission(&packed(), None, None).await.unwrap();
         let status = hub.submission(s).await.unwrap();
         let (metadata, etag) = hub.metadata(s).await.unwrap();
         hub.save_metadata(s, &metadata, &etag).await.unwrap();
@@ -520,7 +521,7 @@ mod tests {
         .await;
 
         hub.check(&answers(), Some(WORK)).await.unwrap();
-        hub.create_submission(&packed, None).await.unwrap();
+        hub.create_submission(&packed, None, None).await.unwrap();
         let (metadata, etag) = fake::metadata("Parsed title");
         hub.save_metadata(SUBMISSION, &metadata.with_answers(&answers()), &etag)
             .await
@@ -776,7 +777,7 @@ mod tests {
             .await;
 
         let err = hub(&server)
-            .create_submission(&packed(), None)
+            .create_submission(&packed(), None, None)
             .await
             .unwrap_err();
 
@@ -813,7 +814,7 @@ mod tests {
             .await;
 
         let err = hub(&server)
-            .create_submission(&packed(), None)
+            .create_submission(&packed(), None, None)
             .await
             .unwrap_err();
 
@@ -849,7 +850,7 @@ mod tests {
         let mut hub = hub(&server);
         hub.rate_limit.first_backoff = Duration::from_millis(1);
 
-        hub.create_submission(&packed(), None).await.unwrap();
+        hub.create_submission(&packed(), None, None).await.unwrap();
 
         assert_eq!(server.received_requests().await.unwrap().len(), 3);
     }

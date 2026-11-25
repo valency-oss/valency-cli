@@ -83,6 +83,26 @@ pub const RATE_LIMITED: Next = agent(
     "Wait a minute or two, then run the same command again.",
     true,
 );
+pub const PAPER_FLAG: Next = researcher(
+    "Ask the researcher which file is the paper: a PDF, or the LaTeX main file. valency init \
+     --questions --json lists the candidates in paper.candidates. Give it by its path in the \
+     folder with --pdf or --tex, then run the command again.",
+    false,
+);
+pub const PAPER_TOML: Next = researcher(
+    "Ask the researcher which file is the paper: a PDF, or the LaTeX main file. Correct pdf or \
+     tex in valency.toml, keeping one at most, or delete both to let Hub find the paper, then \
+     run the command again. With both deleted, valency init --questions --json lists the \
+     candidates in paper.candidates.",
+    false,
+);
+pub const PAPER_ANSWERS: Next = researcher(
+    "Ask the researcher which file is the paper: a PDF, or the LaTeX main file. valency init \
+     --questions --json lists the candidates in paper.candidates. Correct pdf or tex in the \
+     answers, keeping one at most, or remove both to let Hub find the paper, then run valency \
+     init --answers again.",
+    false,
+);
 pub const STOPPED: Next = agent(
     "Run the same command again; it continues where this run stopped.",
     true,
@@ -273,6 +293,12 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
             "Ask the researcher which paper this folder is. To go on with the one valency.toml \
              names, leave off --work. To send it as a new version of the --work paper instead, \
              delete the [hub] table from valency.toml, then run the same command again.",
+            false,
+        ),
+        "paper_file_invalid" => PAPER_FLAG,
+        "main_file_unsupported" => researcher(
+            "This Hub doesn't take a chosen LaTeX main file yet. Leave off --tex and tex in \
+             valency.toml to let Hub pick the main file, or send the built PDF with --pdf.",
             false,
         ),
         "dir_invalid" => agent(

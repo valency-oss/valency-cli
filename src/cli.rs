@@ -16,6 +16,7 @@ use crate::hub::error::{ApiError, DuplicateMatch, MatchRelationship, NoticeStatu
 use crate::hub::{Hub, HubError, UploadError, WorkId};
 use crate::next::{self, Next};
 use crate::output::{errln, outln};
+use crate::paper::{Choice, PaperError};
 use crate::ui::{PromptError, Terminal};
 use crate::update::{self, UpdateError};
 use crate::valency_toml::FileError;
@@ -24,9 +25,9 @@ const MAIN_HELP: &str = "\
 Exit codes:
   0    Done.
   1    Failed. The error's code says why.
-  2    A usage error: a bad flag, a DIR that isn't a folder (dir_invalid), or a question
-       valency can't ask without a terminal (not_a_terminal, valency_toml_exists,
-       confirmation_needed).
+  2    A usage error: a bad flag, a DIR that isn't a folder (dir_invalid), a file that can't
+       be the paper (paper_file_invalid), or a question valency can't ask without a terminal
+       (not_a_terminal, valency_toml_exists, confirmation_needed).
   75   Not finished. Run the same command again; submit picks up where it stopped. At a
        terminal, valency also exits 75 after updating itself, asked before the command or
        after Hub refused this version (cli_upgrade_required).
@@ -59,13 +60,19 @@ fn init_help() -> String {
     with_rate_limit_exit(
         "Writes valency.toml, and adds its authors to your author book.\n\
          Sends the answers to Hub, which checks them before valency.toml is written.\n\
-         Without --answers, it asks the questions at a terminal. It first sends Hub the start of each\n\
-         .tex file (the first 64 KiB of up to 16 files) to draft the author list. When Hub refuses\n\
+         Without --answers, it asks the questions at a terminal. When the folder could be read more\n\
+         than one way (a LaTeX main file and a PDF at the top level, several main files, or several\n\
+         PDFs and no .tex file), it first asks which file is the paper and writes pdf or tex. It\n\
+         sends Hub the start of each .tex file (the first 64 KiB of up to 16 files), or only the\n\
+         chosen one, to draft the author list; a chosen PDF drafts none. When Hub refuses\n\
          those answers, it saves them in .valency-answers.json in this folder; init --answers on\n\
          that file removes it once valency.toml is written.\n\n\
          With --questions, writes nothing. It reads Hub's lists, your account and your author book,\n\
          and sends Hub the start of each .tex file to draft the author list. With --json, it prints\n\
-         {\"reference\": {...}, \"draft\": {...}}: everything an agent asks the researcher about.\n\
+         {\"reference\": {...}, \"draft\": {...}, \"paper\": {...}}: everything an agent asks the\n\
+         researcher about. paper has ambiguous, candidates (each {\"pdf\": path} or {\"tex\": path}),\n\
+         chosen (from --pdf or --tex, else valency.toml) and hub_reads ({\"format\", \"main_file\"}).\n\
+         Ask which file is the paper before the authors: --pdf or --tex drafts them for that file.\n\
          Without --json, it lists the same on stderr.",
         Some(
             "Exit 2: no terminal and no --answers (not_a_terminal), or valency.toml exists with no \
@@ -83,6 +90,16 @@ Hub makes an unpublished draft; you preview and publish it on Hub.
 With --dry-run, writes nothing and sends no files: it lists the files, has Hub check the answers,
 and says what submit would do. Hub reads the paper only after the upload, so a dry run can't tell
 whether Hub will find a duplicate or fail to parse it.
+
+Hub reads the paper as LaTeX when a .tex file is a LaTeX main file, picking the shortest path
+when several are. With no .tex files, it reads the folder's only PDF, when that is at the top
+level. To choose, pass --pdf FILE, which sends only that PDF, or --tex FILE, which sends the
+folder and has Hub read that main file; or set pdf or tex in valency.toml. The flag wins for
+that run. --pdf may name a PDF an ignore file lists, such as build/main.pdf, and the dry run
+says so; --tex can't, since the folder is sent as it is. The archive sent decides whether
+anything changed, so switching between --pdf and the folder asks to send a new version. Choosing
+another main file for unchanged files changes nothing on Hub. A Hub that can't take --tex stops
+the run before anything is sent (main_file_unsupported); --pdf works with any Hub.
 
 With --work WORK_ID, a folder whose valency.toml has no [hub] table, such as a fresh CI checkout,
 sends a new version of that paper, as if [hub] named it; once submit acts, it writes [hub] as
@@ -106,13 +123,17 @@ With --json, status is finalized, unchanged, failed or incomplete. Failed and in
 carry next, retry and who beside status. unchanged has linked: true when Hub already had these
 files as one of your papers and this run linked the folder to it (exit 0). With --dry-run,
 status is ready, and plan gives the action submit would take, whether it may ask a question
-first, and a message.
+first, and a message. paper gives how Hub will read it: format (pdf, latex or null), main_file,
+chosen_by (flag, valency_toml or null), applies (false when submit would send no files) and
+warnings.
 
 Exit 2: submit needs a yes, with no terminal and no --yes, or an answer to Hub's duplicate
 question (confirmation_needed). The question is the error's message. Also when the answer
 flags don't fit Hub's question (duplicate_answer_invalid), when --work names another paper
 than valency.toml's [hub] table, or [hub] holds a submission for a new paper (work_mismatch),
-or DIR isn't a folder (dir_invalid).
+when DIR isn't a folder (dir_invalid), when both --pdf and --tex are given, or when the chosen
+file isn't a file in DIR of that kind, is a symlink, is hidden or in a symlinked folder, is
+ignored for --tex, or for --tex isn't a LaTeX main file (paper_file_invalid).
 Exit 75: stopped before it finished, at the --wait limit, on Ctrl-C, or because Hub is rate
 limiting requests. Run the same command again: it asks Hub where the submission stands and
 does only what is left. At a terminal, it also exits 75 after valency updated itself; run the
@@ -195,6 +216,19 @@ pub enum Command {
         #[arg(long, conflicts_with_all = ["answers", "yes"])]
         questions: bool,
 
+        /// With --questions: draft the authors as if this PDF, by its path in DIR, is the paper
+        #[arg(
+            long,
+            value_name = "FILE",
+            requires = "questions",
+            conflicts_with = "tex"
+        )]
+        pdf: Option<String>,
+
+        /// With --questions: draft the authors from this LaTeX main file, by its path in DIR
+        #[arg(long, value_name = "FILE", requires = "questions")]
+        tex: Option<String>,
+
         /// The paper's folder; defaults to this one. Runs as if started in DIR, except that
         /// --answers FILE still resolves from the folder you run valency in
         #[arg(value_name = "DIR")]
@@ -248,6 +282,16 @@ pub enum Command {
         /// With request-work, which entry of the matched paper's byline you are (its position)
         #[arg(long, value_name = "N", requires = "answer_duplicate")]
         duplicate_author: Option<i64>,
+
+        /// The paper is this PDF, by its path in DIR: send only it, even when a .gitignore or
+        /// .hubignore lists it, as with build/main.pdf. Overrides pdf and tex in valency.toml
+        #[arg(long, value_name = "FILE", conflicts_with = "tex")]
+        pdf: Option<String>,
+
+        /// The paper is LaTeX, with this main file, by its path in DIR: send the folder, and have
+        /// Hub read this file. Overrides pdf and tex in valency.toml
+        #[arg(long, value_name = "FILE")]
+        tex: Option<String>,
 
         /// The paper's folder; defaults to this one. Runs as if started in DIR
         #[arg(value_name = "DIR")]
@@ -483,6 +527,11 @@ pub enum CliError {
         path: PathBuf,
         source: io::Error,
     },
+    Paper(PaperError),
+    /// Hub predates `main_file`: it would pick the LaTeX main file itself.
+    MainFileUnsupported {
+        tex: String,
+    },
 }
 
 impl From<PromptError> for CliError {
@@ -549,6 +598,8 @@ impl CliError {
             CliError::Prompt(PromptError::Io(_)) => "prompt_failed",
             CliError::Update(err) => err.code(),
             CliError::SkillInstall { .. } => "skill_install_failed",
+            CliError::Paper(_) => "paper_file_invalid",
+            CliError::MainFileUnsupported { .. } => "main_file_unsupported",
         }
     }
 
@@ -564,6 +615,11 @@ impl CliError {
             CliError::DuplicateAnswer { asked: None, .. } => next::DUPLICATE_FLAGS,
             CliError::Answers(err) if err.is_attestation() => next::ATTEST,
             CliError::Pack(PackError::ChangedWhilePacked { .. }) => next::FILE_CHANGED,
+            CliError::Paper(err) => match err.by {
+                crate::paper::By::Flag => next::PAPER_FLAG,
+                crate::paper::By::ValencyToml => next::PAPER_TOML,
+                crate::paper::By::Answers => next::PAPER_ANSWERS,
+            },
             _ => next::for_code(self.code(), None),
         }
     }
@@ -730,6 +786,12 @@ impl fmt::Display for CliError {
                 "Couldn't install the skill in {} (skill_install_failed): {source}",
                 path.display()
             ),
+            CliError::Paper(err) => err.fmt(f),
+            CliError::MainFileUnsupported { tex } => write!(
+                f,
+                "This Hub can't take {tex} as the LaTeX main file (main_file_unsupported), so \
+                 nothing was sent. It would pick the main file itself."
+            ),
         }
     }
 }
@@ -776,20 +838,27 @@ async fn command(mut cli: Cli) -> Exit {
     }
     let result = match cli.command {
         Command::Init {
-            questions: true, ..
-        } => questions(cli.json).await,
+            questions: true,
+            pdf,
+            tex,
+            ..
+        } => questions(cli.json, paper_flag(pdf, tex)).await,
         Command::Init {
             answers, yes, dir, ..
         } => init(answers, yes, dir, cli.json).await,
         Command::Submit {
             dry_run: true,
             work,
+            pdf,
+            tex,
             ..
         } => {
             let work = work.map(WorkId);
+            let paper = paper_flag(pdf, tex);
             let dry_run = match Hub::from_env() {
                 Ok(hub) => {
-                    commands::submit::dry_run::dry_run(&hub, Path::new("."), cli.json, work).await
+                    commands::submit::dry_run::dry_run(&hub, Path::new("."), cli.json, work, paper)
+                        .await
                 }
                 Err(err) => Err(err),
             };
@@ -806,8 +875,11 @@ async fn command(mut cli: Cli) -> Exit {
             duplicate_work,
             duplicate_note,
             duplicate_author,
+            pdf,
+            tex,
             ..
         } => {
+            let paper = paper_flag(pdf, tex);
             let deadline = wait.and_then(|wait| tokio::time::Instant::now().checked_add(wait));
             let ui = Terminal::new(yes);
             let submitted = match Hub::from_env() {
@@ -831,8 +903,11 @@ async fn command(mut cli: Cli) -> Exit {
                         &ui,
                         interrupt,
                         deadline,
-                        work,
-                        duplicate,
+                        commands::submit::SubmitOptions {
+                            work,
+                            duplicate,
+                            paper,
+                        },
                     )
                     .await
                 }
@@ -872,6 +947,10 @@ async fn command(mut cli: Cli) -> Exit {
     }
 }
 
+fn paper_flag(pdf: Option<String>, tex: Option<String>) -> Option<Choice> {
+    pdf.map(Choice::Pdf).or(tex.map(Choice::Tex))
+}
+
 async fn init(
     answers: Option<PathBuf>,
     yes: bool,
@@ -895,9 +974,9 @@ async fn init(
     commands::init::init(&hub, root, &ui, book, ready, json, Some(&install_skill)).await
 }
 
-async fn questions(json: bool) -> Result<(), CliError> {
+async fn questions(json: bool, paper: Option<Choice>) -> Result<(), CliError> {
     let hub = Hub::from_env()?;
-    commands::questions::questions(&hub, Path::new("."), AuthorsBook::open(), json).await
+    commands::questions::questions(&hub, Path::new("."), AuthorsBook::open(), json, paper).await
 }
 
 async fn report(err: &CliError, json: bool, yes: bool) -> Exit {

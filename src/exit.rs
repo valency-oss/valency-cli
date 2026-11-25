@@ -48,11 +48,13 @@ impl From<&CliError> for Exit {
             | CliError::Answers(_)
             | CliError::Prompt(_)
             | CliError::Update(_)
-            | CliError::SkillInstall { .. } => Exit::Error,
+            | CliError::SkillInstall { .. }
+            | CliError::MainFileUnsupported { .. } => Exit::Error,
             CliError::NotATerminal
             | CliError::ValencyTomlExists
             | CliError::WorkMismatch { .. }
-            | CliError::DirInvalid { .. } => Exit::Usage,
+            | CliError::DirInvalid { .. }
+            | CliError::Paper(_) => Exit::Usage,
         }
     }
 }

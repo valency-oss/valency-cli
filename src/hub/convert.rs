@@ -169,8 +169,20 @@ pub(super) fn finalize(answers: &Answers) -> Result<wire::FinalizeV1, HubError> 
     })
 }
 
-pub(super) fn create(archive: &Packed, target: Option<WorkId>) -> wire::CreateSubmissionV1 {
+pub(super) fn create(
+    archive: &Packed,
+    target: Option<WorkId>,
+    paper: Option<&Choice>,
+) -> wire::CreateSubmissionV1 {
     wire::CreateSubmissionV1 {
+        declared_format: paper.map(|paper| match paper {
+            Choice::Pdf(_) => wire::CreateSubmissionV1DeclaredFormat::Pdf,
+            Choice::Tex(_) => wire::CreateSubmissionV1DeclaredFormat::Latex,
+        }),
+        main_file: match paper {
+            Some(Choice::Tex(tex)) => Some(tex.clone()),
+            _ => None,
+        },
         file: wire::FileV1 {
             size: NonZeroU64::new(archive.bytes.len() as u64)
                 .expect("a gzip stream is never empty"),
@@ -186,9 +198,6 @@ pub(super) fn create(archive: &Packed, target: Option<WorkId>) -> wire::CreateSu
                 .collect(),
         },
         target: target.map(|w| w.0),
-        // Optional; Hub picks the format and the LaTeX root itself when they are left out.
-        declared_format: None,
-        main_file: None,
     }
 }
 

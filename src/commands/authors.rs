@@ -9,9 +9,10 @@ use crate::archive::{self, Limits};
 use crate::authors_book::{AuthorsBook, BookEntry, person_key};
 use crate::cli::CliError;
 use crate::hub::{AuthorDraft, DraftAuthor, HubApi, Organization, TexHead, User};
+use crate::paper::{self, Choice};
 
 const HUB_MAX_TEX_HEADS: usize = 16;
-const HUB_TEX_HEAD_BYTES: u64 = 65_536;
+const HUB_TEX_HEAD_BYTES: u64 = paper::HEAD_BYTES;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Draft {
@@ -26,6 +27,8 @@ pub enum Source {
     MainFile(String),
     TexWithoutRoot,
     NoTex,
+    /// The researcher chose this PDF as the paper.
+    Pdf(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,8 +64,17 @@ pub async fn draft(
     root: &Path,
     user: &User,
     book: &[BookEntry],
+    paper: Option<&Choice>,
 ) -> Result<Draft, CliError> {
-    let tex = tex_heads(root)?;
+    let tex = match paper {
+        Some(Choice::Pdf(pdf)) => {
+            let mut draft = merge(None, user, book);
+            draft.source = Source::Pdf(pdf.clone());
+            return Ok(draft);
+        }
+        Some(Choice::Tex(main)) => tex_heads(root, Some(main))?,
+        None => tex_heads(root, None)?,
+    };
     let from_hub = if tex.is_empty() {
         None
     } else {
@@ -72,14 +84,16 @@ pub async fn draft(
 }
 
 /// Hub reads at most 16 heads, so files that start a document go first: a thesis with many
-/// chapter files still sends the one that holds the byline.
-fn tex_heads(root: &Path) -> Result<Vec<TexHead>, CliError> {
+/// chapter files still sends the one that holds the byline. `only` sends just the main file the
+/// researcher chose, so Hub reads its byline and no other.
+fn tex_heads(root: &Path, only: Option<&str>) -> Result<Vec<TexHead>, CliError> {
     let listing = archive::list(root, Limits::HUB)?;
     let mut tex = listing
         .files()
-        .filter(|(_, rel)| {
+        .filter(|(name, rel)| {
             rel.extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("tex"))
+                && only.is_none_or(|only| only == *name)
         })
         .map(|(name, rel)| {
             let mut bytes = Vec::new();
@@ -342,6 +356,9 @@ pub fn found_line(draft: &Draft) -> String {
                            starts with you."
             .to_owned(),
         Source::NoTex => "No .tex files here, so the author list starts with you.".to_owned(),
+        Source::Pdf(pdf) => {
+            format!("The paper is {pdf}, a PDF, so the author list starts with you.")
+        }
     }
 }
 
@@ -410,7 +427,7 @@ pub fn listing(draft: &Draft, organizations: &[Organization]) -> String {
 pub fn draft_json(draft: &Draft) -> serde_json::Value {
     let main_file = match &draft.source {
         Source::MainFile(main) => Some(main.as_str()),
-        Source::TexWithoutRoot | Source::NoTex => None,
+        Source::TexWithoutRoot | Source::NoTex | Source::Pdf(_) => None,
     };
     json!({
         "main_file": main_file,
@@ -612,7 +629,7 @@ mod tests {
             authors: vec![],
         })]);
 
-        draft(&hub, dir.path(), &ada(), &[]).await.unwrap();
+        draft(&hub, dir.path(), &ada(), &[], None).await.unwrap();
 
         let [Call::DraftAuthors(tex)] = &hub.calls()[..] else {
             panic!("{:?}", hub.calls());
@@ -818,7 +835,7 @@ mod tests {
             authors: vec![],
         })]);
 
-        draft(&hub, dir.path(), &ada(), &[]).await.unwrap();
+        draft(&hub, dir.path(), &ada(), &[], None).await.unwrap();
 
         let [Call::DraftAuthors(tex)] = &hub.calls()[..] else {
             panic!("{:?}", hub.calls());
@@ -831,7 +848,9 @@ mod tests {
         let pdf_only = tempfile::tempdir().unwrap();
         fs::write(pdf_only.path().join("paper.pdf"), "%PDF").unwrap();
         let hub = FakeHub::default();
-        let draft = draft(&hub, pdf_only.path(), &ada(), &[]).await.unwrap();
+        let draft = draft(&hub, pdf_only.path(), &ada(), &[], None)
+            .await
+            .unwrap();
         assert_eq!(draft.source, Source::NoTex);
         assert!(hub.calls().is_empty());
     }

@@ -12,7 +12,9 @@ fn folder() -> TempDir {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
     fs::write(root.join(".gitignore"), "build/\n").unwrap();
-    fs::write(root.join("main.tex"), "x".repeat(1500)).unwrap();
+    let root_tex = "\\documentclass{article}\\begin{document}";
+    let padding = "x".repeat(1500 - root_tex.len());
+    fs::write(root.join("main.tex"), format!("{root_tex}{padding}")).unwrap();
     fs::create_dir(root.join("build")).unwrap();
     fs::write(root.join("build/main.pdf"), "pdf").unwrap();
     let answers = &EXAMPLE[..EXAMPLE.find("[hub]").unwrap()];
@@ -93,6 +95,7 @@ async fn lists_the_files_then_says_what_submit_would_do_when_hub_accepts() {
     assert_eq!(
         lines[7..],
         [
+            "Hub will read this as LaTeX (main.tex).",
             "Hub accepts the answers.",
             "Would submit this folder as a new paper.",
             LIMIT
@@ -282,6 +285,7 @@ async fn hubs_refusal_is_printed_per_field_and_exits_1() {
     assert_eq!(
         lines[7..],
         [
+            "Hub will read this as LaTeX (main.tex).",
             "Some answers need fixing (answers_invalid).",
             "  authors[1].email: Co-authors need an email (missing).",
             "Ask the researcher for the email of each co-author errors[].path names, add them \
@@ -380,4 +384,170 @@ async fn a_non_utf8_file_name_fails_with_its_code() {
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(body["error"]["code"], "path_not_utf8");
     assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn it_says_how_hub_will_read_the_paper_and_warns_of_a_built_pdf_beside_it() {
+    let dir = folder();
+    fs::write(dir.path().join("main.pdf"), "%PDF").unwrap();
+    let server = hub(204, None).await;
+
+    let out = dry_run_with(&dir, &server, &["--json"]);
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let warning = "main.pdf goes to Hub as a file beside main.tex, which Hub reads as the paper. \
+                   To confirm the LaTeX is the paper, pass --tex main.tex. To leave main.pdf \
+                   out, add it to .hubignore; to send only the PDF, pass --pdf main.pdf.";
+    assert_eq!(
+        body["paper"],
+        json!({
+            "format": "latex",
+            "main_file": "main.tex",
+            "chosen_by": null,
+            "applies": true,
+            "warnings": [warning],
+            "message": format!("Hub will read this as LaTeX (main.tex).\n{warning}"),
+        })
+    );
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains("Hub will read this as LaTeX (main.tex).\nmain.pdf goes to Hub"),
+        "{stderr}"
+    );
+}
+
+#[tokio::test]
+async fn pdf_lists_only_that_pdf_and_says_hub_reads_it() {
+    let dir = folder();
+    fs::create_dir(dir.path().join("out")).unwrap();
+    fs::write(dir.path().join("out/paper.pdf"), "%PDF").unwrap();
+    let server = hub(204, None).await;
+
+    let out = dry_run_with(&dir, &server, &["--json", "--pdf", "out/paper.pdf"]);
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["paper"]["format"], "pdf");
+    assert_eq!(body["paper"]["main_file"], "out/paper.pdf");
+    assert_eq!(body["paper"]["chosen_by"], "flag");
+    assert_eq!(body["paper"]["warnings"], json!([]));
+    let files: Vec<_> = body["archive"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(files, ["paper.pdf"]);
+    assert!(
+        body["archive"]["skipped"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({ "path": "main.tex", "reason": "not the PDF chosen as the paper" })),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn tex_in_valency_toml_is_honoured_and_a_bad_one_is_a_usage_error() {
+    let dir = folder();
+    let toml = dir.path().join("valency.toml");
+    let text = fs::read_to_string(&toml).unwrap();
+    fs::write(
+        &toml,
+        text.replacen(
+            "schema_version = 1\n",
+            "schema_version = 1\ntex = \"main.tex\"\n",
+            1,
+        ),
+    )
+    .unwrap();
+    let server = hub(204, None).await;
+
+    let out = dry_run_with(&dir, &server, &["--json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["paper"]["chosen_by"], "valency_toml");
+    assert_eq!(body["paper"]["main_file"], "main.tex");
+
+    let out = dry_run_with(&dir, &server, &["--json", "--tex", "missing.tex"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["error"]["code"], "paper_file_invalid");
+    assert_eq!(body["error"]["who"], "researcher");
+}
+
+#[tokio::test]
+async fn pdf_and_tex_together_are_a_usage_error() {
+    let dir = folder();
+    let server = hub(204, None).await;
+
+    let out = dry_run_with(&dir, &server, &["--pdf", "a.pdf", "--tex", "main.tex"]);
+
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_choice_that_wont_be_sent_says_so() {
+    let dir = folder();
+    let server = hub(204, None).await;
+    let first: Value =
+        serde_json::from_slice(&dry_run_with(&dir, &server, &["--json"]).stdout).unwrap();
+    assert_eq!(first["paper"]["applies"], true);
+    let toml = dir.path().join("valency.toml");
+    let answers = fs::read_to_string(&toml).unwrap();
+    fs::write(&toml, format!("{answers}[hub]\nwork = \"{WORK}\"\n")).unwrap();
+    let contract: Value =
+        serde_json::from_str(include_str!("../contract/cli_v1.openapi.json")).unwrap();
+    let mut work = contract["components"]["schemas"]["WorkV1"]["examples"][0].clone();
+    work["id"] = WORK.into();
+    work["raw_sha256"] = first["archive"]["sha256"].clone();
+    Mock::given(method("GET"))
+        .and(path(format!("/api/cli/v1/works/{WORK}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(work))
+        .mount(&server)
+        .await;
+
+    let out = dry_run_with(&dir, &server, &["--json", "--tex", "main.tex"]);
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["plan"]["action"], "unchanged");
+    assert_eq!(body["paper"]["applies"], false);
+    let not_sent = "This run sends no files, so how Hub reads them applies only to a new upload; \
+                    Hub keeps how it read the files it already has.";
+    assert!(
+        body["paper"]["message"]
+            .as_str()
+            .unwrap()
+            .ends_with(not_sent),
+        "{body}"
+    );
+    assert!(String::from_utf8(out.stderr).unwrap().contains(not_sent));
+}
+
+#[tokio::test]
+async fn pdf_can_name_a_built_pdf_an_ignore_file_lists_and_says_so() {
+    let dir = folder();
+    let server = hub(204, None).await;
+
+    let out = dry_run_with(&dir, &server, &["--json", "--pdf", "build/main.pdf"]);
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let files: Vec<_> = body["archive"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(files, ["main.pdf"]);
+    assert_eq!(
+        body["paper"]["warnings"],
+        json!([
+            "build/main.pdf is sent although a .gitignore or .hubignore lists it: naming it with \
+             --pdf or pdf chooses it."
+        ])
+    );
 }
