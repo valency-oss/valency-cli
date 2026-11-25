@@ -12,7 +12,7 @@ use crate::authors_book::AuthorsBook;
 use crate::commands;
 use crate::commands::init::{AnswersError, AnswersSource};
 use crate::exit::Exit;
-use crate::hub::error::{ApiError, coded};
+use crate::hub::error::{ApiError, DuplicateMatch, MatchRelationship, NoticeStatus, coded};
 use crate::hub::{Hub, HubError, UploadError, WorkId};
 use crate::next::{self, Next};
 use crate::output::{errln, outln};
@@ -276,9 +276,40 @@ pub enum SkillCommand {
 }
 
 /// What a `finalize_refused` for `integrity_response_required` means, in place of Hub's
-/// "Answer it on Hub, then finalize again", which reads as "run the command again".
-const INTEGRITY_QUESTION: &str = "Hub thinks this paper may duplicate a paper already on Hub, \
-                                  and asks you about it before it finalizes (finalize_refused).";
+/// "Answer it on Hub, then finalize again", which reads as "run the command again". It names the
+/// paper when Hub does.
+fn integrity_question(err: &ApiError) -> String {
+    let paper = match &err.duplicate {
+        Some(DuplicateMatch {
+            relationship,
+            work: Some((_, title)),
+            work_version,
+            ..
+        }) => {
+            let version = match work_version {
+                Some(n) => format!("version {n}"),
+                None => "an unpublished draft".to_owned(),
+            };
+            if *relationship == MatchRelationship::OwnWork {
+                format!("your paper \"{title}\" ({version})")
+            } else {
+                format!("\"{title}\" ({version}), a paper already on Hub")
+            }
+        }
+        _ => "a paper already on Hub".to_owned(),
+    };
+    if err.notice_status == Some(NoticeStatus::WorkRequested) {
+        // Hub's own words say whose request holds it and whether changing the answer helps.
+        return format!(
+            "Hub thinks this paper may duplicate {paper}. {}",
+            coded(&err.message, "finalize_refused")
+        );
+    }
+    format!(
+        "Hub thinks this paper may duplicate {paper}, and asks you about it before it finalizes \
+         (finalize_refused)."
+    )
+}
 
 #[derive(Debug)]
 pub enum CliError {
@@ -396,9 +427,11 @@ impl CliError {
     pub(crate) fn next(&self) -> Next {
         match self {
             CliError::Hub(err) => err.next(),
-            CliError::FinalizeRefused { err, .. } => {
-                next::for_finalize_refused(err.reason.as_deref())
-            }
+            CliError::FinalizeRefused { err, .. } => next::for_finalize_refused(
+                err.reason.as_deref(),
+                err.notice_status,
+                err.duplicate.is_some(),
+            ),
             CliError::Answers(err) if err.is_attestation() => next::ATTEST,
             CliError::Pack(PackError::ChangedWhilePacked { .. }) => next::FILE_CHANGED,
             _ => next::for_code(self.code(), None),
@@ -412,7 +445,7 @@ impl CliError {
                 let mut error = err.body.as_object().cloned().unwrap_or_default();
                 error.insert("review_url".into(), review_url.as_str().into());
                 if err.reason.as_deref() == Some(next::INTEGRITY_RESPONSE_REQUIRED) {
-                    error.insert("message".into(), INTEGRITY_QUESTION.into());
+                    error.insert("message".into(), integrity_question(err).into());
                 }
                 self.next().add_to(&mut error);
                 return serde_json::json!({ "error": error });
@@ -462,9 +495,14 @@ impl fmt::Display for CliError {
                 if err.reason.as_deref() == Some(next::INTEGRITY_RESPONSE_REQUIRED) {
                     write!(
                         f,
-                        "{INTEGRITY_QUESTION}\n  reason: {}\nThe submission: {review_url}",
+                        "{}\n  reason: {}\nThe submission: {review_url}",
+                        integrity_question(err),
                         next::INTEGRITY_RESPONSE_REQUIRED
-                    )
+                    )?;
+                    match err.duplicate.as_ref().and_then(|m| m.work_url.as_ref()) {
+                        Some(url) => write!(f, "\nThe matching paper: {url}"),
+                        None => Ok(()),
+                    }
                 } else {
                     write!(
                         f,
@@ -711,6 +749,165 @@ mod tests {
         }
     }
 
+    /// A refusal from a Hub whose review page saves the answer: it says how the question stands
+    /// and, when it can, which paper it is about.
+    fn question(status: &str, matched: Option<serde_json::Value>) -> CliError {
+        let mut error = serde_json::json!({
+            "code": "finalize_refused",
+            "message": "Hub has a question about this submission. Answer it on Hub, then finalize again.",
+            "reason": "integrity_response_required",
+            "notice_status": status,
+        });
+        if let Some(matched) = matched {
+            error["match"] = matched;
+        }
+        let err = match crate::hub::fake::api_error_body(422, serde_json::json!({ "error": error }))
+        {
+            HubError::Api(err) => err,
+            other => panic!("{other:?}"),
+        };
+        CliError::FinalizeRefused {
+            err,
+            review_url: "https://hub.valency.io/submit/s".into(),
+        }
+    }
+
+    fn matched(relationship: &str, version: Option<i64>, url: Option<&str>) -> serde_json::Value {
+        serde_json::json!({
+            "relationship": relationship,
+            "work": {
+                "id": "173efc33-fd58-47ab-9224-365de04c08fc",
+                "title": "Seasonal drift of freshwater lenses",
+                "state": if version.is_some() { "PUBLISHED" } else { "UNPUBLISHED" },
+                "valency_identifier": version.map(|_| "W_7h3pd2qa"),
+                "version_number": version,
+                "url": url,
+            },
+        })
+    }
+
+    #[test]
+    fn a_question_from_a_hub_that_saves_answers_names_the_paper_and_sends_the_researcher_back() {
+        let err = question(
+            "unanswered",
+            Some(matched(
+                "own_work",
+                Some(2),
+                Some("https://hub.valency.io/works/W_7h3pd2qa"),
+            )),
+        );
+        assert_eq!(
+            err.to_string(),
+            "Hub thinks this paper may duplicate your paper \"Seasonal drift of freshwater \
+             lenses\" (version 2), and asks you about it before it finalizes (finalize_refused).\n  \
+             reason: integrity_response_required\nThe submission: \
+             https://hub.valency.io/submit/s\nThe matching paper: \
+             https://hub.valency.io/works/W_7h3pd2qa"
+        );
+        assert_eq!(
+            err.next().step,
+            "Open the submission on Hub and answer its question about the matching paper. Then finish whatever the page marks as needed and finalize there, or leave that to this command if Hub saved the answer without finalizing. Either way, run the same command again: it finishes with valency.toml's answers, asking first (--yes agrees), or links this folder to the paper. If it's that paper, ask Valency for it there instead and wait for their reply."
+        );
+        let json = err.json();
+        let error = &json["error"];
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("Hub thinks this paper may duplicate your paper \"Seasonal drift")
+        );
+        assert_eq!(error["notice_status"], "unanswered");
+        assert_eq!(error["match"]["relationship"], "own_work");
+        assert_eq!(error["match"]["work"]["version_number"], 2);
+        assert_eq!(
+            error["match"]["work"]["url"],
+            "https://hub.valency.io/works/W_7h3pd2qa"
+        );
+        assert_eq!(error["review_url"], "https://hub.valency.io/submit/s");
+        assert_eq!(
+            (&error["who"], &error["retry"]),
+            (&"researcher".into(), &false.into())
+        );
+    }
+
+    #[test]
+    fn a_question_about_someone_elses_draft_names_it_without_a_version_or_a_link() {
+        let err = question("unanswered", Some(matched("other_work", None, None)));
+        let text = err.to_string();
+        assert!(
+            text.starts_with(
+                "Hub thinks this paper may duplicate \"Seasonal drift of freshwater lenses\" (an \
+                 unpublished draft), a paper already on Hub,"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("The matching paper"), "{text}");
+    }
+
+    #[test]
+    fn a_matched_title_prints_on_one_line_without_control_characters() {
+        let mut work = matched("other_work", Some(1), None);
+        work["work"]["title"] = "Seasonal drift\n\u{1b}[31mof lenses".into();
+        let text = question("unanswered", Some(work)).to_string();
+        assert!(
+            text.starts_with(
+                "Hub thinks this paper may duplicate \"Seasonal drift [31mof lenses\""
+            ),
+            "{text}"
+        );
+        assert!(!text.contains('\u{1b}'), "{text}");
+        let mut work = matched("other_work", Some(1), None);
+        work["work"]["title"] = "Seasonal \u{202E}drift\u{2066} of lenses".into();
+        let text = question("unanswered", Some(work)).to_string();
+        assert!(text.contains("\"Seasonal drift of lenses\""), "{text}");
+    }
+
+    #[test]
+    fn a_question_waiting_on_a_request_says_to_wait_or_change_the_answer() {
+        let mut body = matched("own_work", Some(1), None);
+        body["relationship"] = "own_work".into();
+        let own = question("work_requested", Some(body));
+        if let CliError::FinalizeRefused { err, .. } = &own {
+            assert!(err.duplicate.is_some());
+        }
+        assert_eq!(
+            own.next().step,
+            "You asked Valency for the matching paper, so Hub won't finalize this one as a separate paper. Wait for their reply, or change your answer on Hub, at the submission's link. Either way, run the same command again afterwards; it finishes the submission or links this folder to the paper."
+        );
+
+        // A replacement held by its original's request: Hub names no work, and there is no
+        // answer here to change.
+        let held = question("work_requested", None);
+        assert_eq!(
+            held.next().step,
+            "A request to Valency for the matching paper holds this submission. Wait for their \
+             reply, then run the same command again."
+        );
+        assert!(
+            held.to_string().starts_with(
+                "Hub thinks this paper may duplicate a paper already on Hub. Hub has a question"
+            ),
+            "{held}"
+        );
+        assert_eq!(held.next().who, next::Who::Researcher);
+    }
+
+    #[test]
+    fn an_older_hub_or_an_unknown_status_keeps_finalizing_on_hub() {
+        let older = CliError::FinalizeRefused {
+            err: refusal(Some("integrity_response_required")),
+            review_url: "u".into(),
+        };
+        let unknown = question("asked_twice", None);
+        for err in [older, unknown] {
+            assert!(
+                err.next().step.contains("then finalize there"),
+                "{}",
+                err.next().step
+            );
+        }
+    }
+
     #[test]
     fn an_integrity_refusal_says_where_the_question_is_and_links_it() {
         let url = "https://hub.valency.io/submit/7c1e2f4a-3b5d-4e6f-8a9b-0c1d2e3f4a5b";
@@ -729,7 +926,11 @@ mod tests {
         let json = err.json();
         let error = &json["error"];
         assert_eq!(error["code"], "finalize_refused");
-        assert_eq!(error["message"], INTEGRITY_QUESTION);
+        assert_eq!(
+            error["message"],
+            "Hub thinks this paper may duplicate a paper already on Hub, and asks you about it \
+             before it finalizes (finalize_refused)."
+        );
         assert_eq!(error["reason"], "integrity_response_required");
         assert_eq!(error["review_url"], url);
         assert_eq!(error["who"], "researcher");
@@ -738,7 +939,7 @@ mod tests {
             error["next"]
                 .as_str()
                 .unwrap()
-                .contains("\"Before you finalize\""),
+                .contains("answer its question about the matching paper"),
             "{error}"
         );
         assert_eq!(Exit::from(&err), Exit::Error);

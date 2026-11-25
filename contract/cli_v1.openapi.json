@@ -542,8 +542,38 @@
           }
         ],
         "properties": {
+          "declared_format": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pdf",
+                  "latex"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How Hub must read the paper. The submission fails with\n`declared_format_mismatch` when Hub reads it another way.",
+            "title": "Declared Format"
+          },
           "file": {
             "$ref": "#/components/schemas/FileV1"
+          },
+          "main_file": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The LaTeX root, as a manifest path ending in `.tex`. Hub reads this\nfile as the paper and does not pick a root itself; when the file lacks\n`\\documentclass` or `\\begin{document}`, the submission fails with\n`latex_no_root`. Needs `declared_format` `latex` or none.",
+            "title": "Main File"
           },
           "target": {
             "anyOf": [
@@ -805,15 +835,21 @@
         "description": "`code` is stable and is what a client branches on. Codes are added over\ntime, so a client treats one it doesn't know as a plain failure and shows\n`message`. Some codes carry one of the other fields.",
         "examples": [
           {
-            "code": "answers_invalid",
-            "errors": [
-              {
-                "code": "missing",
-                "message": "Co-authors need an email.",
-                "path": "authors[1].email"
+            "code": "finalize_refused",
+            "match": {
+              "relationship": "own_work",
+              "work": {
+                "id": "0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d",
+                "state": "PUBLISHED",
+                "title": "Ocean heat uptake since 2005",
+                "url": "https://hub.valency.io/works/0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d/manage",
+                "valency_identifier": "W_4k9d2m7p",
+                "version_number": 1
               }
-            ],
-            "message": "Some answers need fixing. Each error names the field."
+            },
+            "message": "Hub has a question about this submission. Answer it on Hub, then finalize again.",
+            "notice_status": "unanswered",
+            "reason": "integrity_response_required"
           }
         ],
         "properties": {
@@ -845,7 +881,7 @@
                 "type": "null"
               }
             ],
-            "description": "`request_invalid`, `answers_invalid` and `metadata_invalid`: every problem found.\n`identifier_on_valency`: the `related` entry Hub refused.",
+            "description": "`request_invalid`, `answers_invalid` and `metadata_invalid`: every problem found.\n`identifier_on_valency`: the `related` entry Hub refused. `author_unnamed`: the\nauthor with no name, as `authors[i]`.",
             "title": "Errors"
           },
           "match": {
@@ -857,7 +893,7 @@
                 "type": "null"
               }
             ],
-            "description": "`duplicate_file`: what the archive matched on Hub."
+            "description": "`duplicate_file`: what the archive matched on Hub. `finalize_refused` with\nreason `integrity_response_required`: the work the question is about, when\nthe submission's own question names it."
           },
           "max_bytes": {
             "anyOf": [
@@ -886,6 +922,22 @@
             ],
             "description": "`cli_upgrade_required`: the oldest CLI Hub serves.",
             "title": "Min Version"
+          },
+          "notice_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unanswered",
+                  "work_requested"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`finalize_refused` with reason `integrity_response_required`: the question\nhas no answer yet (`unanswered`), or a request to Valency staff for the\nmatched work holds finalize (`work_requested`): this submission's own answer,\nor, for a replacement upload, the request its original made. An answer saved\non the submission's review page counts at the next finalize.",
+            "title": "Notice Status"
           },
           "paths": {
             "anyOf": [
@@ -1260,7 +1312,7 @@
         "type": "object"
       },
       "IntegrityMatchV1": {
-        "description": "What `duplicate_file` matched. `submission` is set for\n`own_submission`; `work` for the other three.",
+        "description": "What `duplicate_file` matched, or what the question a\n`finalize_refused` names (`integrity_response_required`) is about.\n`submission` is set for `own_submission`; `work` for the other three. A\nquestion is always about a work: `own_work` or `other_work`.",
         "examples": [
           {
             "relationship": "own_work",
@@ -1268,6 +1320,7 @@
               "id": "0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d",
               "state": "PUBLISHED",
               "title": "Ocean heat uptake since 2005",
+              "url": "https://hub.valency.io/works/0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d/manage",
               "valency_identifier": "W_4k9d2m7p",
               "version_number": 1
             }
@@ -1551,6 +1604,7 @@
             "id": "0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d",
             "state": "PUBLISHED",
             "title": "Ocean heat uptake since 2005",
+            "url": "https://hub.valency.io/works/0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d/manage",
             "valency_identifier": "W_4k9d2m7p",
             "version_number": 1
           }
@@ -1573,6 +1627,18 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where to open the matched version on Hub: the manage page for the\ncaller's own work or an unpublished version, else the page of that\npublished or retracted version (`W_…_vN`).",
+            "title": "Url"
           },
           "valency_identifier": {
             "anyOf": [
@@ -1703,7 +1769,7 @@
         ],
         "properties": {
           "authors_read_only": {
-            "description": "True for a new version: it keeps the previous version's authors, and a PATCH leaves\nthem unchanged.",
+            "description": "True for a new version whose authors Hub copies from the previous version: a PATCH\nleaves them unchanged. False for a first submission. Also false for a new version\nwhose author list is in review: each row that continues an author from the previous\nversion comes with that author's `author_key`, and a PATCH saves the list.",
             "title": "Authors Read Only",
             "type": "boolean"
           },
@@ -2089,7 +2155,7 @@
                 "type": "null"
               }
             ],
-            "description": "The name as printed on the paper. Defaults to \"given family\". On a row Hub\nalready holds, changing it without changing the name parts clears them: they're\ntaken to be the old name's.",
+            "description": "The name as printed on the paper. Defaults to \"given family\". A save keeps the\nname parts sent with it.",
             "title": "Appears As"
           },
           "author_key": {
@@ -3048,7 +3114,7 @@
     },
     "/api/cli/v1/submissions": {
       "post": {
-        "description": "Hub checks the manifest with ingest's archive limits, then authorizes\none upload of exactly these bytes. 422 `archive_unsafe` carries `paths`\nand `reason` (`too_many_files`, `file_too_large`, `total_too_large`,\n`path_unsafe` or `duplicate_path`); 409 `duplicate_file` carries `match`, an\n`IntegrityMatchV1`; 413 `archive_too_large` carries `max_bytes`. 429\n`submission_cap_reached` carries `cap`, the most submissions an account\nmay create in 24 hours, and Retry-After.",
+        "description": "Hub checks the manifest with ingest's archive limits, then authorizes\none upload of exactly these bytes. 422 `archive_unsafe` carries `paths`\nand `reason` (`too_many_files`, `file_too_large`, `total_too_large`,\n`path_unsafe` or `duplicate_path`); 409 `duplicate_file` carries `match`, an\n`IntegrityMatchV1`; 413 `archive_too_large` carries `max_bytes`. 429\n`submission_cap_reached` carries `cap`, the most submissions an account\nmay create in 24 hours, and Retry-After. A `main_file` that isn't a `.tex`\npath in the manifest, or comes with `declared_format` `pdf`, is 422\n`request_invalid` naming `main_file`.",
         "operationId": "create_submission_api_cli_v1_submissions_post",
         "requestBody": {
           "content": {

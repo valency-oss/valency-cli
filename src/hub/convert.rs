@@ -186,6 +186,9 @@ pub(super) fn create(archive: &Packed, target: Option<WorkId>) -> wire::CreateSu
                 .collect(),
         },
         target: target.map(|w| w.0),
+        // Optional; Hub picks the format and the LaTeX root itself when they are left out.
+        declared_format: None,
+        main_file: None,
     }
 }
 
