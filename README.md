@@ -115,6 +115,10 @@ valency skill                    # prints the skill, for an agent that hasn't in
 Then ask your agent to "submit this paper to Valency". Running `valency skill install` again
 replaces the skill with the one for your CLI's version.
 
+When Hub thinks the paper may duplicate one already on Hub, the agent shows you the matching
+paper and asks whether this is a new version of it, a different paper, or that paper. It then
+answers for you with `--answer-duplicate`. You can also answer on Hub, at the link it gives you.
+
 ## Automation and CI
 
 `valency` runs without a terminal, so a CI job or a script can submit the paper. Publishing still
@@ -136,6 +140,15 @@ happens on Hub: the run ends with a draft waiting for the researcher's approval,
   error's `who` is `researcher`.
 - **Submit** with `valency submit --yes --json --wait 10m`. `--yes` answers submit's question,
   and `--json` prints one result object.
+- **Hub's duplicate question.** When Hub thinks the paper may duplicate one already on Hub,
+  `submit` exits 2 with `confirmation_needed`, `reason` `integrity_response_required`, and the
+  paper Hub matched in `match`. `--yes` never answers it. Answer on the next run with
+  `--answer-duplicate new-version|different-work|request-work --duplicate-work <match.work.id>`,
+  plus `--duplicate-note "<how it differs>"` where `allowed_answers` says a note is needed. A job
+  that always sends updates of the same paper can pass
+  `--answer-duplicate new-version --duplicate-work <id>`: it answers only a question about that
+  paper. Or the researcher answers on Hub, at `review_url`, and the job runs again. At a
+  terminal, `submit` shows the match and asks.
 - **Exit codes.** 0: finalized or unchanged. 1: failed; the JSON's `next` and `who` say what to
   do. 2: a usage error. 75: not finished yet; run the same command again in the same folder,
   after the wait `next` names. It resumes from the `[hub]` table it wrote.

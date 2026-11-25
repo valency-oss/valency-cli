@@ -32,6 +32,10 @@ pub enum Call {
         metadata: Value,
     },
     Finalize(SubmissionId),
+    Answer {
+        id: SubmissionId,
+        reply: QuestionReply,
+    },
     Discard(SubmissionId),
     Work(WorkId),
     Upload {
@@ -72,6 +76,7 @@ routes! {
     metadata / metadata_replies: (Metadata, Etag);
     save_metadata / save_metadata_replies: ();
     finalize / finalize_replies: SubmissionStatus;
+    answer / answer_replies: Answered;
     discard / discard_replies: ();
     work / work_replies: Work;
     upload / upload_replies: (), UploadError;
@@ -164,6 +169,18 @@ impl HubApi for FakeHub {
     ) -> Result<SubmissionStatus, HubError> {
         convert::finalize(answers)?;
         self.answer(Call::Finalize(id), |r| &mut r.finalize)
+    }
+
+    async fn answer_question(
+        &self,
+        id: SubmissionId,
+        answer: &QuestionReply,
+    ) -> Result<Answered, HubError> {
+        let call = Call::Answer {
+            id,
+            reply: answer.clone(),
+        };
+        self.answer(call, |r| &mut r.answer)
     }
 
     async fn discard(&self, id: SubmissionId) -> Result<(), HubError> {

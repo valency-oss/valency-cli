@@ -48,8 +48,64 @@ pub trait HubApi {
     ) -> Result<SubmissionStatus, HubError>;
     async fn discard(&self, id: SubmissionId) -> Result<(), HubError>;
     async fn work(&self, id: WorkId) -> Result<Work, HubError>;
+    /// Answers the question a `finalize_refused` named, as the review page's card does.
+    async fn answer_question(
+        &self,
+        id: SubmissionId,
+        answer: &QuestionReply,
+    ) -> Result<Answered, HubError>;
     /// Sends the archive to S3, not to Hub, so it carries no token.
     async fn upload(&self, to: &PresignedPost, archive: &Packed) -> Result<(), UploadError>;
+}
+
+/// An answer to Hub's possible-duplicate question, as the review page's card offers them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuestionAnswer {
+    /// This paper is a new version of the matched work, the researcher's own. Can't be undone.
+    NewVersion,
+    /// A separate paper.
+    DifferentWork,
+    /// The matched work: the researcher asks Valency staff for it.
+    RequestWork,
+}
+
+impl QuestionAnswer {
+    /// As `--answer-duplicate` takes it.
+    pub fn flag(self) -> &'static str {
+        match self {
+            QuestionAnswer::NewVersion => "new-version",
+            QuestionAnswer::DifferentWork => "different-work",
+            QuestionAnswer::RequestWork => "request-work",
+        }
+    }
+
+    /// The review page's words for it.
+    pub fn label(self) -> &'static str {
+        match self {
+            QuestionAnswer::NewVersion => "It's a new version of that work",
+            QuestionAnswer::DifferentWork => "It's a different work",
+            QuestionAnswer::RequestWork => "It's that work: ask Valency for it",
+        }
+    }
+}
+
+/// What the researcher answered, to send.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestionReply {
+    pub finding: Uuid,
+    pub answer: QuestionAnswer,
+    pub note: Option<String>,
+    pub author_position: Option<i64>,
+}
+
+/// How the submission stands after an answer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answered {
+    /// The answer asked Valency staff for the work: finalize waits on them.
+    pub requested: bool,
+    /// After `NewVersion`: the work this submission is now a new version of.
+    pub version_of: Option<WorkId>,
+    pub submission: SubmissionStatus,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

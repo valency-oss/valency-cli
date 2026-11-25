@@ -11,14 +11,14 @@ use crate::answers::{Answers, HubPointer};
 use crate::archive::{self, Packed, Sha256};
 use crate::cli::CliError;
 use crate::exit::Exit;
-use crate::hub::error::{ApiError, MatchRelationship};
+use crate::hub::error::{ApiError, MatchRelationship, NoticeStatus, Question};
 use crate::hub::{
-    AuthorNote, Disposition, DocumentState, Failure, HubApi, HubError, SubmissionId,
-    SubmissionState, SubmissionStatus, Work, WorkId,
+    AuthorNote, Disposition, DocumentState, Failure, HubApi, HubError, QuestionAnswer,
+    QuestionReply, SubmissionId, SubmissionState, SubmissionStatus, Work, WorkId,
 };
 use crate::next::{self, Next};
 use crate::output::outln;
-use crate::ui::Ui;
+use crate::ui::{PromptError, Ui};
 use crate::valency_toml;
 
 pub mod dry_run;
@@ -189,6 +189,48 @@ impl Pointer {
     }
 }
 
+/// `--answer-duplicate` and its companions: the researcher's answer to Hub's possible-duplicate
+/// question, given before Hub asks it. It names the work it is about, so it answers only the
+/// question it was given for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuplicateAnswer {
+    pub answer: QuestionAnswer,
+    pub work: WorkId,
+    pub note: Option<String>,
+    pub author_position: Option<i64>,
+}
+
+/// The longest note Hub keeps, in characters after trimming.
+const NOTE_MAX: usize = 2000;
+
+impl DuplicateAnswer {
+    /// The rules that hold whatever Hub asks, checked before anything is sent.
+    fn check(&self) -> Result<(), CliError> {
+        let invalid = |why: &str| {
+            Err(CliError::DuplicateAnswer {
+                why: why.to_owned(),
+                asked: None,
+            })
+        };
+        let note = self.note.as_deref().map(str::trim).unwrap_or_default();
+        if !note.is_empty() && self.answer == QuestionAnswer::NewVersion {
+            return invalid("--duplicate-note goes with different-work or request-work.");
+        }
+        if note.chars().count() > NOTE_MAX {
+            return invalid(&format!("--duplicate-note is over {NOTE_MAX} characters."));
+        }
+        match self.author_position {
+            Some(_) if self.answer != QuestionAnswer::RequestWork => {
+                invalid("--duplicate-author goes with request-work only.")
+            }
+            Some(position) if position < 1 => {
+                invalid("--duplicate-author is a byline position: 1 is the first author.")
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 pub async fn submit(
     hub: &impl HubApi,
     root: &Path,
@@ -196,7 +238,11 @@ pub async fn submit(
     interrupt: impl Future<Output = ()>,
     wait_deadline: Option<Instant>,
     work: Option<WorkId>,
+    duplicate: Option<DuplicateAnswer>,
 ) -> Result<Outcome, CliError> {
+    if let Some(duplicate) = &duplicate {
+        duplicate.check()?;
+    }
     let toml = root.join("valency.toml");
     let answers = valency_toml::read(&toml)?;
     let pointer = Pointer::from_toml(answers.hub.as_ref()).with_work(work)?;
@@ -220,6 +266,7 @@ pub async fn submit(
         review_url: RefCell::new(None),
         wait_deadline,
         explicit_work: work,
+        duplicate,
     };
     let result = tokio::select! {
         outcome = run.drive() => outcome,
@@ -243,6 +290,7 @@ struct Run<'a, H, U> {
     wait_deadline: Option<Instant>,
     /// `--work`: the researcher named this paper, so Hub's answers about it stand as they are.
     explicit_work: Option<WorkId>,
+    duplicate: Option<DuplicateAnswer>,
 }
 
 #[derive(Default)]
@@ -260,6 +308,8 @@ struct Turns {
     stale_seen_at: Option<Instant>,
     confirmed_version: Option<WorkId>,
     continuing_shown: bool,
+    /// Hub's question was answered in this run: a second refusal goes to the researcher.
+    answered: bool,
     /// Hub's `own_work` refusal, kept while the folder it linked is read again: unless the files
     /// are that paper's current version, it is the answer, and a new version would only repeat it.
     own_work: Option<Box<ApiError>>,
@@ -574,14 +624,222 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 turns.finish_conflicted = true;
             }
             Err(HubError::Api(err)) if err.code == "finalize_refused" => {
-                return Err(match self.review_url.borrow().clone() {
-                    Some(review_url) => CliError::FinalizeRefused { err, review_url },
-                    None => HubError::Api(err).into(),
-                });
+                return self.refused_at_finalize(id, err, turns).await;
             }
             Err(err) => return Err(err.into()),
         }
         Ok(())
+    }
+
+    fn refused(&self, err: Box<ApiError>) -> CliError {
+        match self.review_url.borrow().clone() {
+            Some(review_url) => CliError::FinalizeRefused { err, review_url },
+            None => HubError::Api(err).into(),
+        }
+    }
+
+    /// Hub refused to finalize. A question it takes CLI answers to is answered here, from
+    /// `--answer-duplicate` or at the terminal, and finalize runs again. Without either it stops
+    /// for the researcher (`confirmation_needed`); everything else goes to them with the link.
+    async fn refused_at_finalize(
+        &self,
+        id: SubmissionId,
+        err: Box<ApiError>,
+        turns: &mut Turns,
+    ) -> Result<(), CliError> {
+        let open = answerable(&err) && !turns.answered;
+        let Some(question) = err.question.clone().filter(|_| open) else {
+            return Err(self.refused(err));
+        };
+        let Some(reply) = self.reply_to(&err, &question)? else {
+            return Err(self.refused(err));
+        };
+        turns.answered = true;
+        let answered = match self.hub.answer_question(id, &reply).await {
+            Ok(answered) => answered,
+            // Answered on the web or finalized in the wizard since the finalize asked: the loop
+            // reads where the submission stands, as after either finalize.
+            Err(err) if moved_on(&err) && !turns.conflict_retried => {
+                turns.conflict_retried = true;
+                turns.finish_conflicted = true;
+                return Ok(());
+            }
+            Err(err) => return Err(err.into()),
+        };
+        self.ui.say(&format!(
+            "Answered Hub's question: {}.",
+            reply.answer.label()
+        ));
+        if answered.submission.state != SubmissionState::ReadyToFinalize {
+            // A new version continuity failed, or a submission that moved on: the loop reads it.
+            turns.finalized = Some(answered.submission);
+            return Ok(());
+        }
+        if let Some(work) = answered.version_of {
+            // Hub kept every answer saved here and filled only the blanks from that paper, and
+            // merged its links: a save now would drop those, so finalize goes straight on.
+            self.set_pointer(Pointer {
+                submission: Some(id),
+                work: Some(work),
+            })?;
+            self.ui
+                .say("This submission is now a new version of that paper.");
+        }
+        match self.hub.finalize(id, self.answers).await {
+            Ok(status) => {
+                turns.finalized_here = true;
+                turns.finalized = Some(status);
+                Ok(())
+            }
+            // Finalized in the wizard meanwhile, as at the first finalize: the loop reads it.
+            Err(err) if moved_on(&err) && !turns.conflict_retried => {
+                turns.conflict_retried = true;
+                turns.finish_conflicted = true;
+                Ok(())
+            }
+            // Hub asks another question: put to the researcher, never answered with these flags.
+            Err(HubError::Api(err)) if answerable(&err) => Err(CliError::QuestionUnanswered {
+                review_url: self.review_url.borrow().clone().unwrap_or_default(),
+                err,
+            }),
+            Err(HubError::Api(err)) if err.code == "finalize_refused" => Err(self.refused(err)),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    /// The answer to send: the flags' when given, else the researcher's at the terminal. None
+    /// when they would rather answer on Hub.
+    fn reply_to(
+        &self,
+        err: &ApiError,
+        question: &Question,
+    ) -> Result<Option<QuestionReply>, CliError> {
+        let matched = err.duplicate.as_ref().and_then(|m| m.work.as_ref());
+        if let Some(given) = &self.duplicate {
+            let review_url = self.review_url.borrow().clone().unwrap_or_default();
+            let invalid = |why: String| {
+                Err(CliError::DuplicateAnswer {
+                    why,
+                    asked: Some((Box::new(err.clone()), review_url.clone())),
+                })
+            };
+            let Some((work, _)) = matched else {
+                return invalid(
+                    "Hub didn't say which paper its question is about, so --duplicate-work can't \
+                     be checked."
+                        .to_owned(),
+                );
+            };
+            if given.work != *work {
+                return invalid(format!(
+                    "Hub's question is about paper {}, not {}, the paper --duplicate-work names.",
+                    work.0, given.work.0
+                ));
+            }
+            let Some(note_needed) = question.takes(given.answer) else {
+                return invalid(format!(
+                    "Hub doesn't take --answer-duplicate {} for this question. It takes: {}.",
+                    given.answer.flag(),
+                    allowed_flags(question)
+                ));
+            };
+            let note = given
+                .note
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned);
+            if note_needed && note.is_none() {
+                return invalid(format!(
+                    "--answer-duplicate {} needs --duplicate-note: a line on how it differs.",
+                    given.answer.flag()
+                ));
+            }
+            return Ok(Some(QuestionReply {
+                finding: question.finding,
+                answer: given.answer,
+                note,
+                author_position: given.author_position,
+            }));
+        }
+        if !self.ui.is_terminal() {
+            return Err(CliError::QuestionUnanswered {
+                err: Box::new(err.clone()),
+                review_url: self.review_url.borrow().clone().unwrap_or_default(),
+            });
+        }
+        self.ask(err, question)
+    }
+
+    /// Shows the match and asks. Esc, or "on Hub", leaves the answer to the review page.
+    fn ask(&self, err: &ApiError, question: &Question) -> Result<Option<QuestionReply>, CliError> {
+        self.ui.esc_cancels();
+        let paper = crate::cli::matched_paper(err);
+        self.ui
+            .say(&format!("Hub thinks this paper may duplicate {paper}."));
+        if let Some(url) = err.duplicate.as_ref().and_then(|m| m.work_url.as_ref()) {
+            self.ui.say(&format!("The matching paper: {url}"));
+        }
+        let mut options: Vec<String> = question
+            .allowed
+            .iter()
+            .map(|(answer, _)| answer.label().to_owned())
+            .collect();
+        options.push("Answer it on Hub instead".to_owned());
+        let Some(pick) = asked(self.ui.select(
+            "Which is it?",
+            "Hub asks before it finalizes. Esc leaves it to answer on Hub.",
+            &options,
+            0,
+        ))?
+        else {
+            return Ok(None);
+        };
+        let Some(&(answer, note_needed)) = question.allowed.get(pick) else {
+            return Ok(None);
+        };
+        if answer == QuestionAnswer::NewVersion
+            && asked(self.ui.offer(
+                &format!("Make this submission a new version of {paper}? This can't be undone."),
+                "Esc or no leaves it to answer on Hub.",
+            ))? != Some(true)
+        {
+            return Ok(None);
+        }
+        let note = match answer {
+            QuestionAnswer::NewVersion => None,
+            QuestionAnswer::DifferentWork | QuestionAnswer::RequestWork => {
+                let (message, help) = if answer == QuestionAnswer::DifferentWork {
+                    (
+                        "How it differs",
+                        "Kept with the submission, where Valency staff can read it.",
+                    )
+                } else {
+                    ("A note for Valency staff", "Optional.")
+                };
+                let check = move |text: &str| {
+                    let text = text.trim();
+                    if note_needed && text.is_empty() {
+                        Err("Add a line on how it differs.".to_owned())
+                    } else if text.chars().count() > NOTE_MAX {
+                        Err(format!("At most {NOTE_MAX} characters."))
+                    } else {
+                        Ok(())
+                    }
+                };
+                let Some(text) = asked(self.ui.text(message, help, "", check))? else {
+                    return Ok(None);
+                };
+                Some(text.trim().to_owned()).filter(|t| !t.is_empty())
+            }
+        };
+        Ok(Some(QuestionReply {
+            finding: question.finding,
+            answer,
+            note,
+            // Optional to Hub's request for a work; only --duplicate-author gives one.
+            author_position: None,
+        }))
     }
 
     /// On a new version, after the save: whose entry Hub holds unconfirmed, and who is new.
@@ -947,3 +1205,36 @@ pub fn report(outcome: &Outcome, ui: &impl Ui, json: bool) -> Exit {
 
 #[cfg(test)]
 mod tests;
+
+/// The answers a question takes, as `--answer-duplicate` values.
+pub(crate) fn allowed_flags(question: &Question) -> String {
+    question
+        .allowed
+        .iter()
+        .map(|(answer, note)| {
+            if *note {
+                format!("{} (with --duplicate-note)", answer.flag())
+            } else {
+                answer.flag().to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// A prompt's answer, or None when the researcher pressed Esc.
+fn asked<T>(result: Result<T, PromptError>) -> Result<Option<T>, CliError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(PromptError::Cancelled) => Ok(None),
+        Err(err) => Err(CliError::Prompt(err)),
+    }
+}
+
+/// Whether the CLI can answer the question a refusal names: an open question Hub put to the CLI,
+/// about a named work, with an answer this CLI knows. Anything else goes to the review page.
+fn answerable(err: &ApiError) -> bool {
+    err.notice_status == Some(NoticeStatus::Unanswered)
+        && err.question.as_ref().is_some_and(|q| !q.allowed.is_empty())
+        && err.duplicate.as_ref().is_some_and(|m| m.work.is_some())
+}

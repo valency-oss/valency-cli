@@ -29,6 +29,7 @@ fn parsers() -> BTreeMap<String, Parse> {
     parsers![
         AffiliationV1,
         AiContributorsV1,
+        AllowedAnswerV1,
         AncillaryItemV1,
         AncillaryItemsV1,
         AnswersV1,
@@ -51,6 +52,8 @@ fn parsers() -> BTreeMap<String, Parse> {
         FieldsWithoutPrimaryV1,
         FileV1,
         FinalizeV1,
+        IntegrityAnswerV1,
+        IntegrityAnsweredV1,
         IntegrityMatchV1,
         LicenseV1,
         MachineContributorV1,
