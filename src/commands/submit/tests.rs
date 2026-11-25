@@ -2499,3 +2499,44 @@ async fn a_new_version_continuity_fails_is_reported_as_failed() {
         1
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn esc_at_the_questions_prompts_leaves_the_answer_to_hub() {
+    use crate::ui::fake::Reply;
+    for replies in [
+        vec![("Which is it?", Reply::Cancel)],
+        vec![
+            ("Which is it?", Reply::Pick("It's a different work")),
+            ("How it differs", Reply::Cancel),
+        ],
+    ] {
+        let dir = folder("");
+        let hub = asked(FakeHub::default());
+        let ui = Script::new(replies);
+        let err = run_answering(&hub, &dir, &ui, None).await.unwrap_err();
+        assert_eq!(err.code(), "finalize_refused");
+        assert!(answers_sent(&hub).is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_hub_refuses_as_moved_on_reads_where_the_submission_stands() {
+    let dir = folder("");
+    let hub = creates(FakeHub::default())
+        .metadata_replies([Ok(metadata("Parsed title"))])
+        .save_metadata_replies([Ok(())])
+        .finalize_replies([Err(own_question())])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize, Finalized]))
+        .answer_replies([Err(fake::api_error(409, "conflict"))]);
+
+    let outcome = run_answering(
+        &hub,
+        &dir,
+        &Script::without_terminal(),
+        answering(QuestionAnswer::DifferentWork, WORK, Some("A note.")),
+    )
+    .await
+    .unwrap();
+
+    assert!(matches!(outcome, Outcome::Finalized { .. }), "{outcome:?}");
+}

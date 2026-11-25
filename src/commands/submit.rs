@@ -655,7 +655,17 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
             return Err(self.refused(err));
         };
         turns.answered = true;
-        let answered = self.hub.answer_question(id, &reply).await?;
+        let answered = match self.hub.answer_question(id, &reply).await {
+            Ok(answered) => answered,
+            // Answered on the web or finalized in the wizard since the finalize asked: the loop
+            // reads where the submission stands, as after either finalize.
+            Err(err) if moved_on(&err) && !turns.conflict_retried => {
+                turns.conflict_retried = true;
+                turns.finish_conflicted = true;
+                return Ok(());
+            }
+            Err(err) => return Err(err.into()),
+        };
         self.ui.say(&format!(
             "Answered Hub's question: {}.",
             reply.answer.label()
@@ -827,6 +837,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
             finding: question.finding,
             answer,
             note,
+            // Optional to Hub's request for a work; only --duplicate-author gives one.
             author_position: None,
         }))
     }
