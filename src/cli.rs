@@ -806,11 +806,11 @@ mod tests {
         );
         assert_eq!(
             err.next().step,
-            "Open the submission on Hub and go to its last step, \"Review & submit\". Answer the \
-             question under \"Before you finalize\" and press Save answer. Then run the same \
-             command again: it asks before it finishes with valency.toml's answers (--yes \
-             agrees), and the saved answer stays. If it's that paper, choose \"Request this \
-             work…\" there instead and wait for Valency's reply."
+            "Open the submission on Hub and answer its question about the matching paper. Then \
+             finish whatever the page marks as needed and finalize there, or, if Hub saved the \
+             answer without finalizing, run the same command again: it asks before it finishes \
+             with valency.toml's answers (--yes agrees). If it's that paper, ask Valency for it \
+             there instead and wait for their reply."
         );
         let json = err.json();
         let error = &json["error"];
@@ -873,9 +873,8 @@ mod tests {
         assert_eq!(
             own.next().step,
             "You asked Valency for the matching paper, so Hub won't finalize this one as a \
-             separate paper. Wait for their reply, or change your answer on the submission's last \
-             step, \"Review & submit\", and press Save answer. Then run the same command again: \
-             it asks before it finishes with valency.toml's answers (--yes agrees)."
+             separate paper. Wait for their reply, or change your answer on Hub, at the \
+             submission's link, and finish there or run the same command again."
         );
 
         // A replacement held by its original's request: Hub names no work, and there is no
@@ -904,7 +903,7 @@ mod tests {
         let unknown = question("asked_twice", None);
         for err in [older, unknown] {
             assert!(
-                err.next().step.contains("press Finalize submission there"),
+                err.next().step.contains("then finalize there"),
                 "{}",
                 err.next().step
             );
@@ -942,7 +941,7 @@ mod tests {
             error["next"]
                 .as_str()
                 .unwrap()
-                .contains("\"Before you finalize\""),
+                .contains("answer its question about the matching paper"),
             "{error}"
         );
         assert_eq!(Exit::from(&err), Exit::Error);

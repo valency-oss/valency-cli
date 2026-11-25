@@ -1258,7 +1258,7 @@ async fn a_question_hub_names_at_finalize_names_the_paper_and_keeps_the_submissi
     assert!(
         err.next()
             .step
-            .contains("press Save answer. Then run the same command again")
+            .contains("answer its question about the matching paper")
     );
     let json = err.json();
     assert_eq!(json["error"]["match"]["work"]["id"], WORK.0.to_string());
