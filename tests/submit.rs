@@ -140,7 +140,7 @@ async fn a_ready_folder_is_finalized_in_one_run() {
 
     let stderr = text(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{stderr}");
-    let url = format!("https://hub.valency.io/submit/{SUBMISSION}");
+    let url = format!("https://hub.valency.io/submit/continue/{SUBMISSION}");
     let lines: Vec<_> = stderr.lines().collect();
     assert_eq!(lines[0], format!("Created submission 7c1e2f4a — {url}"));
     assert!(lines[1].starts_with("Uploading "), "{stderr}");
@@ -429,7 +429,7 @@ async fn ctrl_c_during_the_parse_exits_75_with_the_link() {
         sent.elapsed()
     );
     assert_eq!(out.status.code(), Some(75), "{}", text(&out.stderr));
-    let url = format!("https://hub.valency.io/submit/{SUBMISSION}");
+    let url = format!("https://hub.valency.io/submit/continue/{SUBMISSION}");
     assert_eq!(
         serde_json::from_slice::<Value>(&out.stdout).unwrap(),
         json!({ "status": "incomplete", "review_url": url, "reason": "interrupted",
