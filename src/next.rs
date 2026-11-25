@@ -332,8 +332,8 @@ pub const DUPLICATE_QUESTION: Next = researcher(
      <answer> --duplicate-work <match.work.id>, and --duplicate-note \"...\" where \
      allowed_answers says a note is needed. That run asks before it finishes with \
      valency.toml's answers: add --yes when the researcher agrees, as on the unattended path; \
-     --yes alone never answers the duplicate question. Or the researcher answers on Hub: the \
-     submission's last step, \"Review & submit\", Save answer, then the same command again.",
+     --yes alone never answers the duplicate question. Or the researcher answers it on Hub, \
+     at review_url.",
     false,
 );
 

@@ -100,8 +100,7 @@ new version of that paper, their own; can't be undone), different-work (a separa
 --duplicate-note when allowed_answers says note_required) or request-work (it is that paper:
 ask Valency for it), with --duplicate-work naming match.work.id, so the answer applies only to a
 question about that paper. --yes never answers it, and a terminal always gets the prompt, even
-with --yes or --json. The researcher can also answer on Hub, with
-Save answer under \"Before you finalize\" at the submission's link, then run submit again.
+with --yes or --json. Or the researcher answers it on Hub, at the submission's link.
 
 With --json, status is finalized, unchanged, failed or incomplete. Failed and incomplete results
 carry next, retry and who beside status. unchanged has linked: true when Hub already had these

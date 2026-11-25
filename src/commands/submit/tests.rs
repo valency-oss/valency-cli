@@ -2346,7 +2346,12 @@ async fn without_a_terminal_or_an_answer_it_stops_for_the_researcher() {
         (&error["who"], &error["retry"]),
         (&"researcher".into(), &false.into())
     );
-    assert!(error["next"].as_str().unwrap().contains("Save answer"));
+    assert!(
+        error["next"]
+            .as_str()
+            .unwrap()
+            .ends_with("Or the researcher answers it on Hub, at review_url.")
+    );
     // The folder keeps the submission for the run with the answer.
     assert_eq!(pointer(&dir).submission, Some(SUBMISSION.0));
 }
@@ -2396,7 +2401,9 @@ async fn at_a_terminal_a_new_version_is_confirmed_and_hub_is_the_way_out() {
     let err = run_answering(&hub, &dir, &ui, None).await.unwrap_err();
     assert_eq!(err.code(), "finalize_refused");
     assert!(
-        err.next().step.contains("press Save answer"),
+        err.next()
+            .step
+            .contains("answer its question about the matching paper"),
         "{}",
         err.next().step
     );
