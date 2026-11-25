@@ -327,16 +327,18 @@ pub fn for_finalize_refused(
     match (reason, status) {
         (Some(INTEGRITY_RESPONSE_REQUIRED), Some(S::Unanswered)) => researcher(
             "Open the submission on Hub and answer its question about the matching paper. Then \
-             finish whatever the page marks as needed and finalize there, or, if Hub saved the \
-             answer without finalizing, run the same command again: it asks before it finishes \
-             with valency.toml's answers (--yes agrees). If it's that paper, ask Valency for it \
-             there instead and wait for their reply.",
+             finish whatever the page marks as needed and finalize there, or leave that to this \
+             command if Hub saved the answer without finalizing. Either way, run the same command \
+             again: it finishes with valency.toml's answers, asking first (--yes agrees), or \
+             links this folder to the paper. If it's that paper, ask Valency for it there \
+             instead and wait for their reply.",
             false,
         ),
         (Some(INTEGRITY_RESPONSE_REQUIRED), Some(S::WorkRequested)) if named => researcher(
             "You asked Valency for the matching paper, so Hub won't finalize this one as a \
              separate paper. Wait for their reply, or change your answer on Hub, at the \
-             submission's link, and finish there or run the same command again.",
+             submission's link. Either way, run the same command again afterwards; it finishes \
+             the submission or links this folder to the paper.",
             false,
         ),
         (Some(INTEGRITY_RESPONSE_REQUIRED), Some(S::WorkRequested)) => researcher(

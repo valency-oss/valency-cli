@@ -315,10 +315,23 @@ pub(super) fn notes(stored: &[Stored]) -> Vec<AuthorNote> {
         .collect()
 }
 
-/// A name or title Hub sent, safe for one terminal line.
+/// A name or title Hub sent, safe for one terminal line: control characters and the bidi and
+/// zero-width formatting marks, which can reorder or hide the rest of the line, become spaces.
 pub(crate) fn printable(name: &str) -> String {
+    let formatting = |c: char| {
+        matches!(
+            c,
+            '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+        )
+    };
     name.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| {
+            if c.is_control() || formatting(c) {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()

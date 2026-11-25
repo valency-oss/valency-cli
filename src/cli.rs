@@ -806,11 +806,7 @@ mod tests {
         );
         assert_eq!(
             err.next().step,
-            "Open the submission on Hub and answer its question about the matching paper. Then \
-             finish whatever the page marks as needed and finalize there, or, if Hub saved the \
-             answer without finalizing, run the same command again: it asks before it finishes \
-             with valency.toml's answers (--yes agrees). If it's that paper, ask Valency for it \
-             there instead and wait for their reply."
+            "Open the submission on Hub and answer its question about the matching paper. Then finish whatever the page marks as needed and finalize there, or leave that to this command if Hub saved the answer without finalizing. Either way, run the same command again: it finishes with valency.toml's answers, asking first (--yes agrees), or links this folder to the paper. If it's that paper, ask Valency for it there instead and wait for their reply."
         );
         let json = err.json();
         let error = &json["error"];
@@ -860,6 +856,10 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains('\u{1b}'), "{text}");
+        let mut work = matched("other_work", Some(1), None);
+        work["work"]["title"] = "Seasonal \u{202E}drift\u{2066} of lenses".into();
+        let text = question("unanswered", Some(work)).to_string();
+        assert!(text.contains("\"Seasonal drift of lenses\""), "{text}");
     }
 
     #[test]
@@ -872,9 +872,7 @@ mod tests {
         }
         assert_eq!(
             own.next().step,
-            "You asked Valency for the matching paper, so Hub won't finalize this one as a \
-             separate paper. Wait for their reply, or change your answer on Hub, at the \
-             submission's link, and finish there or run the same command again."
+            "You asked Valency for the matching paper, so Hub won't finalize this one as a separate paper. Wait for their reply, or change your answer on Hub, at the submission's link. Either way, run the same command again afterwards; it finishes the submission or links this folder to the paper."
         );
 
         // A replacement held by its original's request: Hub names no work, and there is no
