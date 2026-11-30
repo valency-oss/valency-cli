@@ -316,7 +316,11 @@ fn save_interview(ui: &impl Ui, root: &Path, answers: &Answers, dir: Option<&Pat
                 match file.write_all(&json) {
                     Ok(()) => {
                         let again = match dir {
-                            Some(dir) => format!("{} {}", dir.join(&name).display(), dir.display()),
+                            Some(dir) => format!(
+                                "{} {}",
+                                join_with_typed_separator(dir, &name),
+                                dir.display()
+                            ),
                             None => name.clone(),
                         };
                         ui.say(&format!(
@@ -335,6 +339,16 @@ fn save_interview(ui: &impl Ui, root: &Path, answers: &Answers, dir: Option<&Pat
                 return;
             }
         }
+    }
+}
+
+/// On Windows, `Path::join` puts `\` after a `works/ice-trends` the user typed.
+fn join_with_typed_separator(dir: &Path, name: &str) -> String {
+    let typed = dir.display().to_string();
+    if cfg!(windows) && typed.contains('/') && !typed.ends_with(['/', '\\']) {
+        format!("{typed}/{name}")
+    } else {
+        dir.join(name).display().to_string()
     }
 }
 
