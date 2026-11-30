@@ -51,7 +51,8 @@ for automation. Import accepts `-` for stdin and uses the same author format as
 A file containing only the author draft can go straight into `init`. A complete saved
 byline needs one confirmation; incomplete entries go through the existing editor.
 
-The CLI is not usable yet. `valency init` asks the submission questions and writes
+The CLI is a release candidate. It works with a Hub that has the CLI turned on: staging now,
+and production from general availability. `valency init` asks the submission questions and writes
 `valency.toml`. For an agent, `valency init --questions --json` prints what Hub accepts and the
 drafted author list, and writes nothing. `valency submit --dry-run` lists the files `submit` will
 send and the archive's SHA-256, asks Hub whether it accepts `valency.toml`, and says what `submit`
