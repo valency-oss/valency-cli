@@ -2,11 +2,13 @@
 
 ## Token and account errors
 
+### `init` reports `not_found` during release-candidate testing
+
+The CLI defaults to the public Hub. In the shell running `valency`, set `VALENCY_HUB_URL` to `https://hub.staging.valency.io` and use a token issued by that Hub. [Staging setup](../README.md#connect-to-staging)
+
 ### `VALENCY_TOKEN` is missing or rejected (`cli_token_invalid`)
 
-1. Open Valency Hub **Settings > Access tokens** and confirm the token exists and has **Submit papers** enabled.
-2. Export the token in your shell (`export VALENCY_TOKEN="<token>"` on macOS and Linux, or `[Environment]::SetEnvironmentVariable("VALENCY_TOKEN", "<token>", "User")` in Windows PowerShell).
-3. Open a new terminal and run `valency init --questions` to verify connectivity.
+Follow [Staging setup](../README.md#connect-to-staging) to set a token with **Submit papers** permission. In the same terminal, run `valency init --questions` to check that the CLI can reach Hub.
 
 ### `VALENCY_TOKEN` can't submit papers (`token_permission`)
 
@@ -26,11 +28,7 @@ Hub requires an email address for every co-author in `[[authors]]`. Add `email =
 
 macOS release binaries are ad-hoc signed and not notarized. Browsers attach a quarantine attribute to downloaded archives, which causes macOS Gatekeeper to block execution.
 
-Install using the `curl` script instead:
-
-```sh
-curl -fsSL https://hub.valency.io/install.sh | sh
-```
+Use the shell installer for your release. [Installation instructions](../README.md#install)
 
 ### `pip install valency` installed an empty package
 

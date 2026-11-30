@@ -8,108 +8,108 @@
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/xQBSbuAXEb)
 [![X](https://img.shields.io/badge/X-@valencyio-000000?logo=x&logoColor=white)](https://x.com/valencyio)
 
-`valency` submits a paper to [Valency Hub](https://hub.valency.io) from the folder it lives in.
+Submit a PDF or LaTeX project to Valency Hub from the folder where you write. The CLI prepares a **private draft** and gives you a link to review it. You decide when to publish in the browser.
 
-## Highlights
+**Testing the release candidate?** Use staging for terminal submissions. For a paper you want to publish on the public Hub today, use the browser submission form. [Submit on the public Hub](https://hub.valency.io/submit)
 
-- Guided setup through `valency init`, which checks your token, drafts authors from LaTeX, asks the Hub submission questions, and writes `valency.toml`.
-- Deterministic `tar.gz` archiving that respects `.gitignore` and `.hubignore`, skips hidden files and symlinks, and detects when nothing changed.
-- Resumable uploads through `valency submit`, which picks up where a stopped run left off and prints a review link on Hub.
-- Machine-readable `--json` output, structured error recovery fields, and a built-in agent skill through `valency skill install`.
-- Standalone native binaries for Linux, macOS, and Windows with no Python or Node runtime required.
+## Install
 
-## Installation
+Use the installers for **v0.1.0-rc.4** below, or choose a different version from GitHub. [All releases](https://github.com/valency-oss/valency-cli/releases)
 
-On macOS and Linux, run:
+**macOS and Linux**
 
 ```sh
-curl -fsSL https://hub.valency.io/install.sh | sh
+curl -fsSL https://github.com/valency-oss/valency-cli/releases/download/v0.1.0-rc.4/valency-installer.sh | sh
 ```
 
-On Windows in PowerShell, run:
+**Windows PowerShell**
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://hub.valency.io/install.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/valency-oss/valency-cli/releases/download/v0.1.0-rc.4/valency-installer.ps1 | iex"
 ```
 
-The installer places `valency` in `~/.local/bin` by default (`%USERPROFILE%\.local\bin` on Windows) and adds that folder to your `PATH`. Open a new terminal and verify the install:
+Open a new terminal and run `valency --version`. You should see `valency 0.1.0-rc.4`. To change release candidates, use the new release’s installer. `valency upgrade` follows stable releases.
+
+## Connect to staging
+
+Sign in to staging, choose **Create token**, and leave **Valency CLI → Submit papers** enabled. Copy the token. [Open staging access tokens](https://hub.staging.valency.io/account/settings#access-tokens)
+
+In the terminal where you’ll run Valency, set the Hub address and paste your token at the hidden prompt. These settings last for this shell session.
+
+**macOS and Linux (zsh or bash)**
 
 ```sh
-valency --version
+export VALENCY_HUB_URL=https://hub.staging.valency.io
+printf 'Staging token (input hidden): '
+read -rs VALENCY_TOKEN && export VALENCY_TOKEN && printf '\n'
 ```
 
-## Quick start
+**Windows PowerShell**
 
-1. In Valency Hub, open **Settings > Access tokens** and create a token with **Submit papers** enabled.
-2. Export the token as `VALENCY_TOKEN`.
+```powershell
+$env:VALENCY_HUB_URL = 'https://hub.staging.valency.io'
+$env:VALENCY_TOKEN = [System.Net.NetworkCredential]::new('', (Read-Host 'Staging token' -AsSecureString)).Password
+```
 
-   On macOS and Linux, add this line to `~/.zshrc` or `~/.bashrc` and open a new terminal:
+If `init` reports `not_found`, check `VALENCY_HUB_URL` in that terminal. An unset address selects production. Staging needs both the staging address and a token issued by staging. [Troubleshooting](docs/troubleshooting.md)
 
-   ```sh
-   export VALENCY_TOKEN="<token>"
-   ```
+## Prepare your first draft
 
-   On Windows in PowerShell, save it for your user and open a new terminal:
+**1. Start in the paper’s folder.** For a PDF, a folder containing just `paper.pdf` is enough.
 
-   ```powershell
-   [Environment]::SetEnvironmentVariable("VALENCY_TOKEN", "<token>", "User")
-   ```
+```sh
+cd path/to/your-paper
+valency init
+```
 
-3. Move to your paper folder, initialize `valency.toml`, run a dry run, and submit:
+`init` checks your answers with Hub and saves them in `valency.toml`. Your PDF stays beside it. With a single top-level PDF and no LaTeX sources, Valency picks that PDF automatically, so the TOML can omit its filename.
 
-   ```sh
-   cd path/to/your-paper
-   valency init
-   valency submit --dry-run
-   valency submit
-   ```
+```text
+your-paper/
+├── paper.pdf       ← your manuscript
+└── valency.toml    ← your submission answers
+```
 
-4. Open the review link that `valency submit` prints in your terminal. Preview the rendered paper and click **Publish this version** on Hub.
+For a PDF, the author list starts with your account name unless you already saved a byline. Add your co-authors in the Authors step. For a LaTeX project, Valency can draft the byline from the source. If both a main `.tex` file and a top-level PDF are present, `init` asks which one to use.
 
-The CLI creates an unpublished draft and never publishes on its own. Hub does not send an approval email for CLI submissions.
+**2. Preview the upload.** This lists the files, identifies the manuscript, and checks your answers with Hub. You can edit `valency.toml` and repeat the preview.
 
-## Platforms and updates
+```sh
+valency submit --dry-run
+```
 
-### Supported platforms
+By default, `submit` packs the folder and respects `.gitignore` and `.hubignore`. To send just one PDF from a folder with other files, use `--pdf paper.pdf` on both the preview and the submission.
 
-| Platform | Target |
-| --- | --- |
-| Linux x86_64 | `x86_64-unknown-linux-musl` |
-| Linux ARM64 | `aarch64-unknown-linux-musl` |
-| macOS Apple Silicon | `aarch64-apple-darwin` |
-| macOS Intel | `x86_64-apple-darwin` |
-| Windows x86_64 | `x86_64-pc-windows-msvc` |
+**3. Upload when you’re ready.** This sends the files and prints the link to your private draft. Open the link to review the rendered paper.
 
-### Pinning, updating, and limits
+```sh
+valency submit
+```
 
-- **Pin a version.** Run the installer from a specific GitHub release:
-  `curl -fsSL https://github.com/valency-oss/valency-cli/releases/download/vX.Y.Z/valency-installer.sh | sh`
-- **Custom install path.** Set `VALENCY_INSTALL_DIR` to change the target folder. Set `VALENCY_NO_MODIFY_PATH=1` to leave shell profiles unchanged.
-- **Update.** Run `valency upgrade` to install the latest stable release. At a terminal, `valency` also checks once a day and prompts `Update now? [Y/n/s]`.
-- **Package managers.** PyPI, npm, and Homebrew are not supported yet. Running `pip install valency` installs only an empty `0.0.1` placeholder.
-- **macOS signing.** macOS binaries are ad-hoc signed and not notarized. Installing with `curl` works. Archives downloaded in a browser are blocked by macOS Gatekeeper.
-- **Verify an archive.** Release archives from `v0.1.0-rc.3` onward include GitHub artifact attestations:
-  `gh attestation verify valency-x86_64-pc-windows-msvc.zip --repo valency-oss/valency-cli`
+If a run stops partway through, repeat `valency submit` in the same folder to resume. To see where the paper stands, run `valency status`.
+
+## Automation and CI
+
+`valency skill install` adds the submission workflow to the current project for Codex, Claude Code, and other agents. For scripts, `--json` produces machine-readable output and `init --answers FILE` accepts prepared answers. [CI and AI agents](docs/ci-and-agents.md)
 
 ## Documentation
 
-| Guide | Purpose |
+| If you want to… | Read |
 | --- | --- |
-| [Getting started](docs/getting-started.md) | Complete walkthrough from install to publishing your first paper. |
-| [Command reference](docs/commands.md) | Every command, flag, environment variable, exit code, and JSON field. |
-| [`valency.toml` and packing](docs/valency-toml.md) | Schema for `valency.toml` and `--answers`, archive rules, size limits, and main-file selection. |
-| [CI and AI agents](docs/ci-and-agents.md) | Unattended GitHub Actions workflows and AI agent setup with `valency skill`. |
-| [Troubleshooting](docs/troubleshooting.md) | Fixes for common errors, duplicate prompts, Gatekeeper, and uninstall steps. |
+| Walk through the submission questions and browser review | [Getting started](docs/getting-started.md) |
+| Look up a flag, exit code, or JSON field | [Command reference](docs/commands.md) |
+| Edit the byline, choose the main file, or exclude files | [`valency.toml` and packing](docs/valency-toml.md) |
+| Resolve a token, upload, or installation error | [Troubleshooting](docs/troubleshooting.md) |
 
-## AI agents
+## Platforms and installation options
 
-Install the built-in skill so coding agents such as Claude Code or Codex can prepare and submit papers for you without reading your token:
+Native binaries are available for Apple Silicon and Intel Macs, ARM64 and x86-64 Linux, and x86-64 Windows. The installer adds `~/.local/bin` (Windows uses `%USERPROFILE%\.local\bin`) to your `PATH` by default. Set `VALENCY_INSTALL_DIR` to choose another folder, or `VALENCY_NO_MODIFY_PATH=1` to manage `PATH` yourself.
+
+Release archives from `v0.1.0-rc.3` onward include GitHub artifact attestations. To verify a downloaded Apple Silicon archive, run this command.
 
 ```sh
-valency skill install
+gh attestation verify valency-aarch64-apple-darwin.tar.xz --repo valency-oss/valency-cli
 ```
-
-Pass `--global` to install the skill for all projects, or run `valency skill` to print the skill text. See [CI and AI agents](docs/ci-and-agents.md) for the full agent workflow.
 
 ## Development
 
