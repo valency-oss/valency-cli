@@ -63,7 +63,7 @@ fn init_help() -> String {
          Without --answers, it asks the questions at a terminal. When the folder could be read more\n\
          than one way (a LaTeX main file and a PDF at the top level, several main files, or several\n\
          PDFs and no .tex file), it first asks which file is the paper and writes pdf or tex. It\n\
-         sends Hub the start of each .tex file (the first 64 KiB of up to 16 files), or only the\n\
+         confirms a saved author list when available. Otherwise it sends Hub the start of each .tex file (the first 64 KiB of up to 16 files), or only the\n\
          chosen one, to draft the author list; a chosen PDF drafts none. When Hub refuses\n\
          those answers, it saves them in .valency-answers.json in this folder; init --answers on\n\
          that file removes it once valency.toml is written.\n\n\
@@ -317,6 +317,12 @@ pub enum Command {
         command: Option<SkillCommand>,
     },
 
+    /// Prepare, import, or inspect the author list in valency.toml
+    Authors {
+        #[command(subcommand)]
+        command: AuthorsCommand,
+    },
+
     /// Update valency to the latest release, with the installer that installed it
     #[command(after_help = UPGRADE_HELP)]
     Upgrade,
@@ -328,6 +334,7 @@ impl Command {
             Command::Init { dir, .. }
             | Command::Submit { dir, .. }
             | Command::Status { dir, .. } => dir.as_deref(),
+            Command::Authors { command } => command.dir(),
             Command::Skill { .. } | Command::Upgrade => None,
         }
     }
@@ -336,6 +343,49 @@ impl Command {
         matches!(
             self,
             Command::Init { yes: true, .. } | Command::Submit { yes: true, .. }
+        ) || matches!(self, Command::Authors {command} if command.yes())
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AuthorsCommand {
+    /// Extract authors from LaTeX via Hub and save the byline to valency.toml
+    Draft {
+        /// Replace an existing byline without asking
+        #[arg(long)]
+        yes: bool,
+        #[arg(value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
+    /// Import a JSON author array or {"authors": [...]} into valency.toml
+    Import {
+        /// JSON file, or - for stdin; uses init's author format
+        #[arg(value_name = "FILE|-")]
+        file: PathBuf,
+        /// Replace an existing byline without asking
+        #[arg(long)]
+        yes: bool,
+        #[arg(value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
+    /// Show the saved byline; no token or network required
+    Show {
+        #[arg(value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
+}
+impl AuthorsCommand {
+    fn dir(&self) -> Option<&Path> {
+        match self {
+            Self::Draft { dir, .. } | Self::Import { dir, .. } | Self::Show { dir } => {
+                dir.as_deref()
+            }
+        }
+    }
+    pub fn yes(&self) -> bool {
+        matches!(
+            self,
+            Self::Draft { yes: true, .. } | Self::Import { yes: true, .. }
         )
     }
 }
@@ -806,19 +856,26 @@ fn enter_dir(cli: &mut Cli) -> Result<(), CliError> {
     let Some(dir) = cli.command.dir().map(Path::to_owned) else {
         return Ok(());
     };
-    if let Command::Init {
-        answers: Some(answers),
-        ..
-    } = &mut cli.command
-        && answers.as_os_str() != "-"
-        && answers.is_relative()
+    let input = match &mut cli.command {
+        Command::Init {
+            answers: Some(file),
+            ..
+        }
+        | Command::Authors {
+            command: AuthorsCommand::Import { file, .. },
+        } => Some(file),
+        _ => None,
+    };
+    if let Some(file) = input
+        && file.as_os_str() != "-"
+        && file.is_relative()
     {
-        *answers = std::env::current_dir()
+        *file = std::env::current_dir()
             .map_err(|source| CliError::DirInvalid {
                 path: dir.clone(),
                 source,
             })?
-            .join(&*answers);
+            .join(&*file);
     }
     let not_a_dir = || io::Error::new(io::ErrorKind::NotADirectory, "not a folder");
     if !dir.is_dir() {
@@ -930,6 +987,7 @@ async fn command(mut cli: Cli) -> Exit {
             commands::skill::install(scope, cli.json)
         }
         Command::Upgrade => commands::upgrade::upgrade(cli.json).await,
+        Command::Authors { command } => commands::author_tools::run(command, cli.json).await,
         Command::Status { work, .. } => {
             let work = work.map(WorkId);
             let status =
@@ -980,11 +1038,15 @@ async fn questions(json: bool, paper: Option<Choice>) -> Result<(), CliError> {
 }
 
 async fn report(err: &CliError, json: bool, yes: bool) -> Exit {
-    errln!(
-        "{err}
-{}",
-        err.next().step
-    );
+    if crate::ui::theme::interactive_output() {
+        errln!(
+            "\n  {} {err}\n\n  {}\n",
+            crate::ui::theme::error().apply_to("!"),
+            err.next().step
+        );
+    } else {
+        errln!("{err}\n{}", err.next().step);
+    }
     if json {
         outln!("{}", err.json());
     }

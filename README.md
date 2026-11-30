@@ -13,7 +13,46 @@ Each of these takes the paper's folder as an optional last argument, `DIR`, and 
 started there: `valency submit works/ice-trends`. File flags such as `--answers` still resolve from
 the folder you run `valency` in.
 
-The CLI is not usable yet. `valency init` asks the submission questions and writes
+Interactive `valency init` opens with a compact Valency wordmark, the verified account,
+and the working folder. `init --answers`, `--json`, `submit`, and `status` skip the header;
+missing-token errors give connection instructions directly. Bare `valency` shows command help.
+The interview is split into five sections, with space between questions and keyboard hints:
+use the arrow keys to move, Space to toggle multiple choices, and Enter to continue.
+Short menus have no text cursor. Longer lists have a labeled search field; field search
+matches names and domains, and selected fields stay selected across searches. Ctrl U
+clears a search. Completed choices collapse to a single answer line. Esc offers to stop the interview. Activity indicators show what Hub is doing and
+how long the current operation has taken. Smaller terminals get shorter option lists and help text that wraps to fit.
+
+Short decisions use boxed choices, with a stronger border on the focused option. AI
+contributions use a CRediT role grid: arrows move, Space selects roles, Enter searches
+for a model to add, A applies a model to all available roles, R removes a model from
+the focused role. Continue is the last grid tile: reach it with the arrows and press Enter
+(or use Tab to jump to it). D also finishes when a model is
+assigned. Unassigned roles are optional. Continue without AI contributions (or N) explicitly
+records no AI use when nothing is assigned.
+Several models can share a role; adding the same model again merges its roles.
+
+Set `NO_COLOR=1` to turn off colors. `TERM=dumb` disables the banner and animations. Redirected
+stderr stays plain, and `--json` continues to write only machine-readable results to stdout.
+
+Prepare the byline separately when that is easier:
+
+```sh
+valency authors draft                     # extract the LaTeX byline using Hub
+valency authors import ../authors.json    # import a JSON array or {"authors": [...]}
+valency authors show                      # inspect the saved byline; --json for scripts
+valency init                              # confirm the saved byline in the Authors section
+```
+
+Drafting and importing replace only `[[authors]]` in `valency.toml`, preserving other answers and
+its Hub pointer. `draft` and `import` ask before replacing a saved byline; use `--yes`
+for automation. Import accepts `-` for stdin and uses the same author format as
+`init --answers`. Drafting needs a Hub token; importing and showing authors work offline.
+A file containing only the author draft can go straight into `init`. A complete saved
+byline needs one confirmation; incomplete entries go through the existing editor.
+
+The CLI is a release candidate. It works with a Hub that has the CLI turned on: staging now,
+and production from general availability. `valency init` asks the submission questions and writes
 `valency.toml`. For an agent, `valency init --questions --json` prints what Hub accepts and the
 drafted author list, and writes nothing. `valency submit --dry-run` lists the files `submit` will
 send and the archive's SHA-256, asks Hub whether it accepts `valency.toml`, and says what `submit`
@@ -282,6 +321,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo deny check
 ```
+
+`tests/agent_workflow.rs` exercises the piped JSON workflow from author import through
+question discovery, preparation, dry run, and status against a local fixture Hub.
 
 Releases are built by [dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`.
 `release.yml` differs from what dist generates: its host job copies `dist-manifest.json` into the
