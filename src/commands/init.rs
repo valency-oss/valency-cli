@@ -977,7 +977,9 @@ mod tests {
 
         assert!(
             ui.transcript().contains(
-                &"The paper is main.pdf, a PDF, so the author list starts with you.".into()
+                &"Hub will read this as a PDF (main.pdf). Authors can't be drafted from a PDF, so the \
+                    author list starts with you."
+                    .into()
             ),
             "{:?}",
             ui.transcript()
@@ -992,6 +994,24 @@ mod tests {
             (written.pdf.as_deref(), written.tex.as_deref()),
             (Some("main.pdf"), None)
         );
+    }
+
+    #[tokio::test]
+    async fn a_lone_pdf_is_named_as_the_paper_and_left_for_hub_to_read() {
+        let mut folder = Folder::new();
+        fs::write(folder.root().join("arxiv__2609.10678.pdf"), "%PDF").unwrap();
+        let hub = terminal_hub().check_replies([Ok(())]);
+        let ui = interview();
+
+        folder.init(&hub, &ui, None, false, "").await.unwrap();
+
+        assert_eq!(
+            ui.transcript()[1],
+            "Hub will read this as a PDF (arxiv__2609.10678.pdf). Authors can't be drafted from \
+             a PDF, so the author list starts with you."
+        );
+        let written = valency_toml::read(&folder.toml()).unwrap();
+        assert_eq!((written.pdf, written.tex), (None, None));
     }
 
     #[tokio::test]
