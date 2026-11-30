@@ -235,7 +235,7 @@ pub async fn init(
     ui.say(&match &dir {
         Some(dir) => format!(
             "Wrote valency.toml. Check it, then run valency submit {}.",
-            dir.display()
+            shell_arg(dir.display().to_string())
         ),
         None => "Wrote valency.toml. Check it, then run valency submit.".to_owned(),
     });
@@ -318,8 +318,8 @@ fn save_interview(ui: &impl Ui, root: &Path, answers: &Answers, dir: Option<&Pat
                         let again = match dir {
                             Some(dir) => format!(
                                 "{} {}",
-                                join_with_typed_separator(dir, &name),
-                                dir.display()
+                                shell_arg(join_with_typed_separator(dir, &name)),
+                                shell_arg(dir.display().to_string())
                             ),
                             None => name.clone(),
                         };
@@ -339,6 +339,15 @@ fn save_interview(ui: &impl Ui, root: &Path, answers: &Answers, dir: Option<&Pat
                 return;
             }
         }
+    }
+}
+
+/// Double quotes keep a path with spaces one argument in sh, PowerShell and cmd.
+fn shell_arg(path: String) -> String {
+    if path.contains(char::is_whitespace) {
+        format!("\"{path}\"")
+    } else {
+        path
     }
 }
 
@@ -1288,10 +1297,23 @@ mod tests {
         let answers: Answers =
             toml::from_str(include_str!("../../tests/fixtures/answers/example.toml")).unwrap();
         for (dir, again) in [
-            (None, "valency init --answers .valency-answers.json"),
+            (
+                None,
+                "valency init --answers .valency-answers.json".to_owned(),
+            ),
             (
                 Some(Path::new("works/ice-trends")),
-                "valency init --answers works/ice-trends/.valency-answers.json works/ice-trends",
+                "valency init --answers works/ice-trends/.valency-answers.json works/ice-trends"
+                    .to_owned(),
+            ),
+            (
+                Some(Path::new("My Papers")),
+                format!(
+                    "valency init --answers \"{}\" \"My Papers\"",
+                    Path::new("My Papers")
+                        .join(".valency-answers.json")
+                        .display()
+                ),
             ),
         ] {
             let root = tempfile::tempdir().unwrap();
@@ -1300,7 +1322,7 @@ mod tests {
             save_interview(&ui, root.path(), &answers, dir);
 
             let said = ui.lines.borrow().join("\n");
-            assert!(said.ends_with(again), "{said}");
+            assert!(said.ends_with(&again), "{said}");
         }
     }
 }
