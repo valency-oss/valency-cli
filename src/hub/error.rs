@@ -58,6 +58,8 @@ pub struct ApiError {
     pub cap: Option<i64>,
     pub retry_after: Option<Duration>,
     pub body: Value,
+    /// `token_permission`: VALENCY_TOKEN's hint, so the researcher can find it in Hub.
+    pub token_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -260,7 +262,11 @@ impl fmt::Display for HubError {
         match self {
             HubError::Api(err) => {
                 if err.code == "token_permission" {
-                    write!(f, "VALENCY_TOKEN can't do that (token_permission).")?;
+                    write!(
+                        f,
+                        "{} can't do that (token_permission).",
+                        named_token(err.token_hint.as_deref())
+                    )?;
                 } else {
                     write!(f, "{}", coded(&err.message, &err.code))?;
                 }
@@ -336,6 +342,14 @@ fn write_field_errors(f: &mut fmt::Formatter<'_>, errors: &[FieldError]) -> fmt:
     Ok(())
 }
 
+/// `VALENCY_TOKEN (tok_AbCd…Qex8)`, or just `VALENCY_TOKEN` when there is no hint.
+pub fn named_token(hint: Option<&str>) -> String {
+    match hint {
+        Some(hint) => format!("VALENCY_TOKEN ({hint})"),
+        None => "VALENCY_TOKEN".to_owned(),
+    }
+}
+
 impl ApiError {
     fn from_wire(status: u16, wire: wire::ErrorBodyV1, body: Value) -> Self {
         ApiError {
@@ -389,6 +403,7 @@ impl ApiError {
             cap: wire.cap,
             retry_after: None,
             body,
+            token_hint: None,
         }
     }
 }

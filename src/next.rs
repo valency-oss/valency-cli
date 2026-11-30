@@ -128,7 +128,8 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
     match code {
         "cli_token_missing" | "cli_token_invalid" => researcher(NEW_TOKEN, false),
         "token_permission" => researcher(
-            "Turn on \"Submit papers\" for this token in Hub under Settings > Access tokens.",
+            "Turn on \"Submit papers\" for this token in Hub under Settings > Access tokens, or set \
+             VALENCY_TOKEN to the token you turned it on for.",
             false,
         ),
         "not_entitled" => researcher("Contact Valency to get Hub access for this account.", false),

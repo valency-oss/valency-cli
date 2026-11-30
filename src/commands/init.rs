@@ -202,7 +202,9 @@ pub async fn init(
     ui.done_waiting();
     let me = me?;
     if !me.can_submit {
-        return Err(CliError::TokenCannotSubmit);
+        return Err(CliError::TokenCannotSubmit {
+            hint: hub.token_hint(),
+        });
     }
     if given.is_none() && !json {
         ui.connected(&me.user.email, &connected(&me));
@@ -672,7 +674,18 @@ mod tests {
             .await
             .unwrap_err();
 
-        assert!(matches!(err, CliError::TokenCannotSubmit), "{err:?}");
+        assert!(matches!(err, CliError::TokenCannotSubmit { .. }), "{err:?}");
+        assert_eq!(
+            err.to_string(),
+            "VALENCY_TOKEN can't submit papers (token_permission)."
+        );
+        let hinted = CliError::TokenCannotSubmit {
+            hint: Some("tok_AbCd…Qex8".into()),
+        };
+        assert_eq!(
+            hinted.to_string(),
+            "VALENCY_TOKEN (tok_AbCd…Qex8) can't submit papers (token_permission)."
+        );
         assert!(
             err.next().step.starts_with("Turn on \"Submit papers\""),
             "{err}"
