@@ -152,6 +152,36 @@ fn a_whitelist_pattern_does_not_bring_hidden_files_back() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn a_whitelist_pattern_does_not_bring_back_files_with_the_hidden_attribute() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write(root, ".gitignore", "*\n!*/\n!*.tex\n");
+    write(root, "paper.tex", "x");
+    write(root, "draft.tex", "x");
+    write(root, "old/x.tex", "x");
+    for hidden in ["draft.tex", "old"] {
+        let status = std::process::Command::new("attrib")
+            .arg("+h")
+            .arg(root.join(hidden))
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    let packed = pack(root).unwrap();
+    assert_eq!(paths(&packed), ["paper.tex"]);
+    assert_eq!(
+        skipped(&packed),
+        [
+            (".gitignore", Reason::Hidden),
+            ("draft.tex", Reason::Hidden),
+            ("old/", Reason::Hidden),
+        ]
+    );
+}
+
 #[test]
 fn only_the_top_level_valency_toml_is_left_out() {
     let dir = paper_with_untracked_files();
@@ -278,7 +308,8 @@ fn an_unparsable_ignore_file_stops_the_pack() {
         match pack(dir.path()) {
             Err(err @ PackError::IgnoreFile { .. }) => {
                 assert_eq!(err.code(), "ignore_file_invalid");
-                assert!(err.to_string().contains(rel), "{err}");
+                let shown = rel.replace('/', std::path::MAIN_SEPARATOR_STR);
+                assert!(err.to_string().contains(&shown), "{err}");
             }
             other => panic!("{rel}: expected IgnoreFile, got {:?}", other.err()),
         }

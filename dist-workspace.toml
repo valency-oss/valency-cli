@@ -6,14 +6,16 @@ cargo-dist-version = "0.34.0"
 ci = "github"
 installers = ["shell", "powershell"]
 targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-musl", "x86_64-apple-darwin", "x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"]
-# Off while the repository is private: the Team plan attests public repositories only. Turn it back on in the PR that makes the repository public
-github-attestations = false
+github-attestations = true
 install-path = ["$XDG_BIN_HOME/", "$XDG_DATA_HOME/../bin", "~/.local/bin"]
 pr-run-mode = "plan"
-# Releases start from a manual dispatch with a tag; the default tag "dry-run" builds every target and publishes nothing
+# Releases start from a manual dispatch with a tag; the default tag "dry-run" builds and attests every target but creates no release
 dispatch-releases = true
 precise-builds = true
 install-updater = false
+# release.yml copies dist-manifest.json into the release itself, which dist's template doesn't do.
+# Keep that step when dist init regenerates the file
+allow-dirty = ["ci"]
 
 [dist.github-custom-runners]
 x86_64-unknown-linux-musl = "ubuntu-24.04"

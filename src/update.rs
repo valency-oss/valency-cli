@@ -325,17 +325,25 @@ impl Release {
     }
 }
 
-async fn latest(releases: &str, timeout: Duration) -> Result<Release, String> {
-    let bytes = download(
-        &format!("{releases}/latest/download/dist-manifest.json"),
-        timeout,
-    )
-    .await?;
-    Release::from_manifest(&bytes, APP)
+/// GitHub's `latest` skips prereleases, so it answers 404 until there is a stable release.
+async fn latest(releases: &str, timeout: Duration) -> Result<Release, UpdateError> {
+    let url = format!("{releases}/latest/download/dist-manifest.json");
+    let bytes = match download(&url, timeout).await {
+        Ok(bytes) => bytes,
+        Err(Download::NotFound) => return Err(UpdateError::NoStableRelease { url }),
+        Err(Download::Failed(detail)) => return Err(UpdateError::Check(detail)),
+    };
+    Release::from_manifest(&bytes, APP).map_err(UpdateError::Check)
 }
 
-async fn download(url: &str, timeout: Duration) -> Result<Vec<u8>, String> {
-    let failed = |e: reqwest::Error| format!("{url}: {}", crate::hub::error::chain(&e));
+enum Download {
+    NotFound,
+    Failed(String),
+}
+
+async fn download(url: &str, timeout: Duration) -> Result<Vec<u8>, Download> {
+    let failed =
+        |e: reqwest::Error| Download::Failed(format!("{url}: {}", crate::hub::error::chain(&e)));
     let http = reqwest::Client::builder()
         .user_agent(concat!("valency-cli/", env!("CARGO_PKG_VERSION")))
         .timeout(timeout)
@@ -343,8 +351,14 @@ async fn download(url: &str, timeout: Duration) -> Result<Vec<u8>, String> {
         .map_err(failed)?;
     let response = http.get(url).send().await.map_err(failed)?;
     let status = response.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Err(Download::NotFound);
+    }
     if !status.is_success() {
-        return Err(format!("{url} answered HTTP {}", status.as_u16()));
+        return Err(Download::Failed(format!(
+            "{url} answered HTTP {}",
+            status.as_u16()
+        )));
     }
     Ok(response.bytes().await.map_err(failed)?.to_vec())
 }
@@ -439,7 +453,7 @@ impl Updater {
         if !receipt.installed(&exe) {
             return Err(UpdateError::Unavailable(format!(
                 "this copy is {}, and the Valency installer put its copy in {}",
-                exe.display(),
+                without_verbatim_prefix(&exe),
                 receipt.install_prefix.display()
             )));
         }
@@ -457,9 +471,7 @@ impl Updater {
     }
 
     pub async fn update(&self) -> Result<Outcome, UpdateError> {
-        let release = latest(&self.releases, UPDATE_TIMEOUT)
-            .await
-            .map_err(UpdateError::Check)?;
+        let release = latest(&self.releases, UPDATE_TIMEOUT).await?;
         if release.version <= self.current {
             return Ok(Outcome::Latest(release.version));
         }
@@ -467,10 +479,41 @@ impl Updater {
         let url = format!("{}/download/{}/{INSTALLER}", self.releases, release.tag);
         let script = download(&url, UPDATE_TIMEOUT)
             .await
-            .map_err(UpdateError::Install)?;
+            .map_err(|err| match err {
+                Download::NotFound => UpdateError::Install(format!("{url} answered HTTP 404")),
+                Download::Failed(detail) => UpdateError::Install(detail),
+            })?;
         self.install(&script)
             .map_err(|e| UpdateError::Install(e.to_string()))?;
-        Ok(Outcome::Updated(release.version))
+        let exe = without_verbatim_prefix(&self.exe);
+        match self.installed_version() {
+            Some(Ok(installed)) if installed != release.version => Err(UpdateError::Install(
+                format!("the installer finished, but {exe} is still valency {installed}"),
+            )),
+            Some(Err(printed)) => Err(UpdateError::Install(format!(
+                "the installer finished, but {exe} --version printed {printed:?}"
+            ))),
+            _ => Ok(Outcome::Updated(release.version)),
+        }
+    }
+
+    /// None when the copy can't be run; `Err` with what it printed when that isn't
+    /// `valency <version>`.
+    fn installed_version(&self) -> Option<Result<Version, String>> {
+        let output = std::process::Command::new(&self.exe)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|output| output.status.success())?;
+        let printed = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        Some(
+            printed
+                .strip_prefix("valency ")
+                .and_then(|version| Version::parse(version).ok())
+                .ok_or(printed),
+        )
     }
 
     async fn update_and_say(&self, then: &str) -> Option<Outcome> {
@@ -539,6 +582,16 @@ impl Updater {
     }
 }
 
+/// On Windows, `fs::canonicalize` puts `\\?\` in front of `C:\` and `\\?\UNC\` in place of `\\`.
+fn without_verbatim_prefix(path: &Path) -> String {
+    let path = path.display().to_string();
+    match path.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_owned(),
+        Some(rest) if rest.starts_with(r"UNC\") => format!(r"\\{}", &rest[4..]),
+        _ => path,
+    }
+}
+
 /// Windows won't overwrite a running executable, but it will rename one.
 fn move_running_exe_aside(exe: &Path) -> io::Result<PathBuf> {
     let aside = exe.with_extension("exe.old");
@@ -558,6 +611,7 @@ fn move_running_exe_aside(exe: &Path) -> io::Result<PathBuf> {
 #[derive(Debug)]
 pub enum UpdateError {
     Unavailable(String),
+    NoStableRelease { url: String },
     Check(String),
     Install(String),
 }
@@ -566,6 +620,7 @@ impl UpdateError {
     pub fn code(&self) -> &'static str {
         match self {
             UpdateError::Unavailable(_) => "upgrade_unavailable",
+            UpdateError::NoStableRelease { .. } => "no_stable_release",
             UpdateError::Check(_) => "update_check_failed",
             UpdateError::Install(_) => "update_failed",
         }
@@ -579,6 +634,11 @@ impl fmt::Display for UpdateError {
             UpdateError::Unavailable(reason) => {
                 write!(f, "valency can't update itself: {reason} ({code}).")
             }
+            UpdateError::NoStableRelease { url } => write!(
+                f,
+                "valency upgrade moves only to stable releases, and github.com has no stable \
+                 release of valency with a release manifest yet ({code}): {url} answered HTTP 404."
+            ),
             UpdateError::Check(detail) => {
                 write!(
                     f,
