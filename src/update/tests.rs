@@ -411,3 +411,17 @@ fn a_windows_canonical_path_is_shown_without_its_verbatim_prefix() {
         "/usr/bin/valency"
     );
 }
+
+#[tokio::test]
+async fn upgrade_with_no_stable_release_says_so_and_is_not_retried() {
+    let server = releases(ResponseTemplate::new(404)).await;
+    let setup = Setup::new("0.1.0-rc.2", &server.uri());
+
+    let err = setup.daily.updater.update().await.unwrap_err();
+
+    assert_eq!(err.code(), "no_stable_release");
+    assert!(err.to_string().contains("only to stable releases"), "{err}");
+    let next = crate::next::for_code(err.code(), None);
+    assert!(!next.retry);
+    assert!(next.step.contains("release candidate"), "{}", next.step);
+}

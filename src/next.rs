@@ -134,6 +134,12 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
         "not_entitled" => researcher("Contact Valency to get Hub access for this account.", false),
         "cli_upgrade_required" | "etag_required" => researcher(UPDATE, false),
         "upgrade_unavailable" => researcher("Update valency the way you installed it.", false),
+        "no_stable_release" => researcher(
+            "To move to another release candidate, run its installer: \
+             https://github.com/valency-oss/valency-cli/releases lists each one with its install \
+             command.",
+            false,
+        ),
         "update_check_failed" => agent(
             "Wait a minute, then run valency upgrade. If it keeps failing, check that \
              github.com is reachable through the network and any proxy.",
