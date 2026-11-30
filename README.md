@@ -79,8 +79,9 @@ folder to your `PATH`. Open a new terminal, then run `valency --version`.
 
 The shell installer checks the download against the SHA-256 recorded in the release, but only when
 `sha256sum` is installed; without it, the installer says it skipped the check. The PowerShell
-installer does not check. Platform archives have a GitHub artifact attestation, except in releases
-made while the repository was private, which have none. To check an archive you downloaded:
+installer does not check. Platform archives have a GitHub artifact attestation from v0.1.0-rc.3
+on. Earlier releases were made while the repository was private and have none. To check an
+archive you downloaded:
 
 ```sh
 gh attestation verify valency-x86_64-pc-windows-msvc.zip --repo valency-oss/valency-cli
@@ -287,8 +288,9 @@ Releases are built by [dist](https://github.com/axodotdev/cargo-dist) from `dist
 GitHub release, which `valency upgrade` reads, and `allow-dirty = ["ci"]` keeps dist from
 rewriting it. After changing `dist-workspace.toml`, remove that line, run `dist generate`, put the
 copy step back, restore the line, and check the result with `dist plan`, which lists what a
-release would contain. To build all five targets without publishing,
-run the Release workflow from the Actions tab with the default tag `dry-run`. To publish, set
+release would contain. To build all five targets without making a release,
+run the Release workflow from the Actions tab with the default tag `dry-run`; it still attests
+the archives it builds. To publish, set
 `version` in `Cargo.toml` to the release version on `main`, then run it with that version as the
 tag, for example `v0.1.0`. CI runs the tests on Linux, macOS and Windows for every pull
 request.
