@@ -85,7 +85,7 @@ Once `valency submit` finalizes a draft, `[hub]` stores the work ID and `valency
 
 ### Nothing in the folder would be sent (`archive_empty`)
 
-`valency submit` and `valency submit --dry-run` exit `2` before any upload when the folder has no files to send. Usually a `.hubignore` or `.gitignore` leaves out every file, as `*` does. Change the ignore file so the paper's files are included, then run `valency submit --dry-run` to check the list. `valency.toml`, hidden files and symlinks are never sent, so they don't count.
+`valency submit` and `valency submit --dry-run` exit `2` before any upload when the folder has no files to send. Usually a `.hubignore` or `.gitignore` leaves out every file, as `*` does. Change the ignore file so the paper's files are included, then run `valency submit --dry-run` to check the list. Hidden files and symlinks are never packed, and `valency.toml` is sent separately as the answers, so they don't count.
 
 ### Archive exceeds size or file-count limit
 
