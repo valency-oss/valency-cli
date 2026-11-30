@@ -308,7 +308,8 @@ fn an_unparsable_ignore_file_stops_the_pack() {
         match pack(dir.path()) {
             Err(err @ PackError::IgnoreFile { .. }) => {
                 assert_eq!(err.code(), "ignore_file_invalid");
-                assert!(err.to_string().contains(rel), "{err}");
+                let shown = rel.replace('/', std::path::MAIN_SEPARATOR_STR);
+                assert!(err.to_string().contains(&shown), "{err}");
             }
             other => panic!("{rel}: expected IgnoreFile, got {:?}", other.err()),
         }
