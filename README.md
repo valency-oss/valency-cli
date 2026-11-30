@@ -190,10 +190,8 @@ Submit from a clean staging folder that holds only `valency.toml` and what the p
 as the built PDF or the sources. Don't submit a checkout or its `build/` folder directly: stale
 files there go to Hub with the paper.
 
-A minimal GitHub Actions job. While the CLI's repository is private, it installs a pinned release
-with `gh release download`, using a token that can read `valency-oss/valency-cli`. Once releases
-are public, the installer works too:
-`curl -fsSL https://github.com/valency-oss/valency-cli/releases/download/v0.1.0-rc.3/valency-installer.sh | sh`.
+A minimal GitHub Actions job. It installs a pinned release with that release's installer, into a
+folder it adds to the job's `PATH`.
 
 ```yaml
 name: Submit the paper to Valency Hub
@@ -211,14 +209,13 @@ jobs:
         with:
           root_file: main.tex
       - name: Install valency
+        shell: bash
         env:
-          GH_TOKEN: ${{ secrets.VALENCY_CLI_READ_TOKEN }}
+          VALENCY_INSTALL_DIR: ${{ runner.temp }}/bin
+          VALENCY_NO_MODIFY_PATH: 1
         run: |
-          gh release download "$VALENCY_VERSION" --repo valency-oss/valency-cli \
-            --pattern valency-x86_64-unknown-linux-musl.tar.xz --dir "$RUNNER_TEMP"
-          tar -xJf "$RUNNER_TEMP/valency-x86_64-unknown-linux-musl.tar.xz" \
-            --strip-components=1 -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          curl -fsSL "https://github.com/valency-oss/valency-cli/releases/download/$VALENCY_VERSION/valency-installer.sh" | sh
+          echo "$VALENCY_INSTALL_DIR" >> "$GITHUB_PATH"
       - name: Stage what Hub gets
         run: |
           mkdir "$RUNNER_TEMP/paper"
