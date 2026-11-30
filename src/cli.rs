@@ -568,7 +568,9 @@ pub enum CliError {
         path: PathBuf,
         source: io::Error,
     },
-    TokenCannotSubmit,
+    TokenCannotSubmit {
+        hint: Option<String>,
+    },
     NotAttested,
     Answers(AnswersError),
     Prompt(PromptError),
@@ -641,7 +643,7 @@ impl CliError {
             CliError::WorkMismatch { .. } => "work_mismatch",
             CliError::WorkRemoved { .. } => "work_removed",
             CliError::DirInvalid { .. } => "dir_invalid",
-            CliError::TokenCannotSubmit => "token_permission",
+            CliError::TokenCannotSubmit { .. } => "token_permission",
             CliError::NotAttested => "not_attested",
             CliError::Answers(err) => err.code(),
             CliError::Prompt(PromptError::Cancelled) => "cancelled",
@@ -821,9 +823,11 @@ impl fmt::Display for CliError {
             CliError::ValencyTomlExists => {
                 write!(f, "valency.toml already exists (valency_toml_exists).")
             }
-            CliError::TokenCannotSubmit => {
-                write!(f, "VALENCY_TOKEN can't submit papers (token_permission).")
-            }
+            CliError::TokenCannotSubmit { hint } => write!(
+                f,
+                "{} can't submit papers (token_permission).",
+                crate::hub::named_token(hint.as_deref())
+            ),
             CliError::NotAttested => write!(
                 f,
                 "valency.toml needs the attestation (not_attested), so it wasn't written."
@@ -1387,7 +1391,7 @@ mod tests {
                 path: path.clone(),
                 source: io(),
             },
-            CliError::TokenCannotSubmit,
+            CliError::TokenCannotSubmit { hint: None },
             CliError::NotAttested,
             answers(AnswersSource::Stdin),
             answers(AnswersSource::File("/nonexistent/answers.json".into())),

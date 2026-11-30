@@ -9,7 +9,7 @@ use crate::archive::{self, Limits};
 use crate::authors_book::{AuthorsBook, BookEntry, person_key};
 use crate::cli::CliError;
 use crate::hub::{AuthorDraft, DraftAuthor, HubApi, Organization, TexHead, User};
-use crate::paper::{self, Choice};
+use crate::paper::{self, Choice, Reading, Survey};
 
 const HUB_MAX_TEX_HEADS: usize = 16;
 const HUB_TEX_HEAD_BYTES: u64 = paper::HEAD_BYTES;
@@ -28,7 +28,7 @@ pub enum Source {
     Saved,
     TexWithoutRoot,
     NoTex,
-    /// The researcher chose this PDF as the paper.
+    /// The paper is this PDF: the researcher chose it, or Hub reads the folder as it.
     Pdf(String),
 }
 
@@ -93,12 +93,14 @@ pub async fn extract(
         Some(Choice::Tex(main)) => tex_heads(root, Some(main))?,
         None => tex_heads(root, None)?,
     };
-    let from_hub = if tex.is_empty() {
-        None
-    } else {
-        Some(hub.draft_authors(&tex).await?)
-    };
-    Ok(merge(from_hub, user, book))
+    if tex.is_empty() {
+        let mut draft = merge(None, user, book);
+        if let Reading::Pdf(pdf) = Survey::of(root, &archive::list(root, Limits::HUB)?)?.reading() {
+            draft.source = Source::Pdf(pdf);
+        }
+        return Ok(draft);
+    }
+    Ok(merge(Some(hub.draft_authors(&tex).await?), user, book))
 }
 
 fn saved(mut authors: Vec<Author>, user: &User, book: &[BookEntry]) -> Draft {
@@ -434,9 +436,10 @@ pub fn found_line(draft: &Draft) -> String {
                            starts with you."
             .to_owned(),
         Source::NoTex => "No .tex files here, so the author list starts with you.".to_owned(),
-        Source::Pdf(pdf) => {
-            format!("The paper is {pdf}, a PDF, so the author list starts with you.")
-        }
+        Source::Pdf(pdf) => format!(
+            "{} Authors can't be drafted from a PDF, so the author list starts with you.",
+            Reading::Pdf(pdf.clone()).line()
+        ),
     }
 }
 
@@ -926,11 +929,20 @@ mod tests {
         let pdf_only = tempfile::tempdir().unwrap();
         fs::write(pdf_only.path().join("paper.pdf"), "%PDF").unwrap();
         let hub = FakeHub::default();
-        let draft = draft(&hub, pdf_only.path(), &ada(), &[], None)
+        let pdf_draft = draft(&hub, pdf_only.path(), &ada(), &[], None)
             .await
             .unwrap();
-        assert_eq!(draft.source, Source::NoTex);
+        assert_eq!(pdf_draft.source, Source::Pdf("paper.pdf".into()));
+        assert_eq!(
+            found_line(&pdf_draft),
+            "Hub will read this as a PDF (paper.pdf). Authors can't be drafted from a PDF, so the \
+             author list starts with you."
+        );
         assert!(hub.calls().is_empty());
+
+        let empty = tempfile::tempdir().unwrap();
+        let empty_draft = draft(&hub, empty.path(), &ada(), &[], None).await.unwrap();
+        assert_eq!(empty_draft.source, Source::NoTex);
     }
 
     #[test]

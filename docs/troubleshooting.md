@@ -8,6 +8,10 @@
 2. Export the token in your shell (`export VALENCY_TOKEN="<token>"` on macOS and Linux, or `[Environment]::SetEnvironmentVariable("VALENCY_TOKEN", "<token>", "User")` in Windows PowerShell).
 3. Open a new terminal and run `valency init --questions` to verify connectivity.
 
+### `VALENCY_TOKEN` can't submit papers (`token_permission`)
+
+The error names the token as Hub's token list shows it, such as `tok_AbCd…Qex8`. Find that token in Valency Hub **Settings > Access tokens** and turn on **Submit papers** for it, or set `VALENCY_TOKEN` to the token you turned it on for.
+
 ### Missing account profile name
 
 If Hub refuses your submission because your account has no profile name, add your given and family names in Valency Hub **Settings**, then rerun the command.

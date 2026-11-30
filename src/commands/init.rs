@@ -202,7 +202,9 @@ pub async fn init(
     ui.done_waiting();
     let me = me?;
     if !me.can_submit {
-        return Err(CliError::TokenCannotSubmit);
+        return Err(CliError::TokenCannotSubmit {
+            hint: hub.token_hint(),
+        });
     }
     if given.is_none() && !json {
         ui.connected(&me.user.email, &connected(&me));
@@ -253,6 +255,10 @@ pub async fn init(
     if let Some(saved) = saved_answers {
         forget_saved_interview(ui, &saved);
     }
+    if let (true, Some(install), Some(book)) = (interviewed, install_skill, &book) {
+        offer_skill(ui, root, book, install);
+    }
+    // Last, so the next step doesn't scroll away above the skill offer.
     ui.success(&match &dir {
         Some(dir) => format!(
             "Wrote valency.toml. Check it, then run valency submit {}.",
@@ -260,9 +266,6 @@ pub async fn init(
         ),
         None => "Wrote valency.toml. Check it, then run valency submit.".to_owned(),
     });
-    if let (true, Some(install), Some(book)) = (interviewed, install_skill, &book) {
-        offer_skill(ui, root, book, install);
-    }
     print_json(json, &path, true);
     Ok(())
 }
@@ -671,7 +674,18 @@ mod tests {
             .await
             .unwrap_err();
 
-        assert!(matches!(err, CliError::TokenCannotSubmit), "{err:?}");
+        assert!(matches!(err, CliError::TokenCannotSubmit { .. }), "{err:?}");
+        assert_eq!(
+            err.to_string(),
+            "VALENCY_TOKEN can't submit papers (token_permission)."
+        );
+        let hinted = CliError::TokenCannotSubmit {
+            hint: Some("tok_AbCd…Qex8".into()),
+        };
+        assert_eq!(
+            hinted.to_string(),
+            "VALENCY_TOKEN (tok_AbCd…Qex8) can't submit papers (token_permission)."
+        );
         assert!(
             err.next().step.starts_with("Turn on \"Submit papers\""),
             "{err}"
@@ -977,7 +991,9 @@ mod tests {
 
         assert!(
             ui.transcript().contains(
-                &"The paper is main.pdf, a PDF, so the author list starts with you.".into()
+                &"Hub will read this as a PDF (main.pdf). Authors can't be drafted from a PDF, so the \
+                    author list starts with you."
+                    .into()
             ),
             "{:?}",
             ui.transcript()
@@ -992,6 +1008,24 @@ mod tests {
             (written.pdf.as_deref(), written.tex.as_deref()),
             (Some("main.pdf"), None)
         );
+    }
+
+    #[tokio::test]
+    async fn a_lone_pdf_is_named_as_the_paper_and_left_for_hub_to_read() {
+        let mut folder = Folder::new();
+        fs::write(folder.root().join("arxiv__2609.10678.pdf"), "%PDF").unwrap();
+        let hub = terminal_hub().check_replies([Ok(())]);
+        let ui = interview();
+
+        folder.init(&hub, &ui, None, false, "").await.unwrap();
+
+        assert_eq!(
+            ui.transcript()[1],
+            "Hub will read this as a PDF (arxiv__2609.10678.pdf). Authors can't be drafted from \
+             a PDF, so the author list starts with you."
+        );
+        let written = valency_toml::read(&folder.toml()).unwrap();
+        assert_eq!((written.pdf, written.tex), (None, None));
     }
 
     #[tokio::test]
@@ -1199,12 +1233,18 @@ mod tests {
         let book = AuthorsBook::open_at(folder.book.clone());
         let install = || {
             installs.set(installs.get() + 1);
+            ui.say("Installed the Valency skill for your agents: .agents/skills/valency");
             Ok(())
         };
         let hub = terminal_hub().check_replies([Ok(())]);
         init(&hub, &folder.root(), ui, book, ready, false, Some(&install))
             .await
             .unwrap();
+        // Installed, declined, stopped or never offered: the next step is what's left on screen.
+        assert_eq!(
+            ui.transcript().last().unwrap(),
+            "Wrote valency.toml. Check it, then run valency submit."
+        );
     }
 
     fn interview_then(last: (&'static str, crate::ui::fake::Reply)) -> Script {
@@ -1270,6 +1310,10 @@ mod tests {
         let said = ui.transcript().join("\n");
         assert!(said.contains("(skill_install_failed)"), "{said}");
         assert!(said.contains("then run valency skill install."), "{said}");
+        assert_eq!(
+            ui.transcript().last().unwrap(),
+            "Wrote valency.toml. Check it, then run valency submit."
+        );
     }
 
     #[tokio::test]
