@@ -485,7 +485,35 @@ impl Updater {
             })?;
         self.install(&script)
             .map_err(|e| UpdateError::Install(e.to_string()))?;
-        Ok(Outcome::Updated(release.version))
+        let exe = without_verbatim_prefix(&self.exe);
+        match self.installed_version() {
+            Some(Ok(installed)) if installed != release.version => Err(UpdateError::Install(
+                format!("the installer finished, but {exe} is still valency {installed}"),
+            )),
+            Some(Err(printed)) => Err(UpdateError::Install(format!(
+                "the installer finished, but {exe} --version printed {printed:?}"
+            ))),
+            _ => Ok(Outcome::Updated(release.version)),
+        }
+    }
+
+    /// None when the copy can't be run; `Err` with what it printed when that isn't
+    /// `valency <version>`.
+    fn installed_version(&self) -> Option<Result<Version, String>> {
+        let output = std::process::Command::new(&self.exe)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|output| output.status.success())?;
+        let printed = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        Some(
+            printed
+                .strip_prefix("valency ")
+                .and_then(|version| Version::parse(version).ok())
+                .ok_or(printed),
+        )
     }
 
     async fn update_and_say(&self, then: &str) -> Option<Outcome> {
