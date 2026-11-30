@@ -227,8 +227,16 @@ pub async fn init(
                 .as_ref()
                 .map_or_else(|| survey.reading(), Choice::reading);
             match &reading {
-                Reading::Pdf(path) | Reading::Latex(path) => {
-                    ui.say(&format!("Found your manuscript: {path}"));
+                Reading::Pdf(path) => {
+                    ui.say(&format!(
+                        "Found your manuscript: {path} (Hub will read it as a PDF)"
+                    ));
+                    ui.say("This step saves your answers. Upload with valency submit when you're ready.");
+                }
+                Reading::Latex(path) => {
+                    ui.say(&format!(
+                        "Found your manuscript: {path} (Hub will read it as LaTeX)"
+                    ));
                     ui.say("This step saves your answers. Upload with valency submit when you're ready.");
                 }
                 _ => ui.say(&reading.line()),
@@ -1096,6 +1104,10 @@ mod tests {
         let transcript = ui.transcript().join("\n");
         let before_license = transcript.split_once("? License").unwrap().0;
         assert!(
+            !transcript.contains("Hub will read this as"),
+            "{transcript}"
+        );
+        assert!(
             before_license.contains("Valency Hub · staging"),
             "{before_license}"
         );
@@ -1103,9 +1115,7 @@ mod tests {
             before_license.contains("Found your manuscript: arxiv__2609.10678.pdf"),
             "{before_license}"
         );
-        let (before_byline, after_byline) = transcript
-            .split_once("For a PDF, the author list starts with your account name.")
-            .unwrap();
+        let (before_byline, after_byline) = transcript.split_once(prompts::PDF_AUTHORS).unwrap();
         assert!(
             before_byline.contains("? Do you have code"),
             "{before_byline}"

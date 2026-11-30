@@ -69,7 +69,7 @@ Next, `valency init` walks through five sections:
    - Use the arrow keys to move across roles.
    - Press `Space` or `Enter` on a role to assign a model.
    - Press `Tab` to jump to **Continue**, or press `N` to record no AI contributions.
-4. **Authors.** Review your saved author list if you have one. Otherwise, Valency drafts the list from LaTeX or starts it with your account name for a PDF. You can edit names, order, affiliations, and ORCID iDs, and add co-authors. Every co-author requires an email address.
+4. **Authors.** Review your saved author list if you have one. Otherwise, Valency drafts the list from LaTeX. Authors can't be drafted from a PDF, so for a PDF the list starts with your account name; add your co-authors here, or on Hub before you publish. You can edit names, order, affiliations, and ORCID iDs, and add co-authors. Every co-author requires an email address.
 5. **Confirmation.** Confirm that you are an author of the work or are authorized to submit it for an organization on the byline.
 
 When you finish, `valency init` validates your answers with Hub and writes `valency.toml` in the folder. After the optional agent skill prompt, it shows the manuscript, destination, and commands to create a private draft or preview the files first.

@@ -437,7 +437,8 @@ pub fn found_line(draft: &Draft) -> String {
             .to_owned(),
         Source::NoTex => "No .tex files here, so the author list starts with you.".to_owned(),
         Source::Pdf(pdf) => format!(
-            "{} Authors can't be drafted from a PDF, so the author list starts with you.",
+            "{} Authors can't be drafted from a PDF, so the author list starts with you; add \
+             your co-authors here, or on Hub before you publish.",
             Reading::Pdf(pdf.clone()).line()
         ),
     }
@@ -936,7 +937,7 @@ mod tests {
         assert_eq!(
             found_line(&pdf_draft),
             "Hub will read this as a PDF (paper.pdf). Authors can't be drafted from a PDF, so the \
-             author list starts with you."
+             author list starts with you; add your co-authors here, or on Hub before you publish."
         );
         assert!(hub.calls().is_empty());
 

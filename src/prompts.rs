@@ -24,6 +24,11 @@ fn tags(typed: &str) -> impl Iterator<Item = &str> {
     typed.split(',').map(str::trim).filter(|k| !k.is_empty())
 }
 
+/// Shown at the Authors step for a PDF, whose byline Hub can't draft.
+pub const PDF_AUTHORS: &str = "Authors can't be drafted from a PDF, so the author list starts with \
+                               your account name; add your co-authors here, or on Hub before you \
+                               publish.";
+
 /// `new_version`: `[hub]` names a paper already on Hub. Only a new version has version notes.
 pub fn ask_all(
     ui: &impl Ui,
@@ -43,7 +48,7 @@ pub fn ask_all(
     let ancillary = ancillary(ui)?;
     ui.section(4, "Authors");
     if matches!(draft.source, authors::Source::Pdf(_)) {
-        ui.say("For a PDF, the author list starts with your account name. You can edit it and add co-authors below.");
+        ui.say(PDF_AUTHORS);
     } else {
         ui.say(&authors::found_line(&draft));
     }

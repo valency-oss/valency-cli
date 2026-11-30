@@ -192,7 +192,7 @@ valency upgrade [--json]
 | --- | --- |
 | `0` | Success. Submission finalized, unchanged, dry run passed, or status read. |
 | `1` | Failure. Check the error message or JSON `error.code`. |
-| `2` | Usage error. Covers invalid flags, `dir_invalid`, `paper_file_invalid`, `work_mismatch`, `duplicate_answer_invalid`, and prompts that require a terminal (`not_a_terminal`, `valency_toml_exists`, `confirmation_needed`). |
+| `2` | Usage error. Covers invalid flags, `dir_invalid`, `paper_file_invalid`, `archive_empty`, `work_mismatch`, `duplicate_answer_invalid`, and prompts that require a terminal (`not_a_terminal`, `valency_toml_exists`, `confirmation_needed`). |
 | `75` | Unfinished (`EX_TEMPFAIL`). Triggered by `--wait`, Ctrl-C, a Hub rate limit, or an inline CLI update at a terminal. Run the same command again to continue. |
 | `141` | Downstream pipe closed early (for example when piped to `head`). |
 
