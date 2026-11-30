@@ -1,0 +1,209 @@
+# Command reference
+
+All commands accept `--json` and `-h` (`--help`). The top-level `valency` command also accepts `-V` (`--version`).
+
+## Global options
+
+| Flag | Description |
+| --- | --- |
+| `--json` | Write one JSON object to stdout. Human-readable progress and errors still go to stderr. |
+| `-h`, `--help` | Print help text for the command. |
+| `-V`, `--version` | Print the `valency` version. Supported on the top-level `valency` command only. |
+
+Commands that operate on a paper folder (`init`, `authors`, `submit`, `status`) accept an optional `[DIR]` argument at the end. When `DIR` is provided, `valency` runs as if started in `DIR`. File flags such as `--answers FILE` and `authors import FILE` still resolve relative to your current working directory.
+
+---
+
+## `valency init`
+
+Ask the submission questions, validate answers with Hub, and write `valency.toml`.
+
+```sh
+valency init [OPTIONS] [DIR]
+```
+
+### Options
+
+| Flag | Description |
+| --- | --- |
+| `--answers <FILE\|->` | Read answers as JSON from `FILE`, or from stdin with `-`, instead of asking interactively. |
+| `--yes` | Overwrite an existing `valency.toml` without prompting. Preserves the `[hub]` table. |
+| `--questions` | Print Hub reference lists, your author draft, and paper candidates without writing any files. Conflicts with `--answers` and `--yes`. |
+| `--pdf <FILE>` | With `--questions`, draft authors as if `FILE` (a path inside `DIR`) is the paper. Conflicts with `--tex`. |
+| `--tex <FILE>` | With `--questions`, draft authors from `FILE` (a path inside `DIR`) as the LaTeX main file. |
+
+### Behavior
+
+- Without `--answers`, `valency init` runs an interactive interview at a terminal.
+- If Hub rejects answers during an interactive run, `valency init` saves them to `.valency-answers.json` in the folder. Running `valency init --answers .valency-answers.json` removes that file once `valency.toml` is written.
+- `valency init` adds confirmed authors to your local author book (`~/.config/valency/authors.json` on macOS and Linux, `%APPDATA%\valency\authors.json` on Windows).
+- With `--questions --json`, `valency init` outputs `{"reference": {...}, "draft": {...}, "paper": {...}}`.
+
+---
+
+## `valency authors`
+
+Prepare, import, or inspect the `[[authors]]` byline in `valency.toml` independently of `valency init`.
+
+### `valency authors draft`
+
+Extract authors from LaTeX files via Hub and save them to `valency.toml`. Requires `VALENCY_TOKEN`.
+
+```sh
+valency authors draft [--yes] [DIR]
+```
+
+### `valency authors import`
+
+Import a JSON array of authors or `{"authors": [...]}` into `valency.toml`. Works offline without a token.
+
+```sh
+valency authors import <FILE|-> [--yes] [DIR]
+```
+
+Pass `-` to read from stdin. The author object format matches `valency init --answers`.
+
+### `valency authors show`
+
+Print the saved `[[authors]]` list from `valency.toml`. Works offline without a token.
+
+```sh
+valency authors show [DIR]
+```
+
+### Options and behavior
+
+- `--yes` replaces an existing `[[authors]]` list without asking.
+- `draft` and `import` replace only `[[authors]]` and preserve all other fields, comments, and `[hub]` in `valency.toml`.
+- With `--json`, all three subcommands print `{"authors": [...], "written": true|false, "path": "valency.toml"}`.
+
+---
+
+## `valency submit`
+
+Pack the paper folder, upload it to Hub, save answers from `valency.toml`, and finalize an unpublished draft.
+
+```sh
+valency submit [OPTIONS] [DIR]
+```
+
+### Options
+
+| Flag | Description |
+| --- | --- |
+| `--dry-run` | List packed files and archive SHA-256, validate `valency.toml` with Hub, and print what `submit` would do. Writes and uploads nothing. Conflicts with `--wait` and `--yes`. |
+| `--wait <DURATION>` | Stop after `DURATION` (for example `90s` or `10m`) and exit `75`. Run `valency submit` again to continue. |
+| `--yes` | Answer yes when `submit` asks before sending a new version, finishing a submission waiting in review on Hub, or resubmitting a removed work as a new paper. Never answers Hub's duplicate question. |
+| `--work <WORK_ID>` | Submit as a new version of `WORK_ID` when `valency.toml` has no `[hub]` table. Exits `2` (`work_mismatch`) if `[hub]` names a different work. Never falls back to a new paper. |
+| `--answer-duplicate <ANSWER>` | Answer Hub's possible-duplicate prompt: `new-version`, `different-work`, or `request-work`. Requires `--duplicate-work`. Conflicts with `--dry-run`. |
+| `--duplicate-work <WORK_ID>` | Work ID of the matched paper (`match.work.id`). Ensures the duplicate answer applies only to that match. Requires `--answer-duplicate`. |
+| `--duplicate-note <TEXT>` | With `different-work`, explain how the paper differs. With `request-work`, send a note to Valency staff. Requires `--answer-duplicate`. |
+| `--duplicate-author <N>` | With `request-work`, identify which byline position you are on the matched paper. Requires `--answer-duplicate`. |
+| `--pdf <FILE>` | Send only `FILE` (path inside `DIR`) as the paper, even if listed in `.gitignore` or `.hubignore`. Overrides `pdf` and `tex` in `valency.toml`. Conflicts with `--tex`. |
+| `--tex <FILE>` | Send the folder and instruct Hub to read `FILE` (path inside `DIR`) as the LaTeX main file. Overrides `pdf` and `tex` in `valency.toml`. |
+
+### JSON output
+
+With `--json`, `valency submit` prints one object on stdout:
+
+- `status`: `"finalized"`, `"unchanged"`, `"failed"`, or `"incomplete"`.
+- `finalized`: includes `review_url`, `work_id`, `submission_id`, and `finalized_by`.
+- `unchanged`: includes `title` and `linked: true` when Hub already held the same files as one of your papers and linked the folder to it.
+- `failed` and `incomplete`: include `next`, `retry`, and `who` alongside `status` (plus `review_url` when available). `failed` also includes a `failure` object.
+- With `--dry-run --json`: `status` is `"ready"`, with `archive` (`sha256`, `size`, `files`, `skipped`), `plan` (action, confirmation flag, message), and `paper` (`format`, `main_file`, `chosen_by`, `applies`, `warnings`).
+
+---
+
+## `valency status`
+
+Check where the folder's paper stands on Hub using read-only GET requests. Writes nothing.
+
+```sh
+valency status [OPTIONS] [DIR]
+```
+
+### Options
+
+| Flag | Description |
+| --- | --- |
+| `--work <WORK_ID>` | Query `WORK_ID` directly and ignore `[hub]` in `valency.toml`. |
+
+### Behavior and JSON output
+
+- If `valency.toml` has no `[hub]` table and `--work` is not passed, `valency status` reports `not_submitted` offline without needing a token.
+- Exits `0` whenever Hub responds. Exits `1` (`hub_pointer_not_found`) if Hub does not recognize the `[hub]` pointer.
+- With `--json`, prints `{"status", "message", "submission_id", "review_url", "work_id", "title"}` with `null` for fields that do not apply.
+- Possible `status` values: `not_submitted`, `waiting_for_upload`, `processing`, `in_review`, `waiting_for_approval`, `failed`, `on_hub`, `removed`, `unknown`.
+- `on_hub` means the paper is on Hub with no new version in progress (either waiting for approval or published). `failed` adds `failure`, `next`, `retry`, and `who`.
+
+---
+
+## `valency skill`
+
+Print or install the embedded agent skill (`SKILL.md`). Sends nothing to Hub.
+
+```sh
+valency skill
+valency skill install [--project | --global]
+```
+
+| Flag | Description |
+| --- | --- |
+| `--project` | Install into `.agents/skills/valency` and `.claude/skills/valency` in the current folder. This is the default. Conflicts with `--global`. |
+| `--global` | Install into `~/.agents/skills/valency` and `~/.claude/skills/valency`. |
+
+Running `valency skill install` again overwrites the installed skill with the copy embedded in your current `valency` version.
+
+---
+
+## `valency upgrade`
+
+Update `valency` to the latest stable GitHub release using the installer recorded in its install receipt. Sends nothing to Hub.
+
+```sh
+valency upgrade [--json]
+```
+
+- Updates only to stable releases. Never moves to a release candidate.
+- On Windows, leaves the previous binary beside the new one as `valency.exe.old`.
+- With `--json`, prints `{"current": "0.1.0", "latest": "0.2.0", "updated": true}`.
+- Exits `1` on `upgrade_unavailable`, `no_stable_release`, `update_check_failed`, or `update_failed`. Never exits `75`.
+
+---
+
+## Environment variables
+
+| Variable | Description |
+| --- | --- |
+| `VALENCY_TOKEN` | Personal access token from Hub **Settings > Access tokens** with **Submit papers** enabled. Required for Hub commands. |
+| `VALENCY_HUB_URL` | Base URL for Hub. Defaults to `https://hub.valency.io`. |
+| `VALENCY_NO_UPDATE_CHECK` | Set to any non-empty value to disable the daily update check. |
+| `CI`, `BUILD_NUMBER`, `RUN_ID` | When any of these is non-empty, disables the daily update check. (The check is also skipped when stdin, stdout, or stderr is not a terminal, or with `--json` or `--yes`.) |
+| `VALENCY_INSTALL_DIR` | Target folder used by the install script. |
+| `VALENCY_NO_MODIFY_PATH` | Set to `1` during installation to leave shell profiles unchanged. |
+| `NO_COLOR` | When present with any value, disables ANSI color output. |
+| `TERM` | Set to `dumb` to disable banners and terminal animations. |
+
+---
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success. Submission finalized, unchanged, dry run passed, or status read. |
+| `1` | Failure. Check the error message or JSON `error.code`. |
+| `2` | Usage error. Covers invalid flags, `dir_invalid`, `paper_file_invalid`, `work_mismatch`, `duplicate_answer_invalid`, and prompts that require a terminal (`not_a_terminal`, `valency_toml_exists`, `confirmation_needed`). |
+| `75` | Unfinished (`EX_TEMPFAIL`). Triggered by `--wait`, Ctrl-C, a Hub rate limit, or an inline CLI update at a terminal. Run the same command again to continue. |
+| `141` | Downstream pipe closed early (for example when piped to `head`). |
+
+## JSON error contract
+
+With `--json`, command failures print `{"error": {...}}` to stdout (invalid CLI flags print only their reason to stderr):
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `code` | string | Stable error identifier (for example `cli_token_invalid` or `confirmation_needed`). |
+| `message` | string | Human-readable explanation of what failed. |
+| `next` | string | Concrete next step to resolve the error. |
+| `retry` | boolean | `true` when running the exact same command again can succeed. |
+| `who` | string | `"researcher"` when only a human can perform the next step (token, permissions, files, or confirmation). Otherwise `"agent"`. |
