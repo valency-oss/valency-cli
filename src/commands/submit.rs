@@ -202,9 +202,7 @@ pub struct DuplicateAnswer {
     pub author_position: Option<i64>,
 }
 
-/// The longest note Hub keeps, in characters after trimming: a duplicate answer's note, and
-/// version notes.
-const NOTE_MAX: usize = 2000;
+const NOTE_MAX_CHARS: usize = 2000;
 
 impl DuplicateAnswer {
     /// The rules that hold whatever Hub asks, checked before anything is sent.
@@ -219,8 +217,10 @@ impl DuplicateAnswer {
         if !note.is_empty() && self.answer == QuestionAnswer::NewVersion {
             return invalid("--duplicate-note goes with different-work or request-work.");
         }
-        if note.chars().count() > NOTE_MAX {
-            return invalid(&format!("--duplicate-note is over {NOTE_MAX} characters."));
+        if note.chars().count() > NOTE_MAX_CHARS {
+            return invalid(&format!(
+                "--duplicate-note is over {NOTE_MAX_CHARS} characters."
+            ));
         }
         match self.author_position {
             Some(_) if self.answer != QuestionAnswer::RequestWork => {
@@ -243,14 +243,11 @@ pub struct SubmitOptions {
     pub duplicate: Option<DuplicateAnswer>,
     /// `--pdf` or `--tex`: which file is the paper, over valency.toml's choice.
     pub paper: Option<Choice>,
-    /// `--version-note`: this run's version notes, over valency.toml's `version_notes`.
     pub version_note: Option<String>,
 }
 
 pub(crate) const VERSION_NOTE_FLAG: &str = "--version-note";
 
-/// `--version-note` replaces valency.toml's `version_notes` in the answers this run sends, and
-/// leaves the file as it is, so a rerun of an old command line can't change it.
 pub(crate) fn with_version_note(
     mut answers: Answers,
     note: Option<&str>,
@@ -261,8 +258,8 @@ pub(crate) fn with_version_note(
     let chars = note.chars().count();
     let problem = if note.is_empty() {
         "--version-note is empty. Leave it off to send valency.toml's version_notes.".to_owned()
-    } else if chars > NOTE_MAX {
-        format!("--version-note is {chars} characters; Hub keeps at most {NOTE_MAX}.")
+    } else if chars > NOTE_MAX_CHARS {
+        format!("--version-note is {chars} characters; Hub keeps at most {NOTE_MAX_CHARS}.")
     } else {
         answers.version_notes = Some(note.to_owned());
         return Ok(answers);
@@ -896,8 +893,8 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                     let text = text.trim();
                     if note_needed && text.is_empty() {
                         Err("Add a line on how it differs.".to_owned())
-                    } else if text.chars().count() > NOTE_MAX {
-                        Err(format!("At most {NOTE_MAX} characters."))
+                    } else if text.chars().count() > NOTE_MAX_CHARS {
+                        Err(format!("At most {NOTE_MAX_CHARS} characters."))
                     } else {
                         Ok(())
                     }

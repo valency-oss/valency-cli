@@ -114,7 +114,6 @@ impl Plan {
         }
     }
 
-    /// Whether `submit` would send the answers, and with them any version notes.
     fn sends_answers(&self) -> bool {
         self.uploads() || matches!(self, Plan::Resume { .. } | Plan::FinishInReview { .. })
     }

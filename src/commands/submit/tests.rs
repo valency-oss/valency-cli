@@ -2923,7 +2923,7 @@ async fn version_note_flag_goes_with_a_first_version_too() {
 
 #[tokio::test]
 async fn version_note_flag_empty_or_over_hubs_limit_is_refused_before_hub_is_asked() {
-    let at_limit = "é".repeat(NOTE_MAX);
+    let at_limit = "é".repeat(NOTE_MAX_CHARS);
     assert_eq!(
         with_version_note(answers_fixture(), Some(&at_limit))
             .unwrap()
