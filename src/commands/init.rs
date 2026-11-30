@@ -136,7 +136,8 @@ pub fn prepare(
     };
     let path = root.join("valency.toml");
     let kept_hub = if path.exists() {
-        if !options.yes && !valency_toml::is_author_draft(&path).map_err(CliError::ValencyToml)? {
+        // An unreadable file is no author draft: the replace question still guards it.
+        if !options.yes && !valency_toml::is_author_draft(&path).unwrap_or(false) {
             if !ui.is_terminal() {
                 return Err(CliError::ValencyTomlExists);
             }
@@ -797,6 +798,23 @@ mod tests {
 
     const EXISTING: &str = "license = \"MIT\"\n\n[hub]\nsubmission = \"00000000-0000-0000-0000-000000007c1e\"\n\
                             work = \"00000000-0000-0000-0000-000000000b6f\"\n";
+
+    #[tokio::test]
+    async fn a_malformed_existing_file_is_kept_without_yes() {
+        let mut folder = Folder::new();
+        fs::write(folder.toml(), "license = \n").unwrap();
+        let err = folder
+            .init(
+                &FakeHub::default(),
+                &Script::without_terminal(),
+                Some(AnswersSource::Stdin),
+                false,
+                ANSWERS,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CliError::ValencyTomlExists), "{err:?}");
+    }
 
     #[tokio::test]
     async fn an_existing_file_is_kept_without_yes() {
