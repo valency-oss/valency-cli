@@ -104,8 +104,9 @@ folder to your `PATH`. Open a new terminal, then run `valency --version`.
   `curl -fsSL https://github.com/valency-oss/valency-cli/releases/download/vX.Y.Z/valency-installer.sh | sh`.
 - To install somewhere else, set `VALENCY_INSTALL_DIR`. To leave your shell profiles unchanged, set
   `VALENCY_NO_MODIFY_PATH=1`.
-- To update, run `valency upgrade`. It runs the latest release's installer into the folder
-  `valency` is in. Once a day, at a terminal, `valency` also checks for a new release and asks
+- To update, run `valency upgrade`. It runs the latest stable release's installer into the
+  folder `valency` is in. It never moves to a release candidate: to change release candidates, run
+  that release's installer. Once a day, at a terminal, `valency` also checks for a new release and asks
   `Update now? [Y/n/s]`; `s` skips that version. It never asks with `--json` or `--yes`, without a
   terminal, or in CI. If you installed `valency` some other way, update it that way.
 - To uninstall, delete `~/.local/bin/valency` and `~/.config/valency/`, and remove the
@@ -117,8 +118,9 @@ folder to your `PATH`. Open a new terminal, then run `valency --version`.
 
 The shell installer checks the download against the SHA-256 recorded in the release, but only when
 `sha256sum` is installed; without it, the installer says it skipped the check. The PowerShell
-installer does not check. Platform archives have a GitHub artifact attestation, except in releases
-made while the repository was private, which have none. To check an archive you downloaded:
+installer does not check. Platform archives have a GitHub artifact attestation from v0.1.0-rc.3
+on. Earlier releases were made while the repository was private and have none. To check an
+archive you downloaded:
 
 ```sh
 gh attestation verify valency-x86_64-pc-windows-msvc.zip --repo valency-oss/valency-cli
@@ -228,10 +230,8 @@ Submit from a clean staging folder that holds only `valency.toml` and what the p
 as the built PDF or the sources. Don't submit a checkout or its `build/` folder directly: stale
 files there go to Hub with the paper.
 
-A minimal GitHub Actions job. While the CLI's repository is private, it installs a pinned release
-with `gh release download`, using a token that can read `valency-oss/valency-cli`. Once releases
-are public, the installer works too:
-`curl -fsSL https://github.com/valency-oss/valency-cli/releases/download/v0.1.0-rc.2/valency-installer.sh | sh`.
+A minimal GitHub Actions job. It installs a pinned release with that release's installer, into a
+folder it adds to the job's `PATH`.
 
 ```yaml
 name: Submit the paper to Valency Hub
@@ -241,7 +241,7 @@ jobs:
   submit:
     runs-on: ubuntu-latest
     env:
-      VALENCY_VERSION: v0.1.0-rc.2
+      VALENCY_VERSION: v0.1.0-rc.3
     steps:
       - uses: actions/checkout@v4
       - name: Build the paper
@@ -249,14 +249,13 @@ jobs:
         with:
           root_file: main.tex
       - name: Install valency
+        shell: bash
         env:
-          GH_TOKEN: ${{ secrets.VALENCY_CLI_READ_TOKEN }}
+          VALENCY_INSTALL_DIR: ${{ runner.temp }}/bin
+          VALENCY_NO_MODIFY_PATH: 1
         run: |
-          gh release download "$VALENCY_VERSION" --repo valency-oss/valency-cli \
-            --pattern valency-x86_64-unknown-linux-musl.tar.xz --dir "$RUNNER_TEMP"
-          tar -xJf "$RUNNER_TEMP/valency-x86_64-unknown-linux-musl.tar.xz" \
-            --strip-components=1 -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          curl -fsSL "https://github.com/valency-oss/valency-cli/releases/download/$VALENCY_VERSION/valency-installer.sh" | sh
+          echo "$VALENCY_INSTALL_DIR" >> "$GITHUB_PATH"
       - name: Stage what Hub gets
         run: |
           mkdir "$RUNNER_TEMP/paper"
@@ -327,12 +326,16 @@ cargo deny check
 question discovery, preparation, dry run, and status against a local fixture Hub.
 
 Releases are built by [dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`.
-After changing that file, run `dist generate` to update `.github/workflows/release.yml`, and
-`dist plan` to list what a release would contain. To build all five targets without publishing,
-run the Release workflow from the Actions tab with the default tag `dry-run`. To publish, set
+`release.yml` differs from what dist generates: its host job copies `dist-manifest.json` into the
+GitHub release, which `valency upgrade` reads, and `allow-dirty = ["ci"]` keeps dist from
+rewriting it. After changing `dist-workspace.toml`, remove that line, run `dist generate`, put the
+copy step back, restore the line, and check the result with `dist plan`, which lists what a
+release would contain. To build all five targets without making a release,
+run the Release workflow from the Actions tab with the default tag `dry-run`; it still attests
+the archives it builds. To publish, set
 `version` in `Cargo.toml` to the release version on `main`, then run it with that version as the
-tag, for example `v0.1.0`. To run the tests on macOS and Windows, run the CI workflow
-from the Actions tab.
+tag, for example `v0.1.0`. CI runs the tests on Linux, macOS and Windows for every pull
+request.
 
 `contract/cli_v1.openapi.json` is Hub's CLI API, copied from valency-hub's
 `api/contracts/`. `contract/VENDORED_FROM` records the commit and the file's SHA-256, and a test

@@ -334,7 +334,7 @@ pub(crate) fn list(root: &Path, limits: Limits) -> Result<Listing, PackError> {
                 continue;
             }
             let is_dir = child.file_type().map_err(read_err(rel_dir))?.is_dir();
-            let reason = if is_dot_file(&child.file_name()) {
+            let reason = if is_dot_file(&child.file_name()) || hidden_attribute(&path) {
                 Reason::Hidden
             } else {
                 Reason::Ignored
@@ -508,8 +508,23 @@ fn walk_reading_only_the_folders_ignore_files(root: &Path) -> ignore::Walk {
         .add_custom_ignore_filename(".hubignore")
         .follow_links(false)
         // hidden(true) yields to a whitelist match, so `!*/` would let .git/ and .venv/ back in.
-        .filter_entry(|entry| entry.depth() == 0 || !is_dot_file(entry.file_name()))
+        .filter_entry(|entry| {
+            entry.depth() == 0
+                || !(is_dot_file(entry.file_name()) || hidden_attribute(entry.path()))
+        })
         .build()
+}
+
+#[cfg(windows)]
+pub(crate) fn hidden_attribute(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+    fs::symlink_metadata(path).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn hidden_attribute(_path: &Path) -> bool {
+    false
 }
 
 fn is_dot_file(name: &OsStr) -> bool {
