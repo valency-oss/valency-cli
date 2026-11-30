@@ -84,7 +84,7 @@ fn commands_that_reach_hub_say_what_exit_75_means() {
 }
 
 #[test]
-fn yes_belongs_to_init_and_submit_only() {
+fn yes_belongs_only_to_commands_that_can_replace_data() {
     assert!(help(&["init"]).contains("Replace an existing valency.toml"));
     assert!(help(&["submit"]).contains("Answer yes to submit's question"));
     for args in [&["skill"][..], &["upgrade"], &["status"]] {
@@ -94,9 +94,9 @@ fn yes_belongs_to_init_and_submit_only() {
 }
 
 #[test]
-fn questions_replaces_reference_and_authors_draft() {
+fn questions_replaces_reference_and_rejects_answer_flags() {
     valency().arg("reference").assert().code(2);
-    valency().args(["authors", "draft"]).assert().code(2);
+    assert!(help(&["authors", "draft"]).contains("--yes"));
     for flags in [&["--answers", "answers.json"][..], &["--yes"]] {
         let out = valency()
             .args(["init", "--questions", "--json"])
@@ -187,6 +187,27 @@ fn json_error_is_one_object_on_stdout_with_the_next_step() {
     assert_eq!(body["error"]["next"], stderr.lines().last().unwrap());
     assert_eq!(body["error"]["retry"], false);
     assert_eq!(body["error"]["who"], "researcher");
+}
+
+#[test]
+fn redirected_errors_stay_plain_even_when_color_is_forced() {
+    let dir = tempfile::tempdir().unwrap();
+    for term in ["xterm-256color", "dumb"] {
+        let out = valency()
+            .current_dir(dir.path())
+            .args(["submit", "--json"])
+            .env("TERM", term)
+            .env("CLICOLOR_FORCE", "1")
+            .assert()
+            .code(1);
+        let output = out.get_output();
+        let body: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(body["error"]["code"], "cli_token_missing");
+        let stderr = String::from_utf8(output.stderr.clone()).unwrap();
+        assert!(!stderr.contains('\x1b'), "{stderr:?}");
+        assert!(!stderr.contains("####"), "{stderr}");
+        assert_eq!(stderr.lines().count(), 2, "{stderr}");
+    }
 }
 
 #[test]

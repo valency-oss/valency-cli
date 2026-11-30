@@ -64,6 +64,14 @@ pub struct AnswersError {
 }
 
 impl AnswersError {
+    pub(crate) fn new(from: String, problem: String, unreadable: bool) -> Self {
+        Self {
+            from,
+            problem,
+            unreadable,
+        }
+    }
+
     pub fn is_attestation(&self) -> bool {
         !self.unreadable
             && (self.problem.contains(crate::answers::NOT_ATTESTED)
@@ -128,7 +136,7 @@ pub fn prepare(
     };
     let path = root.join("valency.toml");
     let kept_hub = if path.exists() {
-        if !options.yes {
+        if !options.yes && !valency_toml::is_author_draft(&path).map_err(CliError::ValencyToml)? {
             if !ui.is_terminal() {
                 return Err(CliError::ValencyTomlExists);
             }
@@ -188,19 +196,28 @@ pub async fn init(
         target,
         saved_answers,
     } = ready;
-    let me = hub.whoami().await?;
+    ui.activity("Connecting to Hub...");
+    let me = hub.whoami().await;
+    ui.done_waiting();
+    let me = me?;
     if !me.can_submit {
         return Err(CliError::TokenCannotSubmit);
     }
-    ui.say(&connected(&me));
+    if given.is_none() && !json {
+        ui.connected(&me.user.email, &connected(&me));
+    } else {
+        ui.say(&connected(&me));
+    }
 
     let mut book = authors::book_or_warn(book, |line| ui.say(&line));
     let interviewed = given.is_none();
     let mut answers = match given {
         Some(answers) => answers,
         None => {
+            ui.activity("Loading publication options...");
             let reference = hub.reference().await?;
             let entries = book.as_ref().map_or(&[][..], AuthorsBook::entries);
+            ui.activity("Finding authors in your paper...");
             let chosen = ask_paper(ui, root)?;
             let draft = authors::draft(hub, root, &me.user, entries, chosen.as_ref()).await?;
             ui.say(&authors::found_line(&draft));
@@ -211,7 +228,10 @@ pub async fn init(
     };
     answers.hub = kept_hub;
 
-    if let Err(err) = hub.check(&answers, target).await {
+    ui.activity("Checking your answers with Hub...");
+    let checked = hub.check(&answers, target).await;
+    ui.done_waiting();
+    if let Err(err) = checked {
         if interviewed {
             save_interview(ui, root, &answers, dir.as_deref());
         }
@@ -232,7 +252,7 @@ pub async fn init(
     if let Some(saved) = saved_answers {
         forget_saved_interview(ui, &saved);
     }
-    ui.say(&match &dir {
+    ui.success(&match &dir {
         Some(dir) => format!(
             "Wrote valency.toml. Check it, then run valency submit {}.",
             dir.display()
@@ -277,7 +297,7 @@ fn ask_paper(ui: &impl Ui, root: &Path) -> Result<Option<Choice>, CliError> {
 }
 
 /// The archive's own file list decides, so `.hubignore`, `.gitignore` and hidden names count.
-fn packed_with_the_paper(root: &Path, file: &Path) -> bool {
+pub(crate) fn packed_with_the_paper(root: &Path, file: &Path) -> bool {
     let (Ok(root), Ok(file)) = (root.canonicalize(), file.canonicalize()) else {
         return false;
     };
@@ -863,6 +883,17 @@ mod tests {
         Script::new(interview_replies())
     }
 
+    fn saved_interview() -> Script {
+        let mut replies = interview_replies();
+        replies.retain(|(question, _)| !question.starts_with("Add another author"));
+        for reply in &mut replies {
+            if reply.0.starts_with("Author 1") {
+                *reply = ("Authors from valency.toml", Pick("Confirm author list"));
+            }
+        }
+        Script::new(replies)
+    }
+
     #[tokio::test]
     async fn on_a_terminal_it_drafts_authors_and_asks_the_questions() {
         let mut folder = Folder::new();
@@ -1158,7 +1189,7 @@ mod tests {
             "yes\n"
         );
 
-        offered(&mut folder, &interview(), &installs).await;
+        offered(&mut folder, &saved_interview(), &installs).await;
         assert_eq!(installs.get(), 1);
     }
 
@@ -1211,7 +1242,7 @@ mod tests {
             &installs,
         )
         .await;
-        offered(&mut folder, &interview(), &installs).await;
+        offered(&mut folder, &saved_interview(), &installs).await;
         assert_eq!(installs.get(), 0);
 
         let fresh = Folder::new();

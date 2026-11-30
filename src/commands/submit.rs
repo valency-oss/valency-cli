@@ -264,6 +264,7 @@ pub async fn submit(
     let pointer = Pointer::from_toml(answers.hub.as_ref()).with_work(work)?;
     tokio::pin!(interrupt);
     let folder = root.to_owned();
+    ui.activity("Packing your paper...");
     let read = answers.clone();
     let (packed, chosen) = tokio::select! {
         packed = tokio::task::spawn_blocking(move || paper::pack(&folder, paper, &read)) => {
@@ -286,6 +287,7 @@ pub async fn submit(
         explicit_work: work,
         duplicate,
     };
+    ui.activity("Checking submission status...");
     let result = tokio::select! {
         outcome = run.drive() => outcome,
         () = &mut interrupt => Ok(run.stopped(Stop::Interrupted)),
@@ -460,7 +462,9 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
     }
 
     async fn create(&self, target: Option<WorkId>, turns: &mut Turns) -> Result<(), CliError> {
+        self.ui.activity("Checking your answers...");
         self.hub.check(self.answers, target).await?;
+        self.ui.activity("Creating your submission...");
         let mut declared = self.paper.as_ref().map(|c| &c.choice);
         let created = loop {
             match self
@@ -499,6 +503,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
             "Uploading {}",
             decimal_size(self.packed.bytes.len() as u64)
         ));
+        self.ui.activity("Uploading your paper...");
         self.hub
             .upload(&created.upload, self.packed)
             .await
@@ -631,6 +636,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
     }
 
     async fn finish(&self, id: SubmissionId, turns: &mut Turns) -> Result<(), CliError> {
+        self.ui.activity("Saving your answers...");
         let finalized = async {
             let (metadata, etag) = self.hub.metadata(id).await?;
             self.hub
@@ -647,6 +653,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
             if self.pointer.borrow().work.is_some() && metadata.authors_editable() {
                 self.say_author_notes(id).await;
             }
+            self.ui.activity("Finalizing your submission...");
             self.hub.finalize(id, self.answers).await
         }
         .await;
@@ -1258,8 +1265,17 @@ impl Outcome {
 }
 
 pub fn report(outcome: &Outcome, ui: &impl Ui, json: bool) -> Exit {
-    for line in outcome.lines() {
-        ui.say(&line);
+    for (i, line) in outcome.lines().iter().enumerate() {
+        if i == 0
+            && matches!(
+                outcome,
+                Outcome::Finalized { .. } | Outcome::Unchanged { .. }
+            )
+        {
+            ui.success(line);
+        } else {
+            ui.say(line);
+        }
     }
     if json {
         outln!("{}", outcome.json());

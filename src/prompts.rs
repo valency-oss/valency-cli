@@ -7,6 +7,7 @@ use crate::answers::{
 use crate::cli::CliError;
 use crate::commands::authors::{self, Draft, Placement};
 use crate::hub::{Reference, User};
+use crate::ui::roles::{RoleAction, RoleChoice};
 use crate::ui::{PromptError, Ui};
 
 pub const ATTESTATION: &str = "I am an author of this work or am authorized to submit it on \
@@ -31,13 +32,18 @@ pub fn ask_all(
     user: &User,
     new_version: bool,
 ) -> Result<Answers, CliError> {
+    ui.section(1, "Publication");
     let license = license(ui, reference)?;
     let related = published_elsewhere(ui)?;
+    ui.section(2, "Discovery");
     let fields = fields(ui, reference)?;
     let keywords = keywords(ui)?;
+    ui.section(3, "Contributions");
     let ai = ai(ui, reference)?;
     let ancillary = ancillary(ui)?;
+    ui.section(4, "Authors");
     let authors = authors(ui, draft, user)?;
+    ui.section(5, "Confirmation");
     let version_notes = if new_version {
         version_notes(ui)?
     } else {
@@ -167,8 +173,7 @@ fn fields(ui: &impl Ui, reference: &Reference) -> Result<Fields, PromptError> {
         .collect();
     let primary = ui.select(
         "Primary field",
-        "Where this work sits in the Hub's taxonomy. The first field is this work's primary \
-         subject. Type to filter.",
+        "Choose the closest field. Search by field name or domain.",
         &options,
         0,
     )?;
@@ -178,7 +183,11 @@ fn fields(ui: &impl Ui, reference: &Reference) -> Result<Fields, PromptError> {
     } else {
         ui.multi_select(
             "Other fields (optional)",
-            &format!("Up to {} more. Space picks a field.", MAX_FIELDS - 1),
+            &format!(
+                "Primary: {}. Choose up to {} more, or Enter to skip.",
+                all[primary].0.label,
+                MAX_FIELDS - 1
+            ),
             &rest.iter().map(|&i| options[i].clone()).collect::<Vec<_>>(),
             0,
             MAX_FIELDS - 1,
@@ -238,62 +247,126 @@ fn keywords(ui: &impl Ui) -> Result<Vec<String>, PromptError> {
 }
 
 fn ai(ui: &impl Ui, reference: &Reference) -> Result<AiUse, PromptError> {
-    let start = ui.select(
-        "AI contributors",
-        "Choose each AI model or tool once, then select the roles it helped with. Models can \
-         share a role. Used more than one version of a model? Pick its \"multiple versions\" \
-         entry.",
-        &labels(["None of my tools were AI.", "Add a model or tool"]),
-        0,
-    )?;
-    if start == 0 {
-        return Ok(AiUse::None);
-    }
-    let templates: Vec<_> = reference
-        .machine_templates
-        .iter()
-        .map(|t| t.display_name.clone())
-        .collect();
-    let roles: Vec<_> = reference
-        .credit_roles
-        .iter()
-        .map(|r| format!("{}: {}", r.label, r.description))
-        .collect();
-    let mut contributors = Vec::new();
+    let mut contributors: Vec<TemplateContributor> = Vec::new();
+    let mut cursor = 0;
     loop {
-        let template = &reference.machine_templates
-            [ui.select("Model or tool", "Type to filter.", &templates, 0)?];
-        let display_name = if template.requires_display_name {
-            Some(
-                ui.text("Name of the model or tool", "", "", required)?
-                    .trim()
-                    .to_owned(),
-            )
-        } else {
-            None
-        };
-        let name = display_name.as_deref().unwrap_or(&template.display_name);
-        let picked = ui.multi_select(
-            &format!("Roles {name} helped with"),
-            "CRediT roles. Space picks a role; choose at least one.",
-            &roles,
-            1,
-            roles.len(),
-        )?;
-        contributors.push(MachineContributor::FromTemplate(TemplateContributor {
-            template_id: template.id,
-            component_ids: template.components.iter().map(|c| c.id).collect(),
-            credit_roles: picked
-                .iter()
-                .map(|&i| reference.credit_roles[i].key.clone())
-                .collect(),
-            attribution_level: None,
-            display_name,
-        }));
-        if !ui.yes_no("Add another model or tool?", "", false)? {
-            return Ok(AiUse::Contributors(contributors));
+        let roles = reference
+            .credit_roles
+            .iter()
+            .map(|role| RoleChoice {
+                label: role.label.clone(),
+                description: role.description.clone(),
+                models: contributors
+                    .iter()
+                    .filter(|c| c.credit_roles.contains(&role.key))
+                    .map(|c| contributor_name(c, reference).to_owned())
+                    .collect(),
+            })
+            .collect::<Vec<_>>();
+        match ui.role_grid(&roles, cursor)? {
+            RoleAction::None => {
+                ui.say("✓ AI contributors: none");
+                return Ok(AiUse::None);
+            }
+            RoleAction::Done => {
+                for contributor in &contributors {
+                    ui.say(&format!(
+                        "✓ {}: {}",
+                        contributor_name(contributor, reference),
+                        contributor.credit_roles.join(", ")
+                    ));
+                }
+                return Ok(AiUse::Contributors(
+                    contributors
+                        .into_iter()
+                        .map(MachineContributor::FromTemplate)
+                        .collect(),
+                ));
+            }
+            RoleAction::Assign(picked) => {
+                cursor = picked.first().copied().unwrap_or(0);
+                let names = picked
+                    .iter()
+                    .map(|&i| reference.credit_roles[i].label.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let templates = reference
+                    .machine_templates
+                    .iter()
+                    .map(|t| t.display_name.clone())
+                    .collect::<Vec<_>>();
+                let template = &reference.machine_templates[ui.select(
+                    "Model or tool",
+                    &format!("Add to: {names}. Type to search models and tools."),
+                    &templates,
+                    0,
+                )?];
+                let display_name = if template.requires_display_name {
+                    Some(
+                        ui.text("Name of the model or tool", "", "", required)?
+                            .trim()
+                            .to_owned(),
+                    )
+                } else {
+                    None
+                };
+                let index = contributors
+                    .iter()
+                    .position(|c| c.template_id == template.id && c.display_name == display_name)
+                    .unwrap_or_else(|| {
+                        contributors.push(TemplateContributor {
+                            template_id: template.id,
+                            component_ids: template.components.iter().map(|c| c.id).collect(),
+                            credit_roles: Vec::new(),
+                            attribution_level: None,
+                            display_name,
+                        });
+                        contributors.len() - 1
+                    });
+                for i in picked {
+                    let key = &reference.credit_roles[i].key;
+                    if !contributors[index].credit_roles.contains(key) {
+                        contributors[index].credit_roles.push(key.clone());
+                    }
+                }
+            }
+            RoleAction::Remove(role) => {
+                cursor = role;
+                let key = &reference.credit_roles[role].key;
+                let indices = contributors
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, c)| c.credit_roles.contains(key).then_some(i))
+                    .collect::<Vec<_>>();
+                let mut options = indices
+                    .iter()
+                    .map(|&i| contributor_name(&contributors[i], reference).to_owned())
+                    .collect::<Vec<_>>();
+                options.push("Keep all models".to_owned());
+                let picked = ui.select(
+                    &format!("Remove from {}", reference.credit_roles[role].label),
+                    "Only this role changes. Other assignments are kept.",
+                    &options,
+                    options.len() - 1,
+                )?;
+                if let Some(&i) = indices.get(picked) {
+                    contributors[i].credit_roles.retain(|r| r != key);
+                    contributors.retain(|c| !c.credit_roles.is_empty());
+                }
+            }
         }
     }
+}
+
+fn contributor_name<'a>(contributor: &'a TemplateContributor, reference: &'a Reference) -> &'a str {
+    contributor.display_name.as_deref().unwrap_or_else(|| {
+        reference
+            .machine_templates
+            .iter()
+            .find(|t| t.id == contributor.template_id)
+            .map(|t| t.display_name.as_str())
+            .unwrap_or("Model")
+    })
 }
 
 const ANCILLARY_KINDS: [(&str, AncillaryRole, &str); 6] = [
@@ -400,6 +473,32 @@ fn ancillary(ui: &impl Ui) -> Result<Ancillary, PromptError> {
 }
 
 fn authors(ui: &impl Ui, draft: Draft, user: &User) -> Result<Vec<Author>, PromptError> {
+    if draft.source == authors::Source::Saved
+        && draft.submitter == Placement::Matched
+        && draft.authors.iter().all(|author| match author {
+            Author::Person(person) => {
+                !person.given_names.trim().is_empty() && person.email.is_some()
+            }
+            Author::Organization { .. } => true,
+        })
+    {
+        for (i, author) in draft.authors.iter().enumerate() {
+            ui.say(&format!(
+                "  {}. {}",
+                i + 1,
+                authors::summary(author, &user.organizations)
+            ));
+        }
+        if ui.select(
+            "Authors from valency.toml",
+            "Confirm the names, contact details, and byline order.",
+            &labels(["Confirm author list", "Edit author list"]),
+            0,
+        )? == 0
+        {
+            return Ok(draft.authors);
+        }
+    }
     let mut list = draft.authors;
     let mut book = draft.book;
     if draft.submitter == Placement::Added && list.len() > 1 {
@@ -816,11 +915,10 @@ mod tests {
                  relates to it.",
                 "> no",
                 "? Primary field",
-                "  Where this work sits in the Hub's taxonomy. The first field is this work's \
-                 primary subject. Type to filter.",
+                "  Choose the closest field. Search by field name or domain.",
                 "> Oceanography (Physical Sciences)",
                 "? Other fields (optional)",
-                "  Up to 4 more. Space picks a field.",
+                "  Primary: Oceanography. Choose up to 4 more, or Enter to skip.",
                 "> ",
                 "? Topics (optional)",
                 "  Optional, order-independent, up to 5. Scoped to the fields above.",
@@ -832,10 +930,9 @@ mod tests {
                 "  comma, separated, keywords. Free-form: your own words, not taxonomy slugs.",
                 "> ocean heat, , argo floats ",
                 "? AI contributors",
-                "  Choose each AI model or tool once, then select the roles it helped with. \
-                 Models can share a role. Used more than one version of a model? Pick its \
-                 \"multiple versions\" entry.",
+                "  Assign models to the CRediT roles they helped with.",
                 "> None of my tools were AI.",
+                "✓ AI contributors: none",
                 "? Do you have code, data, proofs, or workflows to share?",
                 "  Link the code, data, proofs, and workflows behind this work. Valency doesn't \
                  host or serve these files; readers follow the links.",
@@ -946,11 +1043,9 @@ mod tests {
             ("DOI or URL 2", Type("https://arxiv.org/abs/2401.00001")),
             ("How does this paper relate", Pick("I don't attest")),
             ("Add another?", No),
-            ("AI contributors", Pick("Add a model or tool")),
+            ("AI contributors", Pick("Software:")),
             ("Model or tool", Pick("Claude")),
-            ("Roles Claude helped with", Picks(vec![])),
-            ("Roles Claude helped with", Picks(vec!["Software"])),
-            ("Add another model", No),
+            ("AI contributors", Pick("Continue")),
             ("Do you have code", Pick("Yes")),
             ("Add to the ancillary data", Pick("Code link")),
             ("Link", Type("https://github.com/ada/engine")),
@@ -983,7 +1078,6 @@ mod tests {
                 ]},
             ])
         );
-        assert!(ui.transcript().contains(&"! Choose at least 1.".to_owned()));
     }
 
     #[test]
@@ -1182,5 +1276,53 @@ mod tests {
             matches!(err, CliError::Prompt(PromptError::Cancelled)),
             "{err:?}"
         );
+    }
+    #[test]
+    fn role_assignments_merge_models_and_remove_only_the_chosen_role() {
+        let mut reference = fake::reference();
+        reference.credit_roles.push(crate::hub::CreditRole {
+            key: "Conceptualization".into(),
+            label: "Concept".into(),
+            description: "Research ideas".into(),
+        });
+        let mut second = reference.machine_templates[0].clone();
+        second.id = uuid::Uuid::from_u128(999);
+        second.display_name = "Codex".into();
+        reference.machine_templates.push(second);
+        let ui = Script::new([
+            ("AI contributors", Pick("Apply a model")),
+            ("Model or tool", Pick("Claude")),
+            ("AI contributors", Pick("Software:")),
+            ("Model or tool", Pick("Claude")),
+            ("AI contributors", Pick("Concept:")),
+            ("Model or tool", Pick("Codex")),
+            ("AI contributors", Pick("Remove model from Software")),
+            ("Remove from Software", Pick("Claude")),
+            ("AI contributors", Pick("Continue")),
+        ]);
+        let AiUse::Contributors(list) = ai(&ui, &reference).unwrap() else {
+            panic!("contributors expected")
+        };
+        assert_eq!(list.len(), 2);
+        for contributor in list {
+            let MachineContributor::FromTemplate(contributor) = contributor else {
+                panic!("template expected")
+            };
+            assert_eq!(contributor.credit_roles, vec!["Conceptualization"]);
+        }
+    }
+
+    #[test]
+    fn a_complete_saved_byline_needs_only_one_confirmation() {
+        let user = fake::whoami(true).user;
+        let draft = Draft {
+            source: authors::Source::Saved,
+            authors: vec![Author::Person(authors::person_from_account(&user))],
+            submitter: Placement::Matched,
+            book: vec![],
+        };
+        let ui = Script::new([("Authors from valency.toml", Pick("Confirm author list"))]);
+        let expected = draft.authors.clone();
+        assert_eq!(authors(&ui, draft, &user).unwrap(), expected);
     }
 }

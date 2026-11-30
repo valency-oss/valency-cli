@@ -40,6 +40,10 @@ impl UpdateCheck {
         let command_may_ask = !matches!(
             cli.command,
             Command::Skill { .. }
+                | Command::Authors {
+                    command: crate::cli::AuthorsCommand::Show { .. }
+                        | crate::cli::AuthorsCommand::Import { .. }
+                }
                 | Command::Upgrade
                 | Command::Init {
                     answers: Some(_),
