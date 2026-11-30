@@ -25,6 +25,7 @@ pub struct Draft {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     MainFile(String),
+    Saved,
     TexWithoutRoot,
     NoTex,
     /// The researcher chose this PDF as the paper.
@@ -66,6 +67,23 @@ pub async fn draft(
     book: &[BookEntry],
     paper: Option<&Choice>,
 ) -> Result<Draft, CliError> {
+    let path = root.join("valency.toml");
+    if path.exists() {
+        let authors = crate::valency_toml::read_authors(&path).map_err(CliError::ValencyToml)?;
+        if !authors.is_empty() {
+            return Ok(saved(authors, user, book));
+        }
+    }
+    extract(hub, root, user, book, paper).await
+}
+
+pub async fn extract(
+    hub: &impl HubApi,
+    root: &Path,
+    user: &User,
+    book: &[BookEntry],
+    paper: Option<&Choice>,
+) -> Result<Draft, CliError> {
     let tex = match paper {
         Some(Choice::Pdf(pdf)) => {
             let mut draft = merge(None, user, book);
@@ -81,6 +99,57 @@ pub async fn draft(
         Some(hub.draft_authors(&tex).await?)
     };
     Ok(merge(from_hub, user, book))
+}
+
+fn saved(mut authors: Vec<Author>, user: &User, book: &[BookEntry]) -> Draft {
+    let people = authors
+        .iter()
+        .enumerate()
+        .filter_map(|(i, a)| {
+            if let Author::Person(p) = a {
+                Some((i, p.clone()))
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    // An imported byline may use a publication name and omit the submitter's email.
+    // Its explicit marker is stronger evidence than matching the account's display name.
+    let marked = people
+        .iter()
+        .filter(|(_, person)| person.submitter)
+        .map(|(i, _)| *i)
+        .collect::<Vec<_>>();
+    let matched = if marked.len() == 1 {
+        Some(marked[0])
+    } else {
+        find_user(
+            &people.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>(),
+            user,
+        )
+        .map(|i| people[i].0)
+    };
+    for (i, author) in authors.iter_mut().enumerate() {
+        if let Author::Person(person) = author {
+            person.submitter = Some(i) == matched;
+            if person.submitter {
+                mark_submitter(person, user);
+            }
+        }
+    }
+    let organization = authors.iter().any(|a|matches!(a,Author::Organization{organization} if user.organizations.iter().any(|o|o.id==organization.0 && o.can_publish)));
+    let submitter = if matched.is_some() || organization {
+        Placement::Matched
+    } else {
+        authors.insert(0, Author::Person(person_from_account(user)));
+        Placement::Added
+    };
+    Draft {
+        source: Source::Saved,
+        authors,
+        submitter,
+        book: book.to_vec(),
+    }
 }
 
 /// Hub reads at most 16 heads, so files that start a document go first: a thesis with many
@@ -348,6 +417,15 @@ pub fn found_line(draft: &Draft) -> String {
         .len()
         .saturating_sub(usize::from(draft.submitter == Placement::Added));
     match &draft.source {
+        Source::Saved => format!(
+            "Loaded {} {} from valency.toml.",
+            draft.authors.len(),
+            if draft.authors.len() == 1 {
+                "author"
+            } else {
+                "authors"
+            }
+        ),
         Source::MainFile(main) => format!(
             "Found {others} {} in {main}.",
             if others == 1 { "author" } else { "authors" }
@@ -427,7 +505,7 @@ pub fn listing(draft: &Draft, organizations: &[Organization]) -> String {
 pub fn draft_json(draft: &Draft) -> serde_json::Value {
     let main_file = match &draft.source {
         Source::MainFile(main) => Some(main.as_str()),
-        Source::TexWithoutRoot | Source::NoTex | Source::Pdf(_) => None,
+        Source::TexWithoutRoot | Source::NoTex | Source::Saved | Source::Pdf(_) => None,
     };
     json!({
         "main_file": main_file,
@@ -875,5 +953,39 @@ mod tests {
                 "book": [],
             })
         );
+    }
+    #[tokio::test]
+    async fn saved_authors_are_used_without_extracting_the_paper_again() {
+        let root = tempfile::tempdir().unwrap();
+        let user = ada();
+        crate::valency_toml::set_authors(
+            &root.path().join("valency.toml"),
+            &[Author::Person(person_from_account(&user))],
+        )
+        .unwrap();
+        fs::write(root.path().join("main.tex"), "\\author{Someone Else}").unwrap();
+        let hub = FakeHub::default();
+        let draft = draft(&hub, root.path(), &user, &[], None).await.unwrap();
+        assert_eq!(draft.source, Source::Saved);
+        assert_eq!(draft.authors.len(), 1);
+        assert!(hub.calls().is_empty());
+    }
+    #[test]
+    fn an_explicit_saved_submitter_keeps_their_publication_name_without_duplication() {
+        let user = ada();
+        let mut person = person_from_account(&user);
+        person.given_names = "Publication Name".into();
+        person.family_name = None;
+        person.email = None;
+        person.orcid = None;
+        let draft = saved(vec![Author::Person(person)], &user, &[]);
+        assert_eq!(draft.submitter, Placement::Matched);
+        assert_eq!(draft.authors.len(), 1);
+        let Author::Person(person) = &draft.authors[0] else {
+            panic!("person expected")
+        };
+        assert_eq!(person.given_names, "Publication Name");
+        assert_eq!(person.email.as_ref().unwrap().as_str(), user.email);
+        assert!(person.submitter);
     }
 }

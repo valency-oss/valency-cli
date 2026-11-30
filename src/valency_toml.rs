@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use toml_edit::{DocumentMut, Item, Table, Value};
 
-use crate::answers::{Answers, HubPointer};
+use crate::answers::{Answers, Author, HubPointer};
 
 const HEADER: &str = "# valency.toml: written by `valency init`; edit freely\n";
 const HUB_COMMENT: &str = " # written by `valency submit`; delete it to submit as a new paper";
@@ -50,6 +50,55 @@ pub fn read_hub(path: &Path) -> Result<Option<HubPointer>, FileError> {
         hub: Option<HubPointer>,
     }
     parse::<OnlyHub>(path).map(|file| file.hub)
+}
+
+/// Read a prepared byline even when the rest of the submission is not filled in yet.
+pub fn read_authors(path: &Path) -> Result<Vec<Author>, FileError> {
+    #[derive(serde::Deserialize)]
+    struct Byline {
+        #[serde(default)]
+        authors: Vec<Author>,
+    }
+    parse::<Byline>(path).map(|file| file.authors)
+}
+
+pub fn is_author_draft(path: &Path) -> Result<bool, FileError> {
+    let file: toml::Value = parse(path)?;
+    Ok(file.as_table().is_some_and(|table| {
+        table.contains_key("authors")
+            && table
+                .keys()
+                .all(|key| matches!(key.as_str(), "schema_version" | "authors"))
+    }))
+}
+
+/// Replace only the byline; preserve other answers, the Hub pointer, and comments.
+pub fn set_authors(path: &Path, authors: &[Author]) -> io::Result<()> {
+    #[derive(serde::Serialize)]
+    struct Byline<'a> {
+        authors: &'a [Author],
+    }
+    let mut doc: DocumentMut = if path.exists() {
+        fs::read_to_string(path)?
+            .parse()
+            .map_err(io::Error::other)?
+    } else {
+        "# Author draft: run valency init to complete the submission.\nschema_version = 1\n"
+            .parse()
+            .map_err(io::Error::other)?
+    };
+    let mut byline: DocumentMut = toml::to_string(&Byline { authors })
+        .map_err(io::Error::other)?
+        .parse()
+        .map_err(io::Error::other)?;
+    inline_affiliations(&mut byline);
+    doc.insert(
+        "authors",
+        byline
+            .remove("authors")
+            .ok_or_else(|| io::Error::other("No author list to write"))?,
+    );
+    write_atomic(path, doc.to_string().as_bytes())
 }
 
 fn parse<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, FileError> {

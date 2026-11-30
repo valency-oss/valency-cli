@@ -5,15 +5,29 @@ use std::time::Duration;
 
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use inquire::error::InquireError;
-use inquire::list_option::ListOption;
 use inquire::validator::Validation;
-use inquire::{Confirm, MultiSelect, Select, Text};
+use inquire::{Confirm, Text};
 
 use crate::cli::CliError;
 use crate::output::{err, errln};
 
+mod menu;
+pub mod roles;
+use roles::{RoleAction, RoleChoice};
+pub mod theme;
+
 pub trait Ui {
     fn say(&self, line: &str);
+    /// Show verified identity in a terminal header; keep the plain transcript for scripts.
+    fn connected(&self, _email: &str, message: &str) {
+        self.say(message);
+    }
+    /// Optional presentation for an operation; plain transcripts need no extra chatter.
+    fn activity(&self, _line: &str) {}
+    fn section(&self, _number: usize, _title: &str) {}
+    fn success(&self, line: &str) {
+        self.say(line);
+    }
     fn waiting(&self, line: &str);
     fn done_waiting(&self);
     /// A question `--yes` answers. With neither `--yes` nor a terminal: `confirmation_needed`.
@@ -35,6 +49,40 @@ pub trait Ui {
         min: usize,
         max: usize,
     ) -> Result<Vec<usize>, PromptError>;
+    /// Role-oriented assignment; non-terminal implementations use ordinary choices.
+    fn role_grid(&self, roles: &[RoleChoice], _cursor: usize) -> Result<RoleAction, PromptError> {
+        let has_models = roles.iter().any(|role| !role.models.is_empty());
+        let mut actions = vec![RoleAction::Assign((0..roles.len()).collect())];
+        let mut options = vec!["Apply a model to all roles".to_owned()];
+        for (i, role) in roles.iter().enumerate() {
+            options.push(format!("{}: {}", role.label, role.models.join(", ")));
+            actions.push(RoleAction::Assign(vec![i]));
+            if !role.models.is_empty() {
+                options.push(format!("Remove model from {}", role.label));
+                actions.push(RoleAction::Remove(i));
+            }
+        }
+        options.push(
+            if has_models {
+                "Continue"
+            } else {
+                "None of my tools were AI."
+            }
+            .to_owned(),
+        );
+        actions.push(if has_models {
+            RoleAction::Done
+        } else {
+            RoleAction::None
+        });
+        let picked = self.select(
+            "AI contributors",
+            "Assign models to the CRediT roles they helped with.",
+            &options,
+            options.len() - 1,
+        )?;
+        Ok(actions.remove(picked))
+    }
     fn text<C>(
         &self,
         message: &str,
@@ -93,12 +141,18 @@ pub struct Terminal {
 impl Terminal {
     pub fn new(yes: bool) -> Self {
         let stderr = std::io::stderr().is_terminal();
-        let spinner = stderr.then(|| {
+        let spinner = theme::interactive_output().then(|| {
             let narrow = Box::new(NarrowStderr(console::Term::buffered_stderr()));
             let target = ProgressDrawTarget::term_like_with_hz(narrow, 20);
             let bar = ProgressBar::with_draw_target(None, target);
             bar.set_style(
-                ProgressStyle::with_template("{spinner} {wide_msg}").expect("a valid template"),
+                ProgressStyle::with_template(if theme::colors() {
+                    "  {spinner:.cyan} {wide_msg} {elapsed:.dim}"
+                } else {
+                    "  {spinner} {wide_msg} {elapsed}"
+                })
+                .expect("a valid template")
+                .tick_strings(&[".  ", ".. ", "...", " ..", "  .", "   "]),
             );
             bar
         });
@@ -110,6 +164,47 @@ impl Terminal {
             shown: RefCell::new(None),
             prompt_open: Cell::new(false),
         }
+    }
+
+    fn intro(&self, email: &str) {
+        self.done_waiting();
+        let width = usize::from(console::Term::stderr().size().1.saturating_sub(2));
+        let details = [
+            format!(
+                "{}  {}",
+                theme::accent().bold().apply_to("Valency"),
+                theme::muted().apply_to(env!("CARGO_PKG_VERSION"))
+            ),
+            format!("{email} · Connected"),
+            theme::muted().apply_to(theme::folder()).to_string(),
+        ];
+        errln!("");
+        for detail in details {
+            errln!("  {}", console::truncate_str(&detail, width, "…"));
+        }
+        errln!("");
+    }
+
+    fn question(&self, message: &str, description: &str) {
+        self.before_prompt();
+        errln!("  {}", theme::heading().apply_to(theme::help(message, "")));
+        if !description.is_empty() {
+            for line in theme::help(description, "").lines() {
+                errln!("  {}", theme::muted().apply_to(line.trim_start()));
+            }
+        }
+        errln!("");
+    }
+
+    fn before_prompt(&self) {
+        self.done_waiting();
+        errln!("");
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        self.done_waiting();
     }
 }
 
@@ -171,12 +266,57 @@ impl indicatif::TermLike for NarrowStderr {
 }
 
 impl Ui for Terminal {
+    fn connected(&self, email: &str, message: &str) {
+        if self.can_ask && theme::interactive_output() {
+            self.intro(email);
+        } else {
+            self.say(message);
+        }
+    }
+
+    fn activity(&self, line: &str) {
+        if theme::interactive_output() {
+            self.waiting(line);
+        }
+    }
+
+    fn section(&self, number: usize, title: &str) {
+        self.done_waiting();
+        if theme::interactive_output() {
+            let width = usize::from(console::Term::stderr().size().1.saturating_sub(4)).min(72);
+            let rule = "─".repeat(width.saturating_sub(title.len() + 10));
+            errln!(
+                "\n  {}  {}  {}",
+                theme::heading().apply_to(title),
+                theme::muted().apply_to(rule),
+                theme::muted().apply_to(format!("{number} / 5"))
+            );
+        }
+    }
+
+    fn success(&self, line: &str) {
+        if theme::interactive_output() {
+            self.done_waiting();
+            errln!("");
+            self.say(&format!("{} {line}", theme::accent().apply_to("+")));
+            errln!("");
+        } else {
+            self.say(line);
+        }
+    }
+
     fn say(&self, line: &str) {
         self.done_waiting();
         if self.prompt_open.replace(false) {
             errln!("");
         }
-        errln!("{line}");
+        if theme::interactive_output() {
+            for line in line.lines() {
+                errln!("  {line}");
+            }
+        } else {
+            errln!("{line}");
+        }
     }
 
     fn waiting(&self, line: &str) {
@@ -187,8 +327,8 @@ impl Ui for Terminal {
         *self.shown.borrow_mut() = Some(line.to_owned());
         match &self.spinner {
             Some(bar) => {
-                bar.reset();
                 bar.set_message(line.to_owned());
+                bar.reset();
                 bar.enable_steady_tick(Duration::from_millis(120));
             }
             None => errln!("{line}"),
@@ -212,7 +352,13 @@ impl Ui for Terminal {
         if !self.can_ask {
             return Err(CliError::ConfirmationNeeded(question.to_owned()));
         }
-        err!("{question} [y/N] ");
+        self.before_prompt();
+        errln!(
+            "  {} {}",
+            theme::accent().apply_to("?"),
+            theme::heading().apply_to(question)
+        );
+        err!("    [y/N] ");
         self.prompt_open.set(true);
         // A thread of its own, not spawn_blocking: Ctrl-C ends the command while the read
         // still blocks, and the runtime would wait for a blocking task before exiting.
@@ -241,13 +387,9 @@ impl Ui for Terminal {
         options: &[String],
         cursor: usize,
     ) -> Result<usize, PromptError> {
-        self.done_waiting();
+        self.before_prompt();
         self.until_answered(|| {
-            let mut prompt = Select::new(message, options.to_vec()).with_starting_cursor(cursor);
-            if !help.is_empty() {
-                prompt = prompt.with_help_message(help);
-            }
-            Ok(prompt.raw_prompt()?.index)
+            menu::ask(message, help, options, cursor, None).map(|picked| picked[0])
         })
     }
 
@@ -259,21 +401,13 @@ impl Ui for Terminal {
         min: usize,
         max: usize,
     ) -> Result<Vec<usize>, PromptError> {
-        self.done_waiting();
-        self.until_answered(|| {
-            let mut prompt = MultiSelect::new(message, options.to_vec()).with_validator(
-                move |picked: &[ListOption<&String>]| {
-                    Ok(match count_error(picked.len(), min, max) {
-                        Some(message) => Validation::Invalid(message.into()),
-                        None => Validation::Valid,
-                    })
-                },
-            );
-            if !help.is_empty() {
-                prompt = prompt.with_help_message(help);
-            }
-            Ok(prompt.raw_prompt()?.into_iter().map(|o| o.index).collect())
-        })
+        self.before_prompt();
+        self.until_answered(|| menu::ask(message, help, options, 0, Some((min, max))))
+    }
+
+    fn role_grid(&self, roles: &[RoleChoice], cursor: usize) -> Result<RoleAction, PromptError> {
+        self.before_prompt();
+        self.until_answered(|| roles::ask(roles, cursor))
     }
 
     fn text<C>(
@@ -286,10 +420,13 @@ impl Ui for Terminal {
     where
         C: Fn(&str) -> Result<(), String> + Clone + 'static,
     {
-        self.done_waiting();
+        self.question(message, help);
+        let help = theme::help("", "Enter to continue · Esc to stop");
         self.until_answered(|| {
             let check = check.clone();
-            let mut prompt = Text::new(message)
+            let prompt = Text::new("")
+                .with_render_config(theme::prompt())
+                .with_help_message(&help)
                 .with_initial_value(initial)
                 .with_validator(move |input: &str| {
                     Ok(match check(input) {
@@ -297,20 +434,18 @@ impl Ui for Terminal {
                         Err(message) => Validation::Invalid(message.into()),
                     })
                 });
-            if !help.is_empty() {
-                prompt = prompt.with_help_message(help);
-            }
             prompt.prompt()
         })
     }
 
     fn yes_no(&self, message: &str, help: &str, default: bool) -> Result<bool, PromptError> {
-        self.done_waiting();
+        self.question(message, help);
+        let help = theme::help("", "Y / N · Enter to confirm · Esc to stop");
         self.until_answered(|| {
-            let mut prompt = Confirm::new(message).with_default(default);
-            if !help.is_empty() {
-                prompt = prompt.with_help_message(help);
-            }
+            let prompt = Confirm::new("")
+                .with_default(default)
+                .with_render_config(theme::prompt())
+                .with_help_message(&help);
             prompt.prompt()
         })
     }
@@ -320,10 +455,12 @@ impl Ui for Terminal {
     }
 
     fn offer(&self, message: &str, help: &str) -> Result<bool, PromptError> {
-        self.done_waiting();
-        Confirm::new(message)
+        self.question(message, help);
+        let help = theme::help("", "Y / N · Enter to confirm · Esc to skip");
+        Confirm::new("")
+            .with_render_config(theme::prompt())
             .with_default(false)
-            .with_help_message(help)
+            .with_help_message(&help)
             .prompt()
             .map_err(PromptError::from)
     }
@@ -345,9 +482,13 @@ fn until_answered<T>(ask: impl Fn() -> Result<T, InquireError>) -> Result<T, Pro
     loop {
         match ask() {
             Err(InquireError::OperationCanceled) => {
+                errln!("");
                 let stop = Confirm::new("Stop without writing valency.toml?")
+                    .with_render_config(theme::prompt())
                     .with_default(false)
-                    .with_help_message("Your answers so far will be lost.")
+                    .with_help_message(
+                        "Your answers so far will be lost. Y to stop / N to keep going.",
+                    )
                     .prompt();
                 match stop {
                     Ok(false) => continue,

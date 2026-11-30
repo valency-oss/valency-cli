@@ -8,9 +8,8 @@ metadata:
 
 # Submit a paper to Valency Hub
 
-The `valency` CLI does the work: it checks the answers, uploads the folder and makes an
-unpublished draft on Hub. Your part is to gather the researcher's answers and run the commands in
-order. The researcher previews and publishes the draft on Hub, whichever path you are on.
+Gather the researcher's answers, then use `valency` to check and upload an unpublished draft.
+The researcher previews and publishes it on Hub.
 
 `valency --help` and `valency <command> --help` state every command and flag, what each one
 writes and sends, the exit codes, and the JSON fields. `valency init --help` gives the answers
@@ -44,18 +43,15 @@ On the unattended path:
 - **Hub's duplicate question**: answer it only when you know (an update of the matched paper is
   `new-version`); otherwise report it, as the researcher's call, and stop.
 - **Pass `--yes`** to `init` and `submit`, so a question doesn't stop the run.
-- **Stop only on an error whose `who` is `researcher`**, and report it with `next` and any
-  `review_url`. Retry the others as `next` says.
-- **The run ends at the draft.** Nothing you run publishes the paper. Report that it is waiting
-  for the researcher's approval, with submit's `review_url`. Later, `valency status --json` says
-  where it stands.
+- **Honor both `who` and `retry`.** When `who` is `researcher`, report `next` and any
+  `review_url` and stop. If `retry` is `true`, follow `next` and the ten-minute limit below.
+  If `retry` is `false`, correct what `next` describes or report the blocker; never repeat unchanged.
+- **The run ends at the draft.** Report that it awaits the researcher's approval, with `review_url`.
 
 ## The token
 
-The researcher keeps `VALENCY_TOKEN` in their own shell, and the CLI reads it from there. Leave it
-entirely to them: never ask for it, read it, print it or write it down, and run nothing that
-prints the environment. When a command reports a token problem, give the researcher the error's
-`next`.
+The CLI reads `VALENCY_TOKEN` from the researcher's shell. Never ask for, read, print or record
+it; never print the environment. For token problems, give the researcher the error's `next`.
 
 ## The researcher's call
 
@@ -88,12 +84,17 @@ Hub reads the title and abstract from the paper. Set them only when the research
 - **The answers file** goes in a temporary directory outside the paper folder, because everything
   in the folder is uploaded with the paper. Delete it once `valency init` exits 0: it holds every
   co-author's email.
-- **`valency.toml`** is written by `valency init` alone. To change an answer, run `init` again
-  with the new answers, adding `--yes` once the researcher agrees to replace the old ones.
+- **`valency.toml`** holds the answers. `init` writes the complete answers; `authors import`
+  and `authors draft` write only its author list, preserving other fields and comments. To
+  change other answers, rerun `init`, adding `--yes` when authorized to replace them.
 - **The `[hub]` table** in `valency.toml` links the folder to its submission and paper on Hub.
   `submit` keeps it up to date; leave it in place.
 
 ## Workflow
+
+For byline-only preparation, use `valency authors import` (local JSON) or `valency authors draft`
+(Hub extraction); `valency authors show` reads it offline. Read each command's help first.
+Complete an authors-only draft through `init` before submission.
 
 1. **Read the folder.** Find the paper: a main `.tex` file or a PDF. If `valency.toml` exists,
    its `[hub]` table sets the branch:
@@ -142,10 +143,9 @@ For several papers in one repository, pass the paper's folder as DIR: `valency s
 
 ## Hand over
 
-Nothing you run publishes the paper, on either path. When `submit` reports `finalized`, give the
-researcher `review_url`: they open it, choose **Preview how it reads**, then **Publish this
-version**. A PDF's full preview can take a few more minutes to appear. On the unattended path,
-report that the paper is submitted and waiting for their approval, with `review_url`.
+When `submit` reports `finalized`, give the researcher `review_url`: they open it, choose
+**Preview how it reads**, then **Publish this version**. A PDF preview can take a few more minutes.
+Unattended, report that the draft is waiting for their approval, with `review_url`.
 
 - **`finalized_by` is `wizard`**: the submission was finished in Hub's web form before these
   answers were saved. Ask the researcher to check every answer on Hub before they publish.
