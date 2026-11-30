@@ -1,8 +1,12 @@
-# valency
+# Valency CLI
+
+![Valency CLI. Submit papers to Valency Hub from your terminal.](docs/assets/banner.png)
 
 [![CI](https://github.com/valency-oss/valency-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/valency-oss/valency-cli/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/valency-oss/valency-cli)](https://github.com/valency-oss/valency-cli/releases)
+[![Release](https://img.shields.io/github/v/release/valency-oss/valency-cli?include_prereleases)](https://github.com/valency-oss/valency-cli/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/xQBSbuAXEb)
+[![X](https://img.shields.io/badge/X-@valencyio-000000?logo=x&logoColor=white)](https://x.com/valencyio)
 
 `valency` submits a paper to [Valency Hub](https://hub.valency.io) from the folder it lives in.
 
@@ -34,27 +38,6 @@ The installer places `valency` in `~/.local/bin` by default (`%USERPROFILE%\.loc
 valency --version
 ```
 
-### Supported platforms
-
-| Platform | Target |
-| --- | --- |
-| Linux x86_64 | `x86_64-unknown-linux-musl` |
-| Linux ARM64 | `aarch64-unknown-linux-musl` |
-| macOS Apple Silicon | `aarch64-apple-darwin` |
-| macOS Intel | `x86_64-apple-darwin` |
-| Windows x86_64 | `x86_64-pc-windows-msvc` |
-
-### Pinning, updating, and limits
-
-- **Pin a version.** Run the installer from a specific GitHub release:
-  `curl -fsSL https://github.com/valency-oss/valency-cli/releases/download/vX.Y.Z/valency-installer.sh | sh`
-- **Custom install path.** Set `VALENCY_INSTALL_DIR` to change the target folder. Set `VALENCY_NO_MODIFY_PATH=1` to leave shell profiles unchanged.
-- **Update.** Run `valency upgrade` to install the latest stable release. At a terminal, `valency` also checks once a day and prompts `Update now? [Y/n/s]`.
-- **Package managers.** PyPI, npm, and Homebrew are not supported yet. Running `pip install valency` installs only an empty `0.0.1` placeholder.
-- **macOS signing.** macOS binaries are ad-hoc signed and not notarized. Installing with `curl` works. Archives downloaded in a browser are blocked by macOS Gatekeeper.
-- **Verify an archive.** Release archives from `v0.1.0-rc.3` onward include GitHub artifact attestations:
-  `gh attestation verify valency-x86_64-pc-windows-msvc.zip --repo valency-oss/valency-cli`
-
 ## Quick start
 
 1. In Valency Hub, open **Settings > Access tokens** and create a token with **Submit papers** enabled.
@@ -84,6 +67,29 @@ valency --version
 4. Open the review link that `valency submit` prints in your terminal. Preview the rendered paper and click **Publish this version** on Hub.
 
 The CLI creates an unpublished draft and never publishes on its own. Hub does not send an approval email for CLI submissions.
+
+## Platforms and updates
+
+### Supported platforms
+
+| Platform | Target |
+| --- | --- |
+| Linux x86_64 | `x86_64-unknown-linux-musl` |
+| Linux ARM64 | `aarch64-unknown-linux-musl` |
+| macOS Apple Silicon | `aarch64-apple-darwin` |
+| macOS Intel | `x86_64-apple-darwin` |
+| Windows x86_64 | `x86_64-pc-windows-msvc` |
+
+### Pinning, updating, and limits
+
+- **Pin a version.** Run the installer from a specific GitHub release:
+  `curl -fsSL https://github.com/valency-oss/valency-cli/releases/download/vX.Y.Z/valency-installer.sh | sh`
+- **Custom install path.** Set `VALENCY_INSTALL_DIR` to change the target folder. Set `VALENCY_NO_MODIFY_PATH=1` to leave shell profiles unchanged.
+- **Update.** Run `valency upgrade` to install the latest stable release. At a terminal, `valency` also checks once a day and prompts `Update now? [Y/n/s]`.
+- **Package managers.** PyPI, npm, and Homebrew are not supported yet. Running `pip install valency` installs only an empty `0.0.1` placeholder.
+- **macOS signing.** macOS binaries are ad-hoc signed and not notarized. Installing with `curl` works. Archives downloaded in a browser are blocked by macOS Gatekeeper.
+- **Verify an archive.** Release archives from `v0.1.0-rc.3` onward include GitHub artifact attestations:
+  `gh attestation verify valency-x86_64-pc-windows-msvc.zip --repo valency-oss/valency-cli`
 
 ## Documentation
 
