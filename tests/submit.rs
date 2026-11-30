@@ -639,3 +639,34 @@ fn a_dir_that_isnt_a_folder_is_a_usage_error() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_folder_with_no_files_to_send_is_refused_before_any_request() {
+    let server = MockServer::start().await;
+    let dir = folder("");
+    fs::write(dir.path().join(".hubignore"), "*\n").unwrap();
+
+    for json in [false, true] {
+        let mut cmd = valency(&server, &dir, &["submit", "--yes"]);
+        if json {
+            cmd.arg("--json");
+        }
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "json: {json}");
+        if json {
+            let error: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(error["error"]["code"], "archive_empty");
+            assert_eq!(error["error"]["retry"], false);
+        } else {
+            let stderr = text(&out.stderr);
+            assert!(stderr.contains("(archive_empty)"), "{stderr}");
+        }
+    }
+
+    assert!(server.received_requests().await.unwrap().is_empty());
+    assert!(
+        !fs::read_to_string(dir.path().join("valency.toml"))
+            .unwrap()
+            .contains("[hub]")
+    );
+}
