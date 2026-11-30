@@ -43,7 +43,7 @@ impl From<&CliError> for Exit {
             | CliError::Upload { .. }
             | CliError::FinalizeRefused { .. }
             | CliError::WorkRemoved { .. }
-            | CliError::TokenCannotSubmit
+            | CliError::TokenCannotSubmit { .. }
             | CliError::NotAttested
             | CliError::Answers(_)
             | CliError::Prompt(_)

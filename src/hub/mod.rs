@@ -22,9 +22,13 @@ use crate::paper::Choice;
 pub use byline::AuthorNote;
 pub use client::Hub;
 pub use convert::Metadata;
-pub use error::{HubError, UploadError};
+pub use error::{HubError, UploadError, named_token};
 
 pub trait HubApi {
+    /// VALENCY_TOKEN as Hub's token list shows it, for telling tokens apart.
+    fn token_hint(&self) -> Option<String> {
+        None
+    }
     async fn whoami(&self) -> Result<WhoAmI, HubError>;
     async fn reference(&self) -> Result<Reference, HubError>;
     async fn draft_authors(&self, tex: &[TexHead]) -> Result<AuthorDraft, HubError>;

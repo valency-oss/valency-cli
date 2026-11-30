@@ -334,14 +334,17 @@ pub(crate) fn list(root: &Path, limits: Limits) -> Result<Listing, PackError> {
                 continue;
             }
             let is_dir = child.file_type().map_err(read_err(rel_dir))?.is_dir();
-            let reason = if is_dot_file(&child.file_name()) || hidden_attribute(&path) {
+            let rel = path
+                .strip_prefix(root)
+                .expect("children of the root are under it");
+            // An ignore file that matches valency.toml doesn't change why it isn't packed.
+            let reason = if !is_dir && is_answers_file(rel) {
+                Reason::Answers
+            } else if is_dot_file(&child.file_name()) || hidden_attribute(&path) {
                 Reason::Hidden
             } else {
                 Reason::Ignored
             };
-            let rel = path
-                .strip_prefix(root)
-                .expect("children of the root are under it");
             skipped.push((display_path(rel), reason, is_dir));
         }
     }

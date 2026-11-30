@@ -59,6 +59,13 @@ impl Token {
         }
         Ok(Token(token))
     }
+
+    /// The token as Hub's token list shows it, `tok_AbCd…Qex8`, and never more of it: a token
+    /// short enough for the hint to be most of it gets none.
+    pub fn hint(&self) -> Option<String> {
+        let t = &self.0;
+        (t.len() >= 24).then(|| format!("tok_{}…{}", &t[4..8], &t[t.len() - 4..]))
+    }
 }
 
 impl Hub {
@@ -147,7 +154,13 @@ impl Hub {
         }
         let retry_after = retry_after(response.headers(), jiff::Timestamp::now());
         let body = response.bytes().await.map_err(|e| no_answer(&e))?;
-        Err(HubError::from_response(status.as_u16(), &body, retry_after))
+        let mut err = HubError::from_response(status.as_u16(), &body, retry_after);
+        if let HubError::Api(api) = &mut err
+            && api.code == "token_permission"
+        {
+            api.token_hint = self.token.hint();
+        }
+        Err(err)
     }
 
     async fn read<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T, HubError> {
@@ -188,6 +201,10 @@ fn may_carry_token(url: &Url) -> bool {
 }
 
 impl HubApi for Hub {
+    fn token_hint(&self) -> Option<String> {
+        self.token.hint()
+    }
+
     async fn whoami(&self) -> Result<WhoAmI, HubError> {
         let w: wire::WhoAmIv1 = self.read(self.request(Method::GET, "whoami")).await?;
         Ok(w.into())
@@ -340,7 +357,7 @@ mod tests {
     use crate::hub::fake::{self, SUBMISSION, WORK};
     use crate::hub::tests::example;
 
-    const TOKEN: &str = "tok_test";
+    const TOKEN: &str = "tok_AbCdEfGhIjKlMnOpQex8";
 
     fn hub(server: &MockServer) -> Hub {
         Hub::new(&server.uri(), Token::parse(Some(TOKEN.into())).unwrap()).unwrap()
@@ -571,6 +588,35 @@ mod tests {
         assert_eq!(err.json()["error"]["message"], err.to_string());
         assert_eq!(err.json()["error"]["code"], "cli_token_invalid");
         assert_eq!(err.json()["error"]["who"], "researcher");
+    }
+
+    #[test]
+    fn the_hint_is_hubs_and_shows_no_more_of_the_token() {
+        let token = Token::parse(Some(TOKEN.into())).unwrap();
+        assert_eq!(token.hint().as_deref(), Some("tok_AbCd…Qex8"));
+        for short in ["tok_short", "tok_AbCdQex8", "tok_AbCdEfGhIjKlMnOpQe8"] {
+            assert_eq!(Token::parse(Some(short.into())).unwrap().hint(), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_token_without_the_permission_is_named_by_its_hint() {
+        let server = MockServer::start().await;
+        let body = json!({ "error": {
+            "code": "token_permission", "message": "This token can't submit papers." } });
+        route(&server, "GET", "reference", 403, Some(body.clone())).await;
+
+        let err = hub(&server).reference().await.unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            "VALENCY_TOKEN (tok_AbCd…Qex8) can't do that (token_permission)."
+        );
+        // The JSON stays Hub's body, with the next step.
+        let mut expected = body;
+        err.next()
+            .add_to(expected["error"].as_object_mut().unwrap());
+        assert_eq!(err.json(), expected);
     }
 
     #[tokio::test]

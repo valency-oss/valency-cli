@@ -33,7 +33,7 @@ On the unattended path:
 
 - **You fill the answers.** Reuse `valency.toml` when it exists. Otherwise take each answer from
   the paper, the repository, `valency init --questions --json` (its `draft` holds the author
-  draft and the author book) and any defaults the researcher gave when they set the run up.
+  draft, or the saved author list when `valency.toml` has one, and the author book) and any defaults the researcher gave when they set the run up.
 - **The attestation is the researcher's.** Setting up an unattended submission is their
   confirmation that they are an author or are authorized to submit it. Set `attested` to `true` on
   that basis: it records what they gave, not a statement you make yourself.

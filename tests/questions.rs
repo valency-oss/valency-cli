@@ -116,6 +116,30 @@ async fn without_json_it_lists_the_reference_then_the_draft_on_stderr() {
 }
 
 #[tokio::test]
+async fn a_lone_pdf_is_named_once_as_the_paper() {
+    let server = hub().await;
+    let run = Run::new();
+    fs::write(run.folder.path().join("paper.pdf"), "%PDF").unwrap();
+
+    let out = run.questions(&server, Some("tok_good"), false);
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains(
+            "Hub will read this as a PDF (paper.pdf). Authors can't be drafted from a PDF, so the \
+             author list starts with you."
+        ),
+        "{stderr}"
+    );
+    assert_eq!(
+        stderr.matches("Hub will read this as").count(),
+        1,
+        "{stderr}"
+    );
+}
+
+#[tokio::test]
 async fn json_nests_the_reference_and_the_merged_draft_and_writes_nothing() {
     let server = hub().await;
     Mock::given(method("POST"))

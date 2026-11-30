@@ -46,7 +46,8 @@ pub async fn questions(
     } else {
         err!("{}", listing(&reference));
         err!("{}", authors::listing(&draft, &me.user.organizations));
-        err!("{}", paper_listing(&survey, chosen.as_ref()));
+        let said = matches!(draft.source, authors::Source::Pdf(_));
+        err!("{}", paper_listing(&survey, chosen.as_ref(), said));
     }
     Ok(())
 }
@@ -98,7 +99,8 @@ fn paper_json(survey: &Survey, chosen: Option<&Choice>) -> Value {
     })
 }
 
-fn paper_listing(survey: &Survey, chosen: Option<&Chosen>) -> String {
+/// `reading_said`: the author draft already said how Hub will read the paper.
+fn paper_listing(survey: &Survey, chosen: Option<&Chosen>, reading_said: bool) -> String {
     let mut out = match chosen {
         Some(Chosen { choice, by }) => format!(
             "The paper (pdf or tex), from {}: {} {}\n",
@@ -118,10 +120,12 @@ fn paper_listing(survey: &Survey, chosen: Option<&Chosen>) -> String {
             let _ = writeln!(out, "  {} {}", choice.key(), choice.path());
         }
     }
-    out += &chosen
-        .map_or_else(|| survey.reading(), Choice::reading)
-        .line();
-    out.push('\n');
+    if !reading_said {
+        out += &chosen
+            .map_or_else(|| survey.reading(), Choice::reading)
+            .line();
+        out.push('\n');
+    }
     out
 }
 
