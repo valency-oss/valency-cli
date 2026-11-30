@@ -19,8 +19,8 @@ pub mod theme;
 pub trait Ui {
     fn say(&self, line: &str);
     /// Show verified identity in a terminal header; keep the plain transcript for scripts.
-    fn connected(&self, _email: &str, message: &str) {
-        self.say(message);
+    fn connected(&self, email: &str, destination: &str) {
+        self.say(&format!("{email} · Connected · {destination}"));
     }
     /// Optional presentation for an operation; plain transcripts need no extra chatter.
     fn activity(&self, _line: &str) {}
@@ -166,7 +166,7 @@ impl Terminal {
         }
     }
 
-    fn intro(&self, email: &str) {
+    fn intro(&self, email: &str, destination: &str) {
         self.done_waiting();
         let width = usize::from(console::Term::stderr().size().1.saturating_sub(2));
         let details = [
@@ -175,7 +175,8 @@ impl Terminal {
                 theme::accent().bold().apply_to("Valency"),
                 theme::muted().apply_to(env!("CARGO_PKG_VERSION"))
             ),
-            format!("{email} · Connected"),
+            format!("Connected · {destination}"),
+            email.to_owned(),
             theme::muted().apply_to(theme::folder()).to_string(),
         ];
         errln!("");
@@ -266,11 +267,11 @@ impl indicatif::TermLike for NarrowStderr {
 }
 
 impl Ui for Terminal {
-    fn connected(&self, email: &str, message: &str) {
+    fn connected(&self, email: &str, destination: &str) {
         if self.can_ask && theme::interactive_output() {
-            self.intro(email);
+            self.intro(email, destination);
         } else {
-            self.say(message);
+            self.say(&format!("{email} · Connected · {destination}"));
         }
     }
 

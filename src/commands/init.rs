@@ -12,7 +12,7 @@ use crate::cli::CliError;
 use crate::commands::{authors, skill};
 use crate::hub::{HubApi, WhoAmI, WorkId};
 use crate::output::outln;
-use crate::paper::{self, Choice, Survey};
+use crate::paper::{self, Choice, Reading, Survey};
 use crate::prompts;
 use crate::ui::Ui;
 use crate::valency_toml;
@@ -206,27 +206,46 @@ pub async fn init(
             hint: hub.token_hint(),
         });
     }
+    let destination = destination(&me.hub_origin);
     if given.is_none() && !json {
-        ui.connected(&me.user.email, &connected(&me));
+        ui.connected(&me.user.email, &destination);
     } else {
         ui.say(&connected(&me));
     }
 
     let mut book = authors::book_or_warn(book, |line| ui.say(&line));
     let interviewed = given.is_none();
-    let mut answers = match given {
-        Some(answers) => answers,
+    let (mut answers, manuscript) = match given {
+        Some(answers) => (answers, None),
         None => {
             ui.activity("Loading publication options...");
             let reference = hub.reference().await?;
             let entries = book.as_ref().map_or(&[][..], AuthorsBook::entries);
-            ui.activity("Finding authors in your paper...");
-            let chosen = ask_paper(ui, root)?;
+            let survey = Survey::of(root, &paper::list_uncapped(root)?)?;
+            let chosen = ask_paper(ui, &survey)?;
+            let reading = chosen
+                .as_ref()
+                .map_or_else(|| survey.reading(), Choice::reading);
+            match &reading {
+                Reading::Pdf(path) => {
+                    ui.say(&format!(
+                        "Found your manuscript: {path} (Hub will read it as a PDF)"
+                    ));
+                    ui.say("This step saves your answers. Upload with valency submit when you're ready.");
+                }
+                Reading::Latex(path) => {
+                    ui.say(&format!(
+                        "Found your manuscript: {path} (Hub will read it as LaTeX)"
+                    ));
+                    ui.say("This step saves your answers. Upload with valency submit when you're ready.");
+                }
+                _ => ui.say(&reading.line()),
+            }
+            ui.activity("Preparing the author list...");
             let draft = authors::draft(hub, root, &me.user, entries, chosen.as_ref()).await?;
-            ui.say(&authors::found_line(&draft));
             let mut answers = prompts::ask_all(ui, &reference, draft, &me.user, target.is_some())?;
             paper::set(&mut answers, chosen);
-            answers
+            (answers, Some(reading))
         }
     };
     answers.hub = kept_hub;
@@ -259,21 +278,82 @@ pub async fn init(
         offer_skill(ui, root, book, install);
     }
     // Last, so the next step doesn't scroll away above the skill offer.
-    ui.success(&match &dir {
-        Some(dir) => format!(
-            "Wrote valency.toml. Check it, then run valency submit {}.",
-            shell_arg(dir.display().to_string())
-        ),
-        None => "Wrote valency.toml. Check it, then run valency submit.".to_owned(),
-    });
+    let dir_arg = dir
+        .map(|dir| format!(" {}", shell_arg(dir.display().to_string())))
+        .unwrap_or_default();
+    if let Some(reading) = manuscript.filter(|_| !json) {
+        let linked = answers.hub.as_ref().and_then(linked_hint);
+        show_next_steps(ui, &reading, &destination, &dir_arg, linked);
+    } else {
+        ui.success(&format!(
+            "Wrote valency.toml. Check it, then run valency submit{dir_arg}."
+        ));
+    }
     print_json(json, &path, true);
     Ok(())
 }
 
+/// Use the browser origin reported by the Hub that verified the account.
+fn destination(hub_origin: &str) -> String {
+    let Ok(url) = url::Url::parse(hub_origin) else {
+        return "Valency Hub".into();
+    };
+    if !matches!(url.scheme(), "https" | "http") {
+        return "Valency Hub".into();
+    }
+    let origin = url.origin().ascii_serialization();
+    match origin.as_str() {
+        "https://hub.valency.io" => "Valency Hub · production".into(),
+        "https://hub.staging.valency.io" => "Valency Hub · staging".into(),
+        _ => origin,
+    }
+}
+
+/// `submit` reads `[hub]` the same way: an open submission first, then the paper it versions.
+fn linked_hint(hub: &HubPointer) -> Option<&'static str> {
+    if hub.submission.is_some() {
+        Some("To continue this submission, run")
+    } else {
+        hub.work
+            .map(|_| "To send these files as a new version of your paper on Hub, run")
+    }
+}
+
+fn show_next_steps(
+    ui: &impl Ui,
+    reading: &Reading,
+    destination: &str,
+    dir_arg: &str,
+    linked: Option<&str>,
+) {
+    let (manuscript, upload) = match reading {
+        Reading::Pdf(path) => (
+            path.as_str(),
+            Some("To upload the PDF and create a private draft, run"),
+        ),
+        Reading::Latex(path) => (
+            path.as_str(),
+            Some("To upload the LaTeX files and create a private draft, run"),
+        ),
+        Reading::NoRoot => ("No LaTeX main file found", None),
+        Reading::Undetermined => ("No manuscript identified", None),
+    };
+    let mut message = format!(
+        "Saved your answers to valency.toml\n\nManuscript   {manuscript}\nDestination  {destination}"
+    );
+    let submit = linked.or(upload);
+    if let Some(hint) = submit {
+        message.push_str(&format!("\n\n{hint}\n  valency submit{dir_arg}"));
+    }
+    message.push_str(&format!(
+        "\n\nTo preview which files will be sent, run\n  valency submit --dry-run{dir_arg}"
+    ));
+    ui.success(&message);
+}
+
 /// Asked only when the folder could be read more than one way; otherwise Hub decides, and
 /// valency.toml says nothing about it.
-fn ask_paper(ui: &impl Ui, root: &Path) -> Result<Option<Choice>, CliError> {
-    let survey = Survey::of(root, &paper::list_uncapped(root)?)?;
+fn ask_paper(ui: &impl Ui, survey: &Survey) -> Result<Option<Choice>, CliError> {
     if !survey.ambiguous() {
         return Ok(None);
     }
@@ -366,13 +446,25 @@ fn save_interview(ui: &impl Ui, root: &Path, answers: &Answers, dir: Option<&Pat
     }
 }
 
-/// Double quotes keep a path with spaces one argument in sh, PowerShell and cmd.
+/// Render a literal path for the documented shells (sh and PowerShell).
 fn shell_arg(path: String) -> String {
-    if path.contains(char::is_whitespace) {
-        format!("\"{path}\"")
+    let path = if path.starts_with('-') {
+        format!("./{path}")
     } else {
         path
+    };
+    if path
+        .chars()
+        .all(|c| c.is_alphanumeric() || "-_./: ".contains(c) || (cfg!(windows) && c == '\\'))
+    {
+        return if path.contains(' ') {
+            format!("\"{path}\"")
+        } else {
+            path
+        };
     }
+    let apostrophe = if cfg!(windows) { "''" } else { r"'\''" };
+    format!("'{}'", path.replace('\'', apostrophe))
 }
 
 /// On Windows, `Path::join` puts `\` after a `works/ice-trends` the user typed.
@@ -905,8 +997,10 @@ mod tests {
     }
 
     fn terminal_hub() -> FakeHub {
+        let mut me = fake::whoami(true);
+        me.hub_origin = "https://hub.staging.valency.io".into();
         FakeHub::default()
-            .whoami_replies([Ok(fake::whoami(true))])
+            .whoami_replies([Ok(me)])
             .reference_replies([Ok(fake::reference())])
             .draft_authors_replies([Ok(AuthorDraft {
                 main_file: Some("main.tex".into()),
@@ -952,24 +1046,21 @@ mod tests {
     #[tokio::test]
     async fn on_a_terminal_it_drafts_authors_and_asks_the_questions() {
         let mut folder = Folder::new();
-        fs::write(folder.root().join("main.tex"), "\\author{Ada Lovelace}").unwrap();
+        fs::write(folder.root().join("main.tex"), ROOT_TEX).unwrap();
         let hub = terminal_hub().check_replies([Ok(())]);
         let ui = interview();
 
         folder.init(&hub, &ui, None, false, "").await.unwrap();
 
         let transcript = ui.transcript();
-        assert_eq!(
-            transcript[..2],
-            [
-                "Connected to Hub as Ada Lovelace (ada@example.edu). This token can submit papers.",
-                "Found 1 author in main.tex.",
-            ]
+        assert!(transcript[0].contains("Connected · Valency Hub · staging"));
+        assert!(transcript[1].contains("Found your manuscript: main.tex"));
+        assert!(
+            transcript
+                .iter()
+                .any(|s| s == "Found 1 author in main.tex.")
         );
-        assert_eq!(
-            transcript.last().unwrap(),
-            "Wrote valency.toml. Check it, then run valency submit."
-        );
+        assert!(transcript.join("\n").contains("Manuscript   main.tex"));
         let written = valency_toml::read(&folder.toml()).unwrap();
         assert_eq!(written.license.0, "CC-BY-4.0");
         assert_eq!(folder.book_names(), ["Ada"]);
@@ -989,16 +1080,9 @@ mod tests {
 
         folder.init(&hub, &ui, None, false, "").await.unwrap();
 
-        assert!(
-            ui.transcript().contains(
-                &"Hub will read this as a PDF (main.pdf). Authors can't be drafted from a PDF, so the \
-                    author list starts with you; add your co-authors here, or on Hub before you \
-                    publish."
-                    .into()
-            ),
-            "{:?}",
-            ui.transcript()
-        );
+        let text = ui.transcript().join("\n");
+        assert!(text.contains("Found your manuscript: main.pdf"), "{text}");
+        assert!(text.contains("Manuscript   main.pdf"), "{text}");
         assert!(
             !hub.calls()
                 .iter()
@@ -1020,14 +1104,98 @@ mod tests {
 
         folder.init(&hub, &ui, None, false, "").await.unwrap();
 
-        assert_eq!(
-            ui.transcript()[1],
-            "Hub will read this as a PDF (arxiv__2609.10678.pdf). Authors can't be drafted from \
-             a PDF, so the author list starts with you; add your co-authors here, or on Hub before \
-             you publish."
+        let transcript = ui.transcript().join("\n");
+        let before_license = transcript.split_once("? License").unwrap().0;
+        assert!(
+            !transcript.contains("Hub will read this as"),
+            "{transcript}"
         );
+        assert!(
+            before_license.contains("Valency Hub · staging"),
+            "{before_license}"
+        );
+        assert!(
+            before_license.contains("Found your manuscript: arxiv__2609.10678.pdf"),
+            "{before_license}"
+        );
+        let (before_byline, after_byline) = transcript.split_once(prompts::PDF_AUTHORS).unwrap();
+        assert!(
+            before_byline.contains("? Do you have code"),
+            "{before_byline}"
+        );
+        assert!(after_byline.contains("? Author 1 of 1"), "{after_byline}");
+        let summary = [
+            "Saved your answers to valency.toml",
+            "",
+            "Manuscript   arxiv__2609.10678.pdf",
+            "Destination  Valency Hub · staging",
+            "",
+            "To upload the PDF and create a private draft, run",
+            "  valency submit",
+            "",
+            "To preview which files will be sent, run",
+            "  valency submit --dry-run",
+        ]
+        .join("\n");
+        assert!(transcript.ends_with(&summary), "{transcript}");
         let written = valency_toml::read(&folder.toml()).unwrap();
         assert_eq!((written.pdf, written.tex), (None, None));
+    }
+
+    #[tokio::test]
+    async fn a_saved_byline_keeps_the_pdf_visible_and_the_commands_target_its_folder() {
+        let folder = Folder::new();
+        fs::write(folder.root().join("paper.pdf"), "%PDF").unwrap();
+        let answers: Answers = serde_json::from_str(ANSWERS).unwrap();
+        valency_toml::write_new(&folder.toml(), &answers).unwrap();
+        let ui = saved_interview();
+        let options = Options {
+            answers: None,
+            yes: true,
+            json: false,
+            dir: Some("My Papers".into()),
+        };
+        let ready = prepare(&folder.root(), &ui, &options, io::empty())
+            .unwrap()
+            .unwrap();
+        let hub = terminal_hub().check_replies([Ok(())]);
+        init(
+            &hub,
+            &folder.root(),
+            &ui,
+            AuthorsBook::open_at(folder.book.clone()),
+            ready,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+
+        let transcript = ui.transcript().join("\n");
+        assert!(
+            transcript.contains("Found your manuscript: paper.pdf"),
+            "{transcript}"
+        );
+        assert!(
+            transcript.contains("Loaded 2 authors from valency.toml."),
+            "{transcript}"
+        );
+        assert!(
+            !transcript.contains("starts with your account name"),
+            "{transcript}"
+        );
+        assert!(
+            transcript.contains("Manuscript   paper.pdf"),
+            "{transcript}"
+        );
+        assert!(
+            transcript.contains("\n  valency submit \"My Papers\"\n"),
+            "{transcript}"
+        );
+        assert!(
+            transcript.ends_with("valency submit --dry-run \"My Papers\""),
+            "{transcript}"
+        );
     }
 
     #[tokio::test]
@@ -1223,6 +1391,7 @@ mod tests {
     }
 
     async fn offered(folder: &mut Folder, ui: &Script, installs: &std::cell::Cell<u32>) {
+        fs::write(folder.root().join("paper.pdf"), "%PDF").unwrap();
         let options = Options {
             answers: None,
             yes: true,
@@ -1242,11 +1411,11 @@ mod tests {
         init(&hub, &folder.root(), ui, book, ready, false, Some(&install))
             .await
             .unwrap();
-        // Installed, declined, stopped or never offered: the next step is what's left on screen.
-        assert_eq!(
-            ui.transcript().last().unwrap(),
-            "Wrote valency.toml. Check it, then run valency submit."
-        );
+        // Installed, declined, stopped or never offered: both commands stay on screen.
+        let transcript = ui.transcript();
+        let last = transcript.last().unwrap();
+        assert!(last.contains("\n  valency submit\n"), "{last}");
+        assert!(last.ends_with("  valency submit --dry-run"), "{last}");
     }
 
     fn interview_then(last: (&'static str, crate::ui::fake::Reply)) -> Script {
@@ -1312,9 +1481,11 @@ mod tests {
         let said = ui.transcript().join("\n");
         assert!(said.contains("(skill_install_failed)"), "{said}");
         assert!(said.contains("then run valency skill install."), "{said}");
-        assert_eq!(
-            ui.transcript().last().unwrap(),
-            "Wrote valency.toml. Check it, then run valency submit."
+        assert!(
+            ui.transcript()
+                .last()
+                .unwrap()
+                .ends_with("  valency submit --dry-run")
         );
     }
 
@@ -1385,6 +1556,47 @@ mod tests {
 
         assert_eq!(installs.get(), 0);
         assert!(!folder.dir.path().join("skill-offered").exists());
+    }
+
+    #[test]
+    fn the_submit_hint_says_what_submit_will_do_with_the_hub_table() {
+        let id = Some(uuid::Uuid::nil());
+        let hint = |submission, work| linked_hint(&HubPointer { submission, work });
+        assert_eq!(hint(None, None), None);
+        assert_eq!(hint(id, None), Some("To continue this submission, run"));
+        assert_eq!(hint(id, id), Some("To continue this submission, run"));
+        assert_eq!(
+            hint(None, id),
+            Some("To send these files as a new version of your paper on Hub, run")
+        );
+    }
+
+    #[test]
+    fn destination_uses_the_connected_hubs_public_origin() {
+        for (origin, label) in [
+            ("https://hub.valency.io/", "Valency Hub · production"),
+            ("https://hub.staging.valency.io", "Valency Hub · staging"),
+            ("http://localhost:8123", "http://localhost:8123"),
+            ("https://example.org/lab", "https://example.org"),
+            ("", "Valency Hub"),
+        ] {
+            assert_eq!(destination(origin), label);
+        }
+    }
+
+    #[test]
+    fn a_folder_name_stays_one_literal_argument_in_the_suggested_commands() {
+        assert_eq!(
+            shell_arg("Ada's paper".into()),
+            if cfg!(windows) {
+                "'Ada''s paper'"
+            } else {
+                r"'Ada'\''s paper'"
+            }
+        );
+        assert_eq!(shell_arg("Draft (final)".into()), "'Draft (final)'");
+        assert_eq!(shell_arg("-draft".into()), "./-draft");
+        assert_eq!(shell_arg("Budget $5".into()), "'Budget $5'");
     }
 
     #[test]
