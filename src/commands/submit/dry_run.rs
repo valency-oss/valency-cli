@@ -114,6 +114,11 @@ impl Plan {
         }
     }
 
+    /// Whether `submit` would send the answers, and with them any version notes.
+    fn sends_answers(&self) -> bool {
+        self.uploads() || matches!(self, Plan::Resume { .. } | Plan::FinishInReview { .. })
+    }
+
     /// Whether `submit` may ask a question, which `--yes` answers. After a stale upload, it
     /// depends on whether Hub gets the upload and on what `[hub]` holds besides.
     fn asks(&self) -> bool {
@@ -233,9 +238,6 @@ pub async fn dry_run(
     };
     hub.check(&answers, target).await?;
     errln!("Hub accepts the answers.");
-    if version_note.is_some() {
-        errln!("{VERSION_NOTE}");
-    }
     let plan = match Plan::from_remote(&remote, &packed) {
         Ok(plan) => plan,
         Err(outcome) => {
@@ -249,6 +251,9 @@ pub async fn dry_run(
         }
     };
     errln!("{}\n{LIMIT}", plan.message());
+    if version_note.is_some() && plan.sends_answers() {
+        errln!("{VERSION_NOTE}");
+    }
     paper["applies"] = json!(plan.uploads());
     if !plan.uploads() {
         errln!("{NOT_SENT}");
