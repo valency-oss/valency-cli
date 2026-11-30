@@ -288,6 +288,17 @@ fn entries_are_ordered_by_their_archive_path() {
 }
 
 #[test]
+fn an_ignored_answers_file_is_still_named_as_the_answers() {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "paper.pdf", "%PDF");
+    write(dir.path(), "valency.toml", "version = 1\n");
+    write(dir.path(), ".hubignore", "*\n!paper.pdf\n");
+    let packed = pack(dir.path()).unwrap();
+    assert_eq!(paths(&packed), ["paper.pdf"]);
+    assert!(skipped(&packed).contains(&("valency.toml", Reason::Answers)));
+}
+
+#[test]
 fn the_answers_file_is_matched_without_case() {
     let dir = TempDir::new().unwrap();
     write(dir.path(), "paper.tex", "x");
