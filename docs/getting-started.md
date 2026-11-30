@@ -59,7 +59,7 @@ cd path/to/your-paper
 valency init
 ```
 
-`valency init` verifies your connection to Hub and checks that your token can submit papers. If the folder contains more than one candidate paper (for example, both a `.tex` file and a top-level PDF), `valency init` asks which file is the paper first. If the paper is a PDF, `valency init` says that Hub will read it as the paper. Authors can't be drafted from a PDF, so the author list starts with you.
+`valency init` verifies your connection to Hub and checks that your token can submit papers. If the folder contains more than one candidate paper (for example, both a `.tex` file and a top-level PDF), `valency init` asks which file is the paper first. If the paper is a PDF, `valency init` says that Hub will read it as the paper. Authors can't be drafted from a PDF, so the author list starts with you; add your co-authors here, or on Hub before you publish.
 
 Next, `valency init` walks through five sections:
 

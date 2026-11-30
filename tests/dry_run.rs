@@ -551,3 +551,59 @@ async fn pdf_can_name_a_built_pdf_an_ignore_file_lists_and_says_so() {
         ])
     );
 }
+
+const EMPTY: &str = "Nothing in this folder would be sent: a .hubignore or .gitignore leaves no \
+                     files (archive_empty).";
+
+#[tokio::test]
+async fn a_hubignore_that_leaves_no_files_fails_the_dry_run_before_hub_is_asked() {
+    let dir = folder();
+    fs::write(dir.path().join(".hubignore"), "*\n").unwrap();
+    let server = hub(204, None).await;
+
+    let out = dry_run(&dir, &server, false);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(out.stdout, b"");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.starts_with(EMPTY), "{stderr}");
+    assert!(!stderr.contains("Would submit"), "{stderr}");
+
+    let out = dry_run(&dir, &server, true);
+    assert_eq!(out.status.code(), Some(2));
+    let error: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        error,
+        json!({ "error": {
+            "code": "archive_empty",
+            "message": EMPTY,
+            "next": "Change .hubignore or .gitignore so the paper's files are included, or add \
+                     them to the folder, then run the same command again.",
+            "retry": false,
+            "who": "agent",
+        }})
+    );
+
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_folder_with_only_valency_toml_has_nothing_to_send() {
+    let dir = TempDir::new().unwrap();
+    let answers = &EXAMPLE[..EXAMPLE.find("[hub]").unwrap()];
+    fs::write(dir.path().join("valency.toml"), answers).unwrap();
+    fs::write(dir.path().join(".notes"), "hidden").unwrap();
+    let server = hub(204, None).await;
+
+    let out = dry_run(&dir, &server, false);
+
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.starts_with(
+            "Nothing in this folder would be sent: it has no files besides valency.toml, hidden \
+             files and symlinks (archive_empty)."
+        ),
+        "{stderr}"
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+}

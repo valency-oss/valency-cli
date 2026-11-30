@@ -128,7 +128,7 @@ async fn a_lone_pdf_is_named_once_as_the_paper() {
     assert!(
         stderr.contains(
             "Hub will read this as a PDF (paper.pdf). Authors can't be drafted from a PDF, so the \
-             author list starts with you."
+             author list starts with you; add your co-authors here, or on Hub before you publish."
         ),
         "{stderr}"
     );

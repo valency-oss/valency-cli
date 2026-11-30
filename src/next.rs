@@ -303,6 +303,11 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
             false,
         ),
         "paper_file_invalid" => PAPER_FLAG,
+        "archive_empty" => agent(
+            "Change .hubignore or .gitignore so the paper's files are included, or add them to \
+             the folder, then run the same command again.",
+            false,
+        ),
         "main_file_unsupported" => researcher(
             "This Hub doesn't take a chosen LaTeX main file yet. Leave off --tex and tex in \
              valency.toml to let Hub pick the main file, or send the built PDF with --pdf.",

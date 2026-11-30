@@ -83,6 +83,10 @@ Resolve it in one of two ways:
 
 Once `valency submit` finalizes a draft, `[hub]` stores the work ID and `valency status` reports `on_hub`. `on_hub` means no new submission is currently in progress. The latest version is either awaiting your approval or already published. Open the `review_url` printed by `valency submit` (or check your Hub dashboard) to confirm publication state.
 
+### Nothing in the folder would be sent (`archive_empty`)
+
+`valency submit` and `valency submit --dry-run` exit `2` before any upload when the folder has no files to send. Usually a `.hubignore` or `.gitignore` leaves out every file, as `*` does. Change the ignore file so the paper's files are included, then run `valency submit --dry-run` to check the list. Hidden files and symlinks are never packed, and `valency.toml` is sent separately as the answers, so they don't count.
+
 ### Archive exceeds size or file-count limit
 
 Single files over 100 MiB, compressed archives over 50 MiB, and folders with more than 1,000 files or folders (`too_many_files`) are rejected before upload. Run `valency submit --dry-run` to see which files are included, then add large data files, logs, or build outputs to `.hubignore`.

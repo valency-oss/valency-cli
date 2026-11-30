@@ -992,7 +992,8 @@ mod tests {
         assert!(
             ui.transcript().contains(
                 &"Hub will read this as a PDF (main.pdf). Authors can't be drafted from a PDF, so the \
-                    author list starts with you."
+                    author list starts with you; add your co-authors here, or on Hub before you \
+                    publish."
                     .into()
             ),
             "{:?}",
@@ -1022,7 +1023,8 @@ mod tests {
         assert_eq!(
             ui.transcript()[1],
             "Hub will read this as a PDF (arxiv__2609.10678.pdf). Authors can't be drafted from \
-             a PDF, so the author list starts with you."
+             a PDF, so the author list starts with you; add your co-authors here, or on Hub before \
+             you publish."
         );
         let written = valency_toml::read(&folder.toml()).unwrap();
         assert_eq!((written.pdf, written.tex), (None, None));
