@@ -247,6 +247,8 @@ pub struct SubmitOptions {
     pub version_note: Option<String>,
 }
 
+pub(crate) const VERSION_NOTE_FLAG: &str = "--version-note";
+
 /// `--version-note` replaces valency.toml's `version_notes` in the answers this run sends, and
 /// leaves the file as it is, so a rerun of an old command line can't change it.
 pub(crate) fn with_version_note(
@@ -266,7 +268,7 @@ pub(crate) fn with_version_note(
         return Ok(answers);
     };
     Err(CliError::Answers(AnswersError::new(
-        "--version-note".to_owned(),
+        VERSION_NOTE_FLAG.to_owned(),
         problem,
         false,
     )))

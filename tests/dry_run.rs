@@ -630,7 +630,7 @@ async fn version_note_flag_is_checked_in_place_of_valency_toml_and_nothing_is_wr
             "--dry-run",
             "--json",
             "--version-note",
-            " Adds the 2025 floats. ",
+            "- Adds the 2025 floats. ",
         ])
         .env("VALENCY_HUB_URL", server.uri())
         .env("VALENCY_TOKEN", "tok_good")
@@ -654,7 +654,7 @@ async fn version_note_flag_is_checked_in_place_of_valency_toml_and_nothing_is_wr
         .find(|r| r.url.path() == "/api/cli/v1/check")
         .unwrap();
     let sent: Value = serde_json::from_slice(&check.body).unwrap();
-    assert_eq!(sent["answers"]["version_notes"], "Adds the 2025 floats.");
+    assert_eq!(sent["answers"]["version_notes"], "- Adds the 2025 floats.");
     assert_eq!(fs::read(&toml).unwrap(), before);
 }
 
@@ -686,6 +686,11 @@ async fn version_note_flag_over_hubs_limit_is_an_answers_error_in_json_before_an
              2001 characters; Hub keeps at most 2000."
         );
         assert_eq!(body["error"]["who"], "agent");
+        assert_eq!(
+            body["error"]["next"],
+            "Shorten or fill in --version-note, or leave it off to send valency.toml's \
+             version_notes, then run the command again."
+        );
     }
     assert!(server.received_requests().await.unwrap().is_empty());
 }

@@ -103,8 +103,8 @@ Complete an authors-only draft through `init` before submission.
      changed since; changed files go to Hub only as a later version. If the answers hold, go to
      step 5.
    - **A `work` id alone**: the paper is on Hub, and `submit` sends a new version. Ask whether the
-     earlier answers still hold and what changed. If so, add `--version-note "<what changed>"` to
-     steps 5 and 6 and every retry; if not, write the answers again (step 4, `--yes`). Go to step 5.
+     earlier answers still hold and what changed. If they changed, write them again (step 4,
+     `--yes`). Go to step 5, with `--version-note "<what changed>"` in steps 5, 6 and every retry.
    - **No `[hub]` table**: if the researcher confirms the earlier answers, go to step 5.
 2. **Gather the choices.** Run `valency init --questions --json`. It prints `reference`, the lists
    Hub accepts, `draft`, the author draft, and `paper`, the files that could be the paper.

@@ -305,7 +305,7 @@ pub enum Command {
 
         /// What changed in this version, at most 2000 characters, shown with it on Hub. Replaces
         /// valency.toml's version_notes for this run, and doesn't write valency.toml
-        #[arg(long, value_name = "TEXT")]
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
         version_note: Option<String>,
 
         /// The paper's folder; defaults to this one. Runs as if started in DIR
@@ -686,6 +686,7 @@ impl CliError {
             CliError::QuestionUnanswered { .. } => next::DUPLICATE_QUESTION,
             CliError::DuplicateAnswer { asked: None, .. } => next::DUPLICATE_FLAGS,
             CliError::Answers(err) if err.is_attestation() => next::ATTEST,
+            CliError::Answers(err) if err.is_version_note() => next::VERSION_NOTE,
             CliError::Pack(PackError::ChangedWhilePacked { .. }) => next::FILE_CHANGED,
             CliError::Paper(err) => match err.by {
                 crate::paper::By::Flag => next::PAPER_FLAG,
