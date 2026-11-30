@@ -320,6 +320,34 @@ mod installer {
     }
 
     #[tokio::test]
+    async fn an_installer_that_leaves_the_old_version_fails_the_update() {
+        for (prints, updated) in [
+            ("valency 0.2.0", true),
+            ("valency 0.1.0", false),
+            ("other-tool 1.0", false),
+        ] {
+            let script = format!(
+                "printf '#!/bin/sh\\necho {prints}\\n' > \"$VALENCY_INSTALL_DIR/valency\"\n\
+                 chmod +x \"$VALENCY_INSTALL_DIR/valency\"\n"
+            );
+            let server = release("0.2.0", &script).await;
+            let setup = Setup::new("0.1.0", &server.uri());
+
+            let outcome = setup.daily.updater.update().await;
+
+            match outcome {
+                Ok(Outcome::Updated(version)) if updated => assert_eq!(version, v("0.2.0")),
+                Err(err) if !updated => {
+                    assert_eq!(err.code(), "update_failed");
+                    let printed = prints.strip_prefix("valency ").unwrap_or(prints);
+                    assert!(err.to_string().contains(printed), "{err}");
+                }
+                other => panic!("printing {prints}: {other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn upgrade_on_the_latest_version_installs_nothing() {
         let server = release("0.2.0", RECORD).await;
         let setup = Setup::new("0.2.0", &server.uri());
@@ -394,4 +422,34 @@ mod installer {
         let requests = server.received_requests().await.unwrap();
         assert_eq!(requests_to(&requests, "valency-installer.sh"), 1);
     }
+}
+
+#[test]
+fn a_windows_canonical_path_is_shown_without_its_verbatim_prefix() {
+    assert_eq!(
+        without_verbatim_prefix(Path::new(r"\\?\C:\Users\ada\valency.exe")),
+        r"C:\Users\ada\valency.exe"
+    );
+    assert_eq!(
+        without_verbatim_prefix(Path::new(r"\\?\UNC\server\share\valency.exe")),
+        r"\\server\share\valency.exe"
+    );
+    assert_eq!(
+        without_verbatim_prefix(Path::new("/usr/bin/valency")),
+        "/usr/bin/valency"
+    );
+}
+
+#[tokio::test]
+async fn upgrade_with_no_stable_release_says_so_and_is_not_retried() {
+    let server = releases(ResponseTemplate::new(404)).await;
+    let setup = Setup::new("0.1.0-rc.2", &server.uri());
+
+    let err = setup.daily.updater.update().await.unwrap_err();
+
+    assert_eq!(err.code(), "no_stable_release");
+    assert!(err.to_string().contains("only to stable releases"), "{err}");
+    let next = crate::next::for_code(err.code(), None);
+    assert!(!next.retry);
+    assert!(next.step.contains("release candidate"), "{}", next.step);
 }

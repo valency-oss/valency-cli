@@ -149,9 +149,9 @@ github.com/valency-oss/valency-cli.
 With --json, prints {\"current\": \"0.1.0\", \"latest\": \"0.2.0\", \"updated\": true}, where current is
 the version that ran. A failure prints the usual {\"error\": {...}}.
 
-Exit 1 when valency can't update itself (upgrade_unavailable), can't find the latest
-release (update_check_failed) or the installer fails (update_failed). It exits 2 only for bad
-arguments, and never exits 75.";
+Exit 1 when valency can't update itself (upgrade_unavailable), there is no stable release yet
+(no_stable_release), it can't find the latest release (update_check_failed) or the installer
+fails (update_failed). It exits 2 only for bad arguments, and never exits 75.";
 
 fn status_help() -> String {
     with_rate_limit_exit(
