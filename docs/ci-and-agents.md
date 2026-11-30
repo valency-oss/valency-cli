@@ -19,13 +19,20 @@ To make subsequent workflow runs submit new versions instead of creating duplica
 - Submit once locally, then commit the `[hub]` table that `valency submit` wrote to `valency.toml`.
 - Pass `--work <WORK_ID>` on every CI run (`valency submit --work "$WORK_ID" --yes --json --wait 10m`). `--work` requires no `[hub]` table, fails with `work_mismatch` (exit `2`) if `[hub]` names a different paper, and never creates a new paper if the work was removed.
 
+To give each new version its own notes without editing `valency.toml`, pass `--version-note "TEXT"` (at most 2000 characters). It replaces `version_notes` in `valency.toml` for that run only and does not write the file. The workflow below takes the notes as a `workflow_dispatch` input.
+
 ### 3. Add the workflow
 
 Stage only `valency.toml` and the files Hub needs in a clean directory so build logs or checkout files are not uploaded. Pin `VALENCY_VERSION` to a specific release tag and retry on exit code `75`.
 
 ```yaml
 name: Submit paper to Valency Hub
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      version_note:
+        description: What changed in this version
+        required: true
 
 jobs:
   submit:
@@ -54,10 +61,11 @@ jobs:
         working-directory: ${{ runner.temp }}/paper
         env:
           VALENCY_TOKEN: ${{ secrets.VALENCY_TOKEN }}
+          VERSION_NOTE: ${{ inputs.version_note }}
         run: |
           for attempt in 1 2 3; do
             status=0
-            valency submit --yes --json --wait 10m || status=$?
+            valency submit --yes --json --wait 10m --version-note "$VERSION_NOTE" || status=$?
             [ "$status" -ne 75 ] && exit "$status"
             sleep 120
           done
