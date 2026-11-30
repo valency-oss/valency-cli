@@ -325,6 +325,8 @@ pub(super) fn ask(
             .count();
         let done = if searchable {
             let up = frame.lines - search_row;
+            // A Windows console moves the cursor at once but buffers text until flush.
+            frame.term.flush()?;
             frame.term.move_cursor_up(up)?;
             let width = usize::from(frame.term.size().1.saturating_sub(2));
             frame.term.move_cursor_right(
@@ -334,10 +336,11 @@ pub(super) fn ask(
             frame.term.flush()?;
             let key = frame.term.read_key_raw()?;
             frame.term.hide_cursor()?;
-            frame
-                .term
-                .move_cursor_left(usize::from(frame.term.size().1))?;
+            frame.term.flush()?;
+            // Moving left by more than the column underflows in a Windows console.
             frame.term.move_cursor_down(up)?;
+            frame.term.write_str("\r")?;
+            frame.term.flush()?;
             handle(
                 key,
                 &mut query,
