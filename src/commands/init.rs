@@ -282,10 +282,7 @@ pub async fn init(
         .map(|dir| format!(" {}", shell_arg(dir.display().to_string())))
         .unwrap_or_default();
     if let Some(reading) = manuscript.filter(|_| !json) {
-        let linked = answers
-            .hub
-            .as_ref()
-            .is_some_and(|hub| hub.work.is_some() || hub.submission.is_some());
+        let linked = answers.hub.as_ref().and_then(linked_hint);
         show_next_steps(ui, &reading, &destination, &dir_arg, linked);
     } else {
         ui.success(&format!(
@@ -312,12 +309,22 @@ fn destination(hub_origin: &str) -> String {
     }
 }
 
+/// `submit` reads `[hub]` the same way: an open submission first, then the paper it versions.
+fn linked_hint(hub: &HubPointer) -> Option<&'static str> {
+    if hub.submission.is_some() {
+        Some("To continue this submission, run")
+    } else {
+        hub.work
+            .map(|_| "To send these files as a new version of your paper on Hub, run")
+    }
+}
+
 fn show_next_steps(
     ui: &impl Ui,
     reading: &Reading,
     destination: &str,
     dir_arg: &str,
-    linked: bool,
+    linked: Option<&str>,
 ) {
     let (manuscript, upload) = match reading {
         Reading::Pdf(path) => (
@@ -334,11 +341,7 @@ fn show_next_steps(
     let mut message = format!(
         "Saved your answers to valency.toml\n\nManuscript   {manuscript}\nDestination  {destination}"
     );
-    let submit = if linked {
-        Some("To continue this submission, run")
-    } else {
-        upload
-    };
+    let submit = linked.or(upload);
     if let Some(hint) = submit {
         message.push_str(&format!("\n\n{hint}\n  valency submit{dir_arg}"));
     }
@@ -1553,6 +1556,19 @@ mod tests {
 
         assert_eq!(installs.get(), 0);
         assert!(!folder.dir.path().join("skill-offered").exists());
+    }
+
+    #[test]
+    fn the_submit_hint_says_what_submit_will_do_with_the_hub_table() {
+        let id = Some(uuid::Uuid::nil());
+        let hint = |submission, work| linked_hint(&HubPointer { submission, work });
+        assert_eq!(hint(None, None), None);
+        assert_eq!(hint(id, None), Some("To continue this submission, run"));
+        assert_eq!(hint(id, id), Some("To continue this submission, run"));
+        assert_eq!(
+            hint(None, id),
+            Some("To send these files as a new version of your paper on Hub, run")
+        );
     }
 
     #[test]
