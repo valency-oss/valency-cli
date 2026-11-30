@@ -42,6 +42,11 @@ pub fn ask_all(
     let ai = ai(ui, reference)?;
     let ancillary = ancillary(ui)?;
     ui.section(4, "Authors");
+    if matches!(draft.source, authors::Source::Pdf(_)) {
+        ui.say("For a PDF, the author list starts with your account name. You can edit it and add co-authors below.");
+    } else {
+        ui.say(&authors::found_line(&draft));
+    }
     let authors = authors(ui, draft, user)?;
     ui.section(5, "Confirmation");
     let version_notes = if new_version {
@@ -937,6 +942,7 @@ mod tests {
                 "  Link the code, data, proofs, and workflows behind this work. Valency doesn't \
                  host or serve these files; readers follow the links.",
                 "> No, nothing to add",
+                "Found 2 authors in main.tex.",
                 "Authors. Valency doesn't email your co-authors. You'll get a link to send them.",
                 "? Author 1 of 2: Ada Lovelace (you), ada@example.edu, ORCID 0000-0002-1825-0097",
                 "> Keep",
