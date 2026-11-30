@@ -1,0 +1,84 @@
+# Troubleshooting
+
+## Token and account errors
+
+### `VALENCY_TOKEN` is missing or rejected (`cli_token_invalid`)
+
+1. Open Valency Hub **Settings > Access tokens** and confirm the token exists and has **Submit papers** enabled.
+2. Export the token in your shell (`export VALENCY_TOKEN="<token>"` on macOS and Linux, or `[Environment]::SetEnvironmentVariable("VALENCY_TOKEN", "<token>", "User")` in Windows PowerShell).
+3. Open a new terminal and run `valency init --questions` to verify connectivity.
+
+### Missing account profile name
+
+If Hub refuses your submission because your account has no profile name, add your given and family names in Valency Hub **Settings**, then rerun the command.
+
+### Missing co-author email
+
+Hub requires an email address for every co-author in `[[authors]]`. Add `email = "..."` to each co-author entry in `valency.toml` (or in your `--answers` JSON file) and rerun `valency init` or `valency submit`.
+
+## Installation and upgrades
+
+### macOS Gatekeeper blocks a downloaded archive
+
+macOS release binaries are ad-hoc signed and not notarized. Browsers attach a quarantine attribute to downloaded archives, which causes macOS Gatekeeper to block execution.
+
+Install using the `curl` script instead:
+
+```sh
+curl -fsSL https://hub.valency.io/install.sh | sh
+```
+
+### `pip install valency` installed an empty package
+
+PyPI is not supported yet. `pip install valency` installs a `0.0.1` placeholder with no CLI binary. Remove it (`pip uninstall valency`) and install `valency` with the `curl` or PowerShell installer.
+
+### `valency upgrade` does not move to a release candidate
+
+`valency upgrade` installs only the latest stable release and never switches to a prerelease tag. To install a specific release candidate, run that release's installer directly:
+
+```sh
+curl -fsSL https://github.com/valency-oss/valency-cli/releases/download/vX.Y.Z-rc.N/valency-installer.sh | sh
+```
+
+### Uninstall `valency`
+
+On macOS and Linux (assuming the default install directory):
+
+1. Delete `~/.local/bin/valency` (or `$VALENCY_INSTALL_DIR/valency` if you set a custom path) and `~/.config/valency/`.
+2. Remove the `. "$HOME/.config/valency/env.sh"` line from your shell profile (`~/.zshrc`, `~/.bashrc`, or `~/.profile`).
+3. If you use fish, delete `~/.config/fish/conf.d/valency.env.fish`.
+
+On Windows (assuming the default install directory):
+
+1. Delete `%USERPROFILE%\.local\bin\valency.exe` (and `valency.exe.old` if present).
+2. Delete `%LOCALAPPDATA%\valency\` and `%APPDATA%\valency\`.
+3. Remove `%USERPROFILE%\.local\bin` from your user `Path` if no other tool uses it.
+
+## Submission and status issues
+
+### `valency submit` exits `75`
+
+Exit `75` means the command stopped before Hub finished processing. Common causes are hitting `--wait`, pressing Ctrl-C, hitting a Hub rate limit, or accepting an inline CLI update at a terminal.
+
+Wait for the interval printed in the message (one to two minutes if rate-limited), then run `valency submit` again in the same folder. It resumes from the `[hub]` table in `valency.toml`.
+
+### Hub reports a possible duplicate (`integrity_response_required`)
+
+At a terminal, `valency submit` shows the matched paper and asks how to proceed. In non-interactive mode, it exits `2` with `confirmation_needed`.
+
+Resolve it in one of two ways:
+
+- Open `review_url` on Hub and answer the duplicate notice there, then rerun `valency submit`.
+- Rerun `valency submit` with `--answer-duplicate` and `--duplicate-work <match.work.id>` (see [Command reference](commands.md#valency-submit)).
+
+### `valency submit` says "nothing changed" after changing `--tex`
+
+`valency submit` checks whether the archive bytes changed. Changing `--tex` without changing any file in the folder leaves the archive unchanged. Edit a file in the paper folder or pass `--pdf` if you intend to send a different artifact.
+
+### `valency status` reports `on_hub` instead of `published`
+
+Once `valency submit` finalizes a draft, `[hub]` stores the work ID and `valency status` reports `on_hub`. `on_hub` means no new submission is currently in progress. The latest version is either awaiting your approval or already published. Open the `review_url` printed by `valency submit` (or check your Hub dashboard) to confirm publication state.
+
+### Archive exceeds size or file-count limit
+
+Single files over 100 MiB, compressed archives over 50 MiB, and folders with more than 1,000 files or folders (`too_many_files`) are rejected before upload. Run `valency submit --dry-run` to see which files are included, then add large data files, logs, or build outputs to `.hubignore`.

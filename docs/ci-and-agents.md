@@ -1,0 +1,158 @@
+# CI and AI agents
+
+`valency` runs without an interactive terminal so you can submit paper drafts from GitHub Actions or through a coding agent. Publishing always stays on Valency Hub: every automated run ends with an unpublished draft at `review_url`.
+
+## Submit from GitHub Actions
+
+### 1. Prepare your token and answers
+
+1. In Hub **Settings > Access tokens**, create a token with **Submit papers** enabled.
+2. Add it to your repository secrets as `VALENCY_TOKEN`.
+3. Commit `valency.toml` with all required fields, including `attested = true` and every co-author's email.
+   - Setting up an unattended job is your confirmation of the attestation.
+   - If you generate answers during the job instead of committing `valency.toml`, run `valency init --answers - --yes --json < answers.json` and keep `answers.json` outside the paper folder so it is not uploaded.
+
+### 2. Link repeated runs to the same work
+
+To make subsequent workflow runs submit new versions instead of creating duplicate works, choose one of two options:
+
+- Submit once locally, then commit the `[hub]` table that `valency submit` wrote to `valency.toml`.
+- Pass `--work <WORK_ID>` on every CI run (`valency submit --work "$WORK_ID" --yes --json --wait 10m`). `--work` requires no `[hub]` table, fails with `work_mismatch` (exit `2`) if `[hub]` names a different paper, and never creates a new paper if the work was removed.
+
+### 3. Add the workflow
+
+Stage only `valency.toml` and the files Hub needs in a clean directory so build logs or checkout files are not uploaded. Pin `VALENCY_VERSION` to a specific release tag and retry on exit code `75`.
+
+```yaml
+name: Submit paper to Valency Hub
+on: workflow_dispatch
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    env:
+      VALENCY_VERSION: v0.1.0-rc.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build paper
+        uses: xu-cheng/latex-action@v3
+        with:
+          root_file: main.tex
+      - name: Install valency
+        shell: bash
+        env:
+          VALENCY_INSTALL_DIR: ${{ runner.temp }}/bin
+          VALENCY_NO_MODIFY_PATH: 1
+        run: |
+          curl -fsSL "https://github.com/valency-oss/valency-cli/releases/download/$VALENCY_VERSION/valency-installer.sh" | sh
+          echo "$VALENCY_INSTALL_DIR" >> "$GITHUB_PATH"
+      - name: Stage paper files
+        run: |
+          mkdir "$RUNNER_TEMP/paper"
+          cp valency.toml main.pdf "$RUNNER_TEMP/paper/"
+      - name: Submit draft
+        working-directory: ${{ runner.temp }}/paper
+        env:
+          VALENCY_TOKEN: ${{ secrets.VALENCY_TOKEN }}
+        run: |
+          for attempt in 1 2 3; do
+            status=0
+            valency submit --yes --json --wait 10m || status=$?
+            [ "$status" -ne 75 ] && exit "$status"
+            sleep 120
+          done
+          exit 75
+```
+
+Because GitHub Actions sets `CI=true`, `valency` disables the daily update check automatically.
+
+### Submit multiple papers from one repository
+
+Use a matrix and pass each paper folder as the `DIR` argument. Each folder keeps its own `valency.toml`, `.hubignore`, and `[hub]` table:
+
+```yaml
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        paper: [works/ice-trends, works/tide-engines]
+    steps:
+      # Checkout, build, install valency, and stage each paper folder under $RUNNER_TEMP/papers.
+      - run: valency submit "$STAGED/${{ matrix.paper }}" --yes --json --wait 10m
+        env:
+          VALENCY_TOKEN: ${{ secrets.VALENCY_TOKEN }}
+          STAGED: ${{ runner.temp }}/papers
+      - run: valency status "$STAGED/${{ matrix.paper }}" --json
+        env:
+          VALENCY_TOKEN: ${{ secrets.VALENCY_TOKEN }}
+          STAGED: ${{ runner.temp }}/papers
+```
+
+### Handle Hub duplicate prompts in CI
+
+If Hub detects a possible duplicate before finalizing, `valency submit` exits `2` with `code: "confirmation_needed"` and `reason: "integrity_response_required"`. `--yes` never answers this prompt.
+
+To resolve it:
+
+- Answer on Hub at the `review_url` printed in the JSON output, then rerun the job.
+- Or rerun with `--answer-duplicate` and `--duplicate-work <match.work.id>`:
+  - `--answer-duplicate new-version --duplicate-work <id>`. This always submits as a new version of that paper, so it is safe to pass permanently in a job dedicated to one work.
+  - `--answer-duplicate different-work --duplicate-work <id> --duplicate-note "<how it differs>"`.
+  - `--answer-duplicate request-work --duplicate-work <id> --duplicate-author <N> --duplicate-note "<note>"`.
+
+---
+
+## Use `valency` with AI agents
+
+`valency` ships with a built-in agent skill (`skills/valency/SKILL.md`) for coding agents such as Claude Code and Codex.
+
+### Install the skill
+
+In your paper repository:
+
+```sh
+valency skill install
+```
+
+This writes `.agents/skills/valency` and `.claude/skills/valency`. To install the skill for all your projects instead, run:
+
+```sh
+valency skill install --global
+```
+
+To print the skill text for an agent that does not read skill directories, run:
+
+```sh
+valency skill
+```
+
+Run `valency skill install` again after upgrading `valency` so the installed skill matches your CLI version.
+
+### How the agent workflow works
+
+1. Export `VALENCY_TOKEN` in your shell before starting your agent. The agent runs `valency` commands in your shell and never reads or prints your token.
+2. Ask the agent to submit your paper to Valency Hub.
+3. The agent runs `valency init --questions --json` to read Hub's allowed licenses, fields, topics, AI templates, paper candidates, and author draft.
+4. When you are present (the default), the agent asks you for each decision in conversation, writes a temporary JSON answers file outside the paper folder, runs `valency init --answers <file> --json`, and deletes the temporary file once `valency init` succeeds.
+5. The agent runs `valency submit --dry-run --json` to show you what will be sent, then runs `valency submit --json --wait 90s`.
+6. When `submit` returns `finalized`, the agent hands you `review_url` to preview and publish on Hub.
+
+### Prepare authors separately for scripts or agents
+
+To populate `[[authors]]` before running `valency init`:
+
+```sh
+valency authors import ../authors.json --yes --json
+valency authors show --json
+```
+
+`authors import` also reads from stdin when you pass `-`.
+
+### Error handling contract for automation
+
+Every `--json` error returns `code`, `message`, `next`, `retry`, and `who`:
+
+- When `who` is `"researcher"`, stop and report `next` (and `review_url` if present) to the user.
+- When `retry` is `true` (or exit code is `75`), wait for the interval in `next` and run the same command again.
+- When `retry` is `false`, fix the cause described in `next` before rerunning.
