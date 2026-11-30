@@ -54,7 +54,8 @@ impl From<&CliError> for Exit {
             | CliError::ValencyTomlExists
             | CliError::WorkMismatch { .. }
             | CliError::DirInvalid { .. }
-            | CliError::Paper(_) => Exit::Usage,
+            | CliError::Paper(_)
+            | CliError::ArchiveEmpty { .. } => Exit::Usage,
         }
     }
 }

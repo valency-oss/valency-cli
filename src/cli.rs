@@ -26,8 +26,9 @@ Exit codes:
   0    Done.
   1    Failed. The error's code says why.
   2    A usage error: a bad flag, a DIR that isn't a folder (dir_invalid), a file that can't
-       be the paper (paper_file_invalid), or a question valency can't ask without a terminal
-       (not_a_terminal, valency_toml_exists, confirmation_needed).
+       be the paper (paper_file_invalid), a folder that would send no files (archive_empty),
+       or a question valency can't ask without a terminal (not_a_terminal,
+       valency_toml_exists, confirmation_needed).
   75   Not finished. Run the same command again; submit picks up where it stopped. At a
        terminal, valency also exits 75 after updating itself, asked before the command or
        after Hub refused this version (cli_upgrade_required).
@@ -133,7 +134,9 @@ flags don't fit Hub's question (duplicate_answer_invalid), when --work names ano
 than valency.toml's [hub] table, or [hub] holds a submission for a new paper (work_mismatch),
 when DIR isn't a folder (dir_invalid), when both --pdf and --tex are given, or when the chosen
 file isn't a file in DIR of that kind, is a symlink, is hidden or in a symlinked folder, is
-ignored for --tex, or for --tex isn't a LaTeX main file (paper_file_invalid).
+ignored for --tex, or for --tex isn't a LaTeX main file (paper_file_invalid). Also when the
+folder would send no files, as when .hubignore leaves none (archive_empty); a dry run refuses
+it too, and nothing is uploaded.
 Exit 75: stopped before it finished, at the --wait limit, on Ctrl-C, or because Hub is rate
 limiting requests. Run the same command again: it asks Hub where the submission stands and
 does only what is left. At a terminal, it also exits 75 after valency updated itself; run the
@@ -580,6 +583,10 @@ pub enum CliError {
         source: io::Error,
     },
     Paper(PaperError),
+    /// The folder would send no files. `ignored`: an ignore file left them out.
+    ArchiveEmpty {
+        ignored: bool,
+    },
     /// Hub predates `main_file`: it would pick the LaTeX main file itself.
     MainFileUnsupported {
         tex: String,
@@ -651,6 +658,7 @@ impl CliError {
             CliError::Update(err) => err.code(),
             CliError::SkillInstall { .. } => "skill_install_failed",
             CliError::Paper(_) => "paper_file_invalid",
+            CliError::ArchiveEmpty { .. } => "archive_empty",
             CliError::MainFileUnsupported { .. } => "main_file_unsupported",
         }
     }
@@ -841,6 +849,17 @@ impl fmt::Display for CliError {
                 path.display()
             ),
             CliError::Paper(err) => err.fmt(f),
+            CliError::ArchiveEmpty { ignored } => {
+                let why = if *ignored {
+                    "a .hubignore or .gitignore leaves no files"
+                } else {
+                    "it has no files besides valency.toml, hidden files and symlinks"
+                };
+                write!(
+                    f,
+                    "Nothing in this folder would be sent: {why} (archive_empty)."
+                )
+            }
             CliError::MainFileUnsupported { tex } => write!(
                 f,
                 "This Hub can't take {tex} as the LaTeX main file (main_file_unsupported), so \

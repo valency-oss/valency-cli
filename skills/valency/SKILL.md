@@ -116,8 +116,8 @@ Complete an authors-only draft through `init` before submission.
 5. **Dry run.** Run `valency submit --dry-run --json`, with step 6's `--work <id>` if any. Show
    the researcher the files in the archive and those left out, and tell them `paper.message` and
    `plan.message`: how Hub reads it and what `submit` would do. Files they want left out go in
-   `.hubignore`. If they asked only to prepare the paper, stop here. Unattended, check the list
-   yourself: build output, notes and data the paper doesn't need go in `.hubignore`.
+   `.hubignore`, but never all of them (`archive_empty`). If they asked only to prepare the paper,
+   stop here. Unattended, check the list yourself: build output, notes and unneeded data go there.
 6. **Submit.** Run `valency submit --json --wait 90s`, or `valency submit --json --wait 90s --yes`
    on the unattended path. When the researcher named the paper this is a new version of, add
    `--work <id>` with that paper's work id, here, in step 5 and on every retry, whatever `[hub]`

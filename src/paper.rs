@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::answers::Answers;
-use crate::archive::{self, Limits, Listing, PackError, Packed};
+use crate::archive::{self, Limits, Listing, PackError, Packed, Reason};
 use crate::cli::CliError;
 
 /// How much of a `.tex` file Hub reads to decide whether it is a LaTeX main file.
@@ -300,7 +300,7 @@ pub fn pack(
     answers: &Answers,
 ) -> Result<(Packed, Option<Chosen>), CliError> {
     let Some(chosen) = chosen(flag, answers).map_err(CliError::Paper)? else {
-        return Ok((archive::pack(root)?, None));
+        return Ok((not_empty(archive::pack(root)?)?, None));
     };
     let listing = listing_for(root, &chosen.choice)?;
     let chosen = Chosen {
@@ -312,9 +312,18 @@ pub fn pack(
         Choice::Tex(_) => listing,
     };
     Ok((
-        archive::write_archive(root, listing, Limits::HUB)?,
+        not_empty(archive::write_archive(root, listing, Limits::HUB)?)?,
         Some(chosen),
     ))
+}
+
+/// Hub can find no paper in an archive with no files, so it is refused before anything is sent.
+fn not_empty(packed: Packed) -> Result<Packed, CliError> {
+    if packed.manifest.is_empty() {
+        let ignored = packed.skipped.iter().any(|s| s.reason == Reason::Ignored);
+        return Err(CliError::ArchiveEmpty { ignored });
+    }
+    Ok(packed)
 }
 
 fn head(path: &Path) -> io::Result<Vec<u8>> {
