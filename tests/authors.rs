@@ -118,3 +118,26 @@ fn import_identifies_an_author_json_that_the_archive_would_include() {
             .contains("would send it with the paper")
     );
 }
+#[test]
+fn show_without_valency_toml_and_import_of_a_bad_author_say_what_to_fix() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = cli(dir.path())
+        .args(["authors", "show", "--json"])
+        .output()
+        .unwrap();
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["error"]["code"], "valency_toml_missing");
+    let mut bad = author();
+    bad["email"] = json!("not-an-email");
+    for input in [json!([bad.clone()]), json!({"authors": [bad]})] {
+        let out = cli(dir.path())
+            .args(["authors", "import", "-", "--json"])
+            .write_stdin(input.to_string())
+            .output()
+            .unwrap();
+        let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let message = body["error"]["message"].as_str().unwrap();
+        assert!(!message.contains("untagged"), "{message}");
+        assert!(message.contains("line 1"), "{message}");
+    }
+}

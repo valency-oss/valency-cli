@@ -20,9 +20,7 @@ pub async fn run(command: AuthorsCommand, json: bool) -> Result<(), CliError> {
     let path = Path::new("valency.toml");
     let ui = Terminal::new(command.yes());
     let list = match &command {
-        AuthorsCommand::Show { .. } => {
-            valency_toml::read_authors(path).map_err(CliError::ValencyToml)?
-        }
+        AuthorsCommand::Show { .. } => valency_toml::read_authors(path)?,
         AuthorsCommand::Draft { .. } => {
             let hub = Hub::from_env()?;
             ui.activity("Finding authors in your paper...");
@@ -100,15 +98,16 @@ fn read_import(file: &PathBuf) -> Result<Vec<Author>, CliError> {
         std::fs::read(file).map_err(|e| fail(e.to_string(), true))?
     };
     #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Input {
-        List(Vec<Author>),
-        Wrapped { authors: Vec<Author> },
+    struct Wrapped {
+        authors: Vec<Author>,
     }
-    let list =
-        match serde_json::from_slice::<Input>(&bytes).map_err(|e| fail(e.to_string(), false))? {
-            Input::List(authors) | Input::Wrapped { authors } => authors,
-        };
+    // Parse by shape, not as an untagged enum, so an author's own error and position survive.
+    let list = if bytes.trim_ascii_start().starts_with(b"[") {
+        serde_json::from_slice::<Vec<Author>>(&bytes)
+    } else {
+        serde_json::from_slice::<Wrapped>(&bytes).map(|w| w.authors)
+    }
+    .map_err(|e| fail(e.to_string(), false))?;
     if list.is_empty() {
         return Err(fail(
             "The author list must contain at least one author.".into(),
