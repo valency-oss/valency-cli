@@ -107,6 +107,13 @@ sends a new version of that paper, as if [hub] named it; once submit acts, it wr
 usual. A paper this token can't see or add a version to fails with Hub's own error, and a paper
 removed from Hub stops it (work_removed): --work never sends a new paper.
 
+--version-note TEXT gives the version notes, what changed, for this run only: it replaces
+valency.toml's version_notes in what is sent and leaves valency.toml as it is, so running an old
+command line again doesn't change the file. Hub keeps notes with any version, the first too. With
+--dry-run, Hub checks them with the other answers, and the dry run says they come from the flag.
+Empty after trimming, or over 2000 characters, exits 1 (answers_invalid) before anything is sent.
+A run that sends nothing, as when nothing changed, sends no notes either.
+
 In CI or a script, run submit --yes --json --wait DURATION. The README's Automation and CI
 section shows a full job.
 
@@ -295,6 +302,11 @@ pub enum Command {
         /// Hub read this file. Overrides pdf and tex in valency.toml
         #[arg(long, value_name = "FILE")]
         tex: Option<String>,
+
+        /// What changed in this version, at most 2000 characters, shown with it on Hub. Replaces
+        /// valency.toml's version_notes for this run, and doesn't write valency.toml
+        #[arg(long, value_name = "TEXT")]
+        version_note: Option<String>,
 
         /// The paper's folder; defaults to this one. Runs as if started in DIR
         #[arg(value_name = "DIR")]
@@ -931,14 +943,22 @@ async fn command(mut cli: Cli) -> Exit {
             work,
             pdf,
             tex,
+            version_note,
             ..
         } => {
             let work = work.map(WorkId);
             let paper = paper_flag(pdf, tex);
             let dry_run = match Hub::from_env() {
                 Ok(hub) => {
-                    commands::submit::dry_run::dry_run(&hub, Path::new("."), cli.json, work, paper)
-                        .await
+                    commands::submit::dry_run::dry_run(
+                        &hub,
+                        Path::new("."),
+                        cli.json,
+                        work,
+                        paper,
+                        version_note.as_deref(),
+                    )
+                    .await
                 }
                 Err(err) => Err(err),
             };
@@ -957,6 +977,7 @@ async fn command(mut cli: Cli) -> Exit {
             duplicate_author,
             pdf,
             tex,
+            version_note,
             ..
         } => {
             let paper = paper_flag(pdf, tex);
@@ -987,6 +1008,7 @@ async fn command(mut cli: Cli) -> Exit {
                             work,
                             duplicate,
                             paper,
+                            version_note,
                         },
                     )
                     .await

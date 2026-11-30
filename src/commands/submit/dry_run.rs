@@ -19,6 +19,9 @@ const NOT_SENT: &str = "This run sends no files, so how Hub reads them applies o
 pub const LIMIT: &str = "Hub reads the paper only after the upload, so a dry run can't tell \
                          whether Hub will find a duplicate or fail to parse it.";
 
+const VERSION_NOTE: &str = "The version notes are --version-note's, in place of valency.toml's \
+                            version_notes, which stays as it is.";
+
 /// What `submit` would do next, read from Hub as a fresh run would.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Plan {
@@ -190,8 +193,12 @@ pub async fn dry_run(
     json: bool,
     work: Option<WorkId>,
     paper: Option<Choice>,
+    version_note: Option<&str>,
 ) -> Result<Exit, CliError> {
-    let answers = valency_toml::read(&root.join("valency.toml"))?;
+    let answers = super::with_version_note(
+        valency_toml::read(&root.join("valency.toml"))?,
+        version_note,
+    )?;
     let pointer = Pointer::from_toml(answers.hub.as_ref()).with_work(work)?;
     let (packed, chosen) = paper::pack(root, paper, &answers)?;
     // A chosen PDF is the whole reading, and nothing beside it is sent to warn about.
@@ -226,6 +233,9 @@ pub async fn dry_run(
     };
     hub.check(&answers, target).await?;
     errln!("Hub accepts the answers.");
+    if version_note.is_some() {
+        errln!("{VERSION_NOTE}");
+    }
     let plan = match Plan::from_remote(&remote, &packed) {
         Ok(plan) => plan,
         Err(outcome) => {
@@ -363,7 +373,9 @@ mod tests {
         let dir = folder(Some(""));
         let hub = FakeHub::default().check_replies([Ok(())]);
 
-        let exit = dry_run(&hub, dir.path(), false, None, None).await.unwrap();
+        let exit = dry_run(&hub, dir.path(), false, None, None, None)
+            .await
+            .unwrap();
 
         assert_eq!(exit, Exit::Ok);
         assert_eq!(hub.calls(), [Call::Check(None)]);
@@ -376,7 +388,9 @@ mod tests {
             .work_replies([Ok(work(None))])
             .check_replies([Ok(())]);
 
-        dry_run(&hub, dir.path(), true, None, None).await.unwrap();
+        dry_run(&hub, dir.path(), true, None, None, None)
+            .await
+            .unwrap();
 
         assert_eq!(hub.calls(), [Call::Work(WORK), Call::Check(Some(WORK))]);
     }
@@ -389,7 +403,7 @@ mod tests {
             .work_replies([Ok(work(None))])
             .check_replies([Ok(())]);
 
-        let exit = dry_run(&hub, dir.path(), true, Some(WORK), None)
+        let exit = dry_run(&hub, dir.path(), true, Some(WORK), None, None)
             .await
             .unwrap();
 
@@ -416,7 +430,7 @@ mod tests {
             let dir = folder(Some(""));
             let hub = FakeHub::default().work_replies([reply]);
 
-            let err = dry_run(&hub, dir.path(), true, Some(WORK), None)
+            let err = dry_run(&hub, dir.path(), true, Some(WORK), None, None)
                 .await
                 .unwrap_err();
 
@@ -436,7 +450,9 @@ mod tests {
             .work_replies([Ok(removed)])
             .check_replies([Ok(())]);
 
-        dry_run(&hub, dir.path(), false, None, None).await.unwrap();
+        dry_run(&hub, dir.path(), false, None, None, None)
+            .await
+            .unwrap();
 
         assert_eq!(hub.calls(), [Call::Work(WORK), Call::Check(None)]);
     }
@@ -489,7 +505,9 @@ mod tests {
             let before = fs::read(&toml).unwrap();
             let hub = hub.check_replies([Ok(())]);
 
-            let exit = dry_run(&hub, dir.path(), true, None, None).await.unwrap();
+            let exit = dry_run(&hub, dir.path(), true, None, None, None)
+                .await
+                .unwrap();
 
             assert_eq!(exit, expected, "{pointer} {:?}", hub.calls());
             let calls = hub.calls();
@@ -605,7 +623,7 @@ mod tests {
         }});
         let hub = FakeHub::default().check_replies([Err(fake::api_error_body(422, refusal))]);
 
-        let err = dry_run(&hub, dir.path(), false, None, None)
+        let err = dry_run(&hub, dir.path(), false, None, None, None)
             .await
             .unwrap_err();
 
@@ -631,7 +649,7 @@ mod tests {
             .submission_replies([Err(fake::api_error(404, "not_found"))])
             .check_replies([Err(fake::api_error_body(422, refusal))]);
 
-        let err = dry_run(&hub, dir.path(), false, None, None)
+        let err = dry_run(&hub, dir.path(), false, None, None, None)
             .await
             .unwrap_err();
 
@@ -647,7 +665,7 @@ mod tests {
         let dir = folder(None);
         let hub = FakeHub::default();
 
-        let err = dry_run(&hub, dir.path(), false, None, None)
+        let err = dry_run(&hub, dir.path(), false, None, None, None)
             .await
             .unwrap_err();
 
@@ -666,7 +684,7 @@ mod tests {
         .unwrap();
         let hub = FakeHub::default();
 
-        let err = dry_run(&hub, dir.path(), false, None, None)
+        let err = dry_run(&hub, dir.path(), false, None, None, None)
             .await
             .unwrap_err();
 
