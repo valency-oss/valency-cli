@@ -253,6 +253,10 @@ pub async fn init(
     if let Some(saved) = saved_answers {
         forget_saved_interview(ui, &saved);
     }
+    if let (true, Some(install), Some(book)) = (interviewed, install_skill, &book) {
+        offer_skill(ui, root, book, install);
+    }
+    // Last, so the next step doesn't scroll away above the skill offer.
     ui.success(&match &dir {
         Some(dir) => format!(
             "Wrote valency.toml. Check it, then run valency submit {}.",
@@ -260,9 +264,6 @@ pub async fn init(
         ),
         None => "Wrote valency.toml. Check it, then run valency submit.".to_owned(),
     });
-    if let (true, Some(install), Some(book)) = (interviewed, install_skill, &book) {
-        offer_skill(ui, root, book, install);
-    }
     print_json(json, &path, true);
     Ok(())
 }
@@ -1219,12 +1220,18 @@ mod tests {
         let book = AuthorsBook::open_at(folder.book.clone());
         let install = || {
             installs.set(installs.get() + 1);
+            ui.say("Installed the Valency skill for your agents: .agents/skills/valency");
             Ok(())
         };
         let hub = terminal_hub().check_replies([Ok(())]);
         init(&hub, &folder.root(), ui, book, ready, false, Some(&install))
             .await
             .unwrap();
+        // Installed, declined, stopped or never offered: the next step is what's left on screen.
+        assert_eq!(
+            ui.transcript().last().unwrap(),
+            "Wrote valency.toml. Check it, then run valency submit."
+        );
     }
 
     fn interview_then(last: (&'static str, crate::ui::fake::Reply)) -> Script {
@@ -1290,6 +1297,10 @@ mod tests {
         let said = ui.transcript().join("\n");
         assert!(said.contains("(skill_install_failed)"), "{said}");
         assert!(said.contains("then run valency skill install."), "{said}");
+        assert_eq!(
+            ui.transcript().last().unwrap(),
+            "Wrote valency.toml. Check it, then run valency submit."
+        );
     }
 
     #[tokio::test]
