@@ -439,7 +439,7 @@ impl Updater {
         if !receipt.installed(&exe) {
             return Err(UpdateError::Unavailable(format!(
                 "this copy is {}, and the Valency installer put its copy in {}",
-                exe.display(),
+                without_verbatim_prefix(&exe),
                 receipt.install_prefix.display()
             )));
         }
@@ -536,6 +536,16 @@ impl Updater {
             let _ = fs::rename(aside, &self.exe);
         }
         result
+    }
+}
+
+/// On Windows, `fs::canonicalize` puts `\\?\` in front of `C:\` and `\\?\UNC\` in place of `\\`.
+fn without_verbatim_prefix(path: &Path) -> String {
+    let path = path.display().to_string();
+    match path.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_owned(),
+        Some(rest) if rest.starts_with(r"UNC\") => format!(r"\\{}", &rest[4..]),
+        _ => path,
     }
 }
 

@@ -395,3 +395,19 @@ mod installer {
         assert_eq!(requests_to(&requests, "valency-installer.sh"), 1);
     }
 }
+
+#[test]
+fn a_windows_canonical_path_is_shown_without_its_verbatim_prefix() {
+    assert_eq!(
+        without_verbatim_prefix(Path::new(r"\\?\C:\Users\ada\valency.exe")),
+        r"C:\Users\ada\valency.exe"
+    );
+    assert_eq!(
+        without_verbatim_prefix(Path::new(r"\\?\UNC\server\share\valency.exe")),
+        r"\\server\share\valency.exe"
+    );
+    assert_eq!(
+        without_verbatim_prefix(Path::new("/usr/bin/valency")),
+        "/usr/bin/valency"
+    );
+}
