@@ -177,19 +177,6 @@ fn listing_for(root: &Path, choice: &Choice) -> Result<Listing, PackError> {
     }
 }
 
-/// Windows' hidden attribute, which the folder walk treats as a dot-name.
-#[cfg(windows)]
-fn hidden_attribute(path: &Path) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-    fs::symlink_metadata(path).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0)
-}
-
-#[cfg(not(windows))]
-fn hidden_attribute(_path: &Path) -> bool {
-    false
-}
-
 /// Whether a chosen PDF goes to Hub although an ignore file excludes it from the folder.
 pub fn ignored(root: &Path, choice: &Choice) -> Result<bool, PackError> {
     Ok(match choice {
@@ -262,7 +249,7 @@ pub fn check(root: &Path, listing: &Listing, chosen: &Chosen) -> Result<Choice, 
         (None, Choice::Pdf(_)) => {
             let hidden = (1..=parts.len()).any(|depth| {
                 let path: PathBuf = parts[..depth].iter().collect();
-                parts[depth - 1].starts_with('.') || hidden_attribute(&root.join(path))
+                parts[depth - 1].starts_with('.') || archive::hidden_attribute(&root.join(path))
             });
             if hidden {
                 return Err(fail(
