@@ -192,7 +192,7 @@ files there go to Hub with the paper.
 A minimal GitHub Actions job. While the CLI's repository is private, it installs a pinned release
 with `gh release download`, using a token that can read `valency-oss/valency-cli`. Once releases
 are public, the installer works too:
-`curl -fsSL https://github.com/valency-oss/valency-cli/releases/download/v0.1.0-rc.2/valency-installer.sh | sh`.
+`curl -fsSL https://github.com/valency-oss/valency-cli/releases/download/v0.1.0-rc.3/valency-installer.sh | sh`.
 
 ```yaml
 name: Submit the paper to Valency Hub
@@ -202,7 +202,7 @@ jobs:
   submit:
     runs-on: ubuntu-latest
     env:
-      VALENCY_VERSION: v0.1.0-rc.2
+      VALENCY_VERSION: v0.1.0-rc.3
     steps:
       - uses: actions/checkout@v4
       - name: Build the paper
