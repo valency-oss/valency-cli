@@ -14,6 +14,9 @@ pr-run-mode = "plan"
 dispatch-releases = true
 precise-builds = true
 install-updater = false
+# release.yml copies dist-manifest.json into the release itself, which dist's template doesn't do.
+# Keep that step when dist init regenerates the file
+allow-dirty = ["ci"]
 
 [dist.github-custom-runners]
 x86_64-unknown-linux-musl = "ubuntu-24.04"

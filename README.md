@@ -285,12 +285,15 @@ cargo deny check
 ```
 
 Releases are built by [dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`.
-After changing that file, run `dist generate` to update `.github/workflows/release.yml`, and
-`dist plan` to list what a release would contain. To build all five targets without publishing,
+`release.yml` differs from what dist generates: its host job copies `dist-manifest.json` into the
+GitHub release, which `valency upgrade` reads, and `allow-dirty = ["ci"]` keeps dist from
+rewriting it. After changing `dist-workspace.toml`, remove that line, run `dist generate`, put the
+copy step back, restore the line, and check the result with `dist plan`, which lists what a
+release would contain. To build all five targets without publishing,
 run the Release workflow from the Actions tab with the default tag `dry-run`. To publish, set
 `version` in `Cargo.toml` to the release version on `main`, then run it with that version as the
-tag, for example `v0.1.0`. To run the tests on macOS and Windows, run the CI workflow
-from the Actions tab.
+tag, for example `v0.1.0`. CI runs the tests on Linux, macOS and Windows for every pull
+request.
 
 `contract/cli_v1.openapi.json` is Hub's CLI API, copied from valency-hub's
 `api/contracts/`. `contract/VENDORED_FROM` records the commit and the file's SHA-256, and a test
