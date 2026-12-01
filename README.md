@@ -98,7 +98,7 @@ If a run stops partway through, repeat the same command in the same folder to re
 - **Platforms.** Native binaries are available for Apple Silicon and Intel Macs, ARM64 and x86-64 Linux, and x86-64 Windows. No Python or Node runtime is needed.
 - **Install folder.** The installer adds `~/.local/bin` (Windows uses `%USERPROFILE%\.local\bin`) to your `PATH` by default. Set `VALENCY_INSTALL_DIR` to choose another folder, or `VALENCY_NO_MODIFY_PATH=1` to manage `PATH` yourself.
 - **Updates.** Run `valency upgrade` to install the latest stable release. At a terminal, `valency` also checks once a day and asks `Update now? [Y/n/s]`. Set `VALENCY_NO_UPDATE_CHECK=1` to turn the check off.
-- **Package managers.** Not supported yet. See [Package managers](#package-managers).
+- **Package managers.** See [Package managers](#package-managers).
 - **macOS signing.** macOS binaries are ad-hoc signed and not notarized. The `curl` installer works. macOS Gatekeeper blocks archives that you download in a browser. [Troubleshooting](docs/troubleshooting.md#macos-gatekeeper-blocks-a-downloaded-archive)
 
 Release archives include GitHub artifact attestations. To verify a downloaded Apple Silicon archive, run this command.
