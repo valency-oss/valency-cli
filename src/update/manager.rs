@@ -9,6 +9,7 @@ pub enum Manager {
     Homebrew,
     Nix,
     UvTool,
+    Uvx,
     Pipx,
     UvPip,
     Pip,
@@ -46,6 +47,9 @@ impl Manager {
             Manager::Pipx
         } else if prefix.join("uv-receipt.toml").is_file() {
             Manager::UvTool
+        } else if installer == "uv" && follows(&["archive-v0"]) {
+            // uvx runs from an environment in uv's cache, not one the user made.
+            Manager::Uvx
         } else if installer == "uv" {
             Manager::UvPip
         } else {
@@ -57,7 +61,7 @@ impl Manager {
         match self {
             Manager::Homebrew => "Homebrew",
             Manager::Nix => "Nix",
-            Manager::UvTool | Manager::UvPip => "uv",
+            Manager::UvTool | Manager::Uvx | Manager::UvPip => "uv",
             Manager::Pipx => "pipx",
             Manager::Pip => "pip",
         }
@@ -69,9 +73,10 @@ impl Manager {
         match self {
             Manager::Homebrew => "Run brew upgrade valency instead",
             Manager::Nix => {
-                "Update it through Nix instead, for example with nix profile upgrade valency"
+                "Update it through Nix instead, for example with nix profile upgrade valency-cli"
             }
             Manager::UvTool => "Run uv tool upgrade valency instead",
+            Manager::Uvx => "Run uvx valency@latest instead",
             Manager::Pipx => "Run pipx upgrade valency instead",
             Manager::UvPip => "Run uv pip install --upgrade valency instead",
             Manager::Pip => "Run python -m pip install --upgrade valency instead",
@@ -82,10 +87,11 @@ impl Manager {
         let step = match self {
             Manager::Homebrew => "Run brew upgrade valency.",
             Manager::Nix => {
-                "Update valency through Nix: run nix profile upgrade valency, or update the flake \
+                "Update valency through Nix: run nix profile upgrade valency-cli, or update the flake \
                  or Home Manager configuration that installs it."
             }
             Manager::UvTool => "Run uv tool upgrade valency.",
+            Manager::Uvx => "Run uvx valency@latest to use the latest release.",
             Manager::Pipx => "Run pipx upgrade valency.",
             Manager::UvPip => {
                 "Run uv pip install --upgrade valency in the environment that has valency."

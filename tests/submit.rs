@@ -553,6 +553,9 @@ async fn the_submission_cap_exits_1_with_the_wait_and_creates_once() {
 async fn dir_runs_each_paper_of_a_repo_from_its_root() {
     let server = MockServer::start().await;
     finalizes_one(&server).await;
+    let mut account = example("WhoAmIV1");
+    account["hub_origin"] = "https://hub.staging.valency.io/".into();
+    reply(&server, "GET", "whoami", 200, Some(account)).await;
     let mut work = example("WorkV1");
     work["id"] = WORK.into();
     reply(&server, "GET", &format!("works/{WORK}"), 200, Some(work)).await;
@@ -609,6 +612,15 @@ async fn dir_runs_each_paper_of_a_repo_from_its_root() {
     assert_eq!(
         (&status["status"], &status["work_id"]),
         (&json!("on_hub"), &json!(WORK))
+    );
+    let url = format!("https://hub.staging.valency.io/works/{WORK}/manage");
+    assert_eq!(status["review_url"], url);
+    assert!(text(&out.stderr).contains(&url));
+    let by_id = run(&["status", "--work", WORK, "--json"]);
+    assert_eq!(by_id.status.code(), Some(0), "{}", text(&by_id.stderr));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&by_id.stdout).unwrap(),
+        status
     );
 }
 

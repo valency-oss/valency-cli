@@ -132,10 +132,12 @@ valency status [OPTIONS] [DIR]
 ### Behavior and JSON output
 
 - If `valency.toml` has no `[hub]` table and `--work` is not passed, `valency status` reports `not_submitted` offline without needing a token.
+- Before upload, it names the local manuscript and suggests `valency submit --dry-run` when the answers are saved. In a fresh folder it suggests `valency init`. If several files could be the paper, `init` lets you choose one.
 - Exits `0` whenever Hub responds. Exits `1` (`hub_pointer_not_found`) if Hub does not recognize the `[hub]` pointer.
 - With `--json`, prints `{"status", "message", "submission_id", "review_url", "work_id", "title"}` with `null` for fields that do not apply.
 - Possible `status` values: `not_submitted`, `waiting_for_upload`, `processing`, `in_review`, `waiting_for_approval`, `failed`, `on_hub`, `removed`, `unknown`.
 - `on_hub` means the paper is on Hub with no new version in progress (either waiting for approval or published). `failed` adds `failure`, `next`, `retry`, and `who`.
+- For `on_hub`, `review_url` links to the author's management page for the work. If Hub cannot supply its browser origin, the status is still returned and the link is `null`.
 
 ---
 
@@ -173,9 +175,10 @@ valency upgrade [--json]
   | Homebrew | `brew upgrade valency` |
   | `uv tool install` | `uv tool upgrade valency` |
   | `pipx install` | `pipx upgrade valency` |
+  | `uvx valency` | `uvx valency@latest` |
   | `uv pip install` | `uv pip install --upgrade valency` |
   | `pip install` | `python -m pip install --upgrade valency` |
-  | Nix | `nix profile upgrade valency`, or an update to the flake or Home Manager configuration that installs it |
+  | Nix | `nix profile upgrade valency-cli`, or an update to the flake or Home Manager configuration that installs it |
 
   A package-manager copy never runs the daily update check or offers an update after Hub refuses an old version. The package manager decides when to update.
 - On Windows, leaves the previous binary beside the new one as `valency.exe.old`.

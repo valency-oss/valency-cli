@@ -27,6 +27,8 @@ valency init
 
 `valency init` verifies your connection to Hub and checks that your token can submit papers. The opening shows which Hub you connected to and the filename of your manuscript. If the folder contains more than one candidate (for example, a LaTeX main file and a top-level PDF), you choose the manuscript first.
 
+When you run `init` again, the picker starts on your saved manuscript. Press Enter to keep it. If you renamed or removed that file, choose its replacement when prompted.
+
 Next, `valency init` walks through five sections:
 
 1. **Publication.** Choose a license and add any related identifiers (such as an existing DOI or URL).
@@ -85,7 +87,7 @@ The CLI never publishes a paper on its own, and Hub does not send an approval em
 
 ## Next steps
 
-- Check your submission state at any time with `valency status`.
+- Run `valency status` in the same folder to find your paper again. After finalization, it prints a link to the page where you can preview the paper and check its publication status.
 - Edit your paper and run `valency submit` again to submit a new version.
 - Read [Command reference](commands.md) for all flags and JSON output fields.
 - Read [CI and AI agents](ci-and-agents.md) to automate submissions from GitHub Actions or an AI agent.
