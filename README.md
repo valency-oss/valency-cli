@@ -64,6 +64,24 @@ curl -fsSL https://github.com/valency-oss/valency-cli/releases/download/v0.1.0-r
 powershell -ExecutionPolicy ByPass -c "irm https://github.com/valency-oss/valency-cli/releases/download/v0.1.0-rc.4/valency-installer.ps1 | iex"
 ```
 
+**While the repository is private,** these installers can't download the binary. If you have access to the repository, sign in with the [GitHub CLI](https://cli.github.com) and install the archive by hand. On an Apple Silicon Mac, run these commands. For another platform, use the archive name from the release.
+
+```sh
+gh release download v0.1.0-rc.4 -R valency-oss/valency-cli -p 'valency-aarch64-apple-darwin.tar.xz'
+tar -xf valency-aarch64-apple-darwin.tar.xz
+mkdir -p ~/.local/bin
+mv valency-aarch64-apple-darwin/valency ~/.local/bin/
+```
+
+On Windows, run these commands in PowerShell.
+
+```powershell
+gh release download v0.1.0-rc.4 -R valency-oss/valency-cli -p 'valency-x86_64-pc-windows-msvc.zip'
+Expand-Archive valency-x86_64-pc-windows-msvc.zip -DestinationPath "$env:USERPROFILE\.local\bin" -Force
+```
+
+If `~/.local/bin` (on Windows, `%USERPROFILE%\.local\bin`) is not on your `PATH`, add it.
+
 Open a new terminal and run `valency --version`. You should see `valency 0.1.0-rc.4`. To change release candidates, use the new release’s installer. `valency upgrade` follows stable releases, so it offers v0.1.0 when that ships.
 
 ### Connect to staging
