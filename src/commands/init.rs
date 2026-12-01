@@ -225,8 +225,15 @@ pub async fn init(
             ui.activity("Loading publication options...");
             let reference = hub.reference().await?;
             let entries = book.as_ref().map_or(&[][..], AuthorsBook::entries);
-            let survey = Survey::of(root, &paper::list_uncapped(root)?)?;
-            let chosen = ask_paper(ui, &survey)?;
+            let listing = paper::list_uncapped(root)?;
+            let survey = Survey::of(root, &listing)?;
+            let saved = if path.exists() {
+                let (pdf, tex) = valency_toml::read_paper(&path)?;
+                paper::saved_choice(root, &listing, pdf.as_deref(), tex.as_deref())
+            } else {
+                Ok(None)
+            };
+            let chosen = ask_paper(ui, &survey, saved)?;
             let reading = chosen
                 .as_ref()
                 .map_or_else(|| survey.reading(), Choice::reading);
@@ -299,13 +306,9 @@ pub async fn init(
 
 /// Use the browser origin reported by the Hub that verified the account.
 fn destination(hub_origin: &str) -> String {
-    let Ok(url) = url::Url::parse(hub_origin) else {
+    let Some(origin) = crate::hub::browser_origin(hub_origin) else {
         return "Valency Hub".into();
     };
-    if !matches!(url.scheme(), "https" | "http") {
-        return "Valency Hub".into();
-    }
-    let origin = url.origin().ascii_serialization();
     match origin.as_str() {
         "https://hub.valency.io" => "Valency Hub · production".into(),
         "https://hub.staging.valency.io" => "Valency Hub · staging".into(),
@@ -355,13 +358,46 @@ fn show_next_steps(
     ui.success(&message);
 }
 
-/// Asked only when the folder could be read more than one way; otherwise Hub decides, and
-/// valency.toml says nothing about it.
-fn ask_paper(ui: &impl Ui, survey: &Survey) -> Result<Option<Choice>, CliError> {
-    if !survey.ambiguous() {
-        return Ok(None);
-    }
-    let candidates = survey.candidates();
+fn ask_paper(
+    ui: &impl Ui,
+    survey: &Survey,
+    saved: Result<Option<Choice>, paper::PaperError>,
+) -> Result<Option<Choice>, CliError> {
+    let mut candidates = survey.candidates();
+    let (preferred, help) = match saved {
+        Ok(None) if !survey.ambiguous() => return Ok(None),
+        Ok(None) => (
+            survey.reading(),
+            "This folder could be read more than one way. valency.toml records the choice as pdf or tex.",
+        ),
+        Ok(Some(previous)) => {
+            // An explicit PDF may be nested or ignored and still be valid for submit.
+            if !candidates.contains(&previous) {
+                candidates.push(previous.clone());
+            }
+            if candidates.len() == 1 {
+                return Ok(Some(previous));
+            }
+            (
+                previous.reading(),
+                "Your saved manuscript is selected. Press Enter to keep it or choose another file.",
+            )
+        }
+        Err(err) => {
+            if candidates.is_empty() {
+                return Err(CliError::Paper(err));
+            }
+            ui.say(&err.to_string());
+            (
+                survey.reading(),
+                "Choose the manuscript to save in valency.toml.",
+            )
+        }
+    };
+    let cursor = candidates
+        .iter()
+        .position(|c| c.reading() == preferred)
+        .unwrap_or(0);
     let options: Vec<String> = candidates
         .iter()
         .map(|choice| match choice {
@@ -369,18 +405,7 @@ fn ask_paper(ui: &impl Ui, survey: &Survey) -> Result<Option<Choice>, CliError> 
             Choice::Pdf(pdf) => format!("{pdf}: this PDF alone"),
         })
         .collect();
-    let hubs = survey.reading();
-    let cursor = candidates
-        .iter()
-        .position(|c| c.reading() == hubs)
-        .unwrap_or(0);
-    let picked = ui.select(
-        "Which file is the paper?",
-        "This folder could be read more than one way. valency.toml records the choice as pdf or \
-         tex.",
-        &options,
-        cursor,
-    )?;
+    let picked = ui.select("Which file is the paper?", help, &options, cursor)?;
     Ok(Some(candidates[picked].clone()))
 }
 
@@ -1071,6 +1096,69 @@ mod tests {
     }
 
     const ROOT_TEX: &str = "\\documentclass{article}\\author{Ada Lovelace}\\begin{document}";
+
+    #[tokio::test]
+    async fn reinit_enter_keeps_the_saved_pdf_and_its_upload_mode() {
+        for (pdf, with_tex) in [
+            ("paper.pdf", true),
+            ("drafts/paper.pdf", true),
+            ("paper.pdf", false),
+        ] {
+            let mut folder = Folder::new();
+            fs::create_dir(folder.root().join("drafts")).unwrap();
+            fs::write(folder.root().join(pdf), "%PDF").unwrap();
+            fs::write(folder.root().join(".hubignore"), "drafts/\n").unwrap();
+            let mut replies = Vec::new();
+            if with_tex {
+                fs::write(folder.root().join("main.tex"), ROOT_TEX).unwrap();
+                replies.push(("Which file is the paper?", crate::ui::fake::Reply::Enter));
+            }
+            fs::write(folder.toml(), format!("pdf = \"./{pdf}\"\n")).unwrap();
+            replies.extend(interview_replies());
+            let ui = Script::new(replies);
+            folder
+                .init(&terminal_hub().check_replies([Ok(())]), &ui, None, true, "")
+                .await
+                .unwrap();
+            assert_eq!(
+                valency_toml::read(&folder.toml()).unwrap().pdf.as_deref(),
+                Some(pdf)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn reinit_names_a_missing_manuscript_and_asks_even_for_a_single_replacement() {
+        let mut folder = Folder::new();
+        fs::write(folder.toml(), "pdf = \"old.pdf\"\n").unwrap();
+        fs::write(folder.root().join("new.pdf"), "%PDF").unwrap();
+        let mut replies = vec![("Which file is the paper?", Pick("new.pdf"))];
+        replies.extend(interview_replies());
+        let ui = Script::new(replies);
+        folder
+            .init(&terminal_hub().check_replies([Ok(())]), &ui, None, true, "")
+            .await
+            .unwrap();
+        assert!(ui.transcript().join("\n").contains("old.pdf"));
+        assert_eq!(
+            valency_toml::read(&folder.toml()).unwrap().pdf.as_deref(),
+            Some("new.pdf")
+        );
+    }
+
+    #[tokio::test]
+    async fn reinit_keeps_the_old_file_if_no_manuscript_can_replace_it() {
+        let mut folder = Folder::new();
+        let original = "tex = \"missing.tex\"\n";
+        fs::write(folder.toml(), original).unwrap();
+        let err = folder
+            .init(&terminal_hub(), &Script::new([]), None, true, "")
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "paper_file_invalid");
+        assert!(err.to_string().contains("missing.tex"));
+        assert_eq!(fs::read_to_string(folder.toml()).unwrap(), original);
+    }
 
     #[tokio::test]
     async fn an_ambiguous_folder_asks_which_file_is_the_paper_and_records_it() {

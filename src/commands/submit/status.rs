@@ -23,8 +23,15 @@ pub enum Status {
     WaitingForApproval(Draft),
     Failed(Draft, Option<Failure>),
     Unknown(Draft),
-    OnHub { work: WorkId, title: String },
-    Removed { work: WorkId, title: String },
+    OnHub {
+        work: WorkId,
+        title: String,
+        manage_url: Option<String>,
+    },
+    Removed {
+        work: WorkId,
+        title: String,
+    },
 }
 
 /// A submission on Hub, and the paper it is a version of when Hub or `[hub]` names one.
@@ -107,11 +114,19 @@ impl Status {
                      know. See it on Hub: {url}"
                 )
             }
-            Status::OnHub { work, title } => format!(
-                "\"{title}\" ({work}) is on Hub, with no new version in progress. Its latest \
-                 version is finalized and waiting for approval, or published; Hub's CLI API \
-                 doesn't say which, so see it on Hub."
-            ),
+            Status::OnHub {
+                work,
+                title,
+                manage_url,
+            } => {
+                let mut message = format!(
+                    "\"{title}\" ({work}) is on Hub. Open the paper on Hub to check its publication status."
+                );
+                if let Some(url) = manage_url {
+                    message.push_str(&format!("\n{url}"));
+                }
+                message
+            }
             Status::Removed { work, title } => {
                 format!("\"{title}\" ({work}) was removed from Hub.")
             }
@@ -132,17 +147,24 @@ impl Status {
 
     pub fn json(&self) -> Value {
         let draft = self.draft();
-        let (work, title) = match self {
-            Status::OnHub { work, title } | Status::Removed { work, title } => {
-                (Some(*work), Some(title.as_str()))
-            }
-            _ => (draft.and_then(|d| d.work), None),
+        let (work, title, review_url) = match self {
+            Status::OnHub {
+                work,
+                title,
+                manage_url,
+            } => (Some(*work), Some(title.as_str()), manage_url.as_deref()),
+            Status::Removed { work, title } => (Some(*work), Some(title.as_str()), None),
+            _ => (
+                draft.and_then(|d| d.work),
+                None,
+                draft.map(|d| d.review_url.as_str()),
+            ),
         };
         let mut out = json!({
             "status": self.code(),
             "message": self.message(),
             "submission_id": draft.map(|d| d.submission.to_string()),
-            "review_url": draft.map(|d| d.review_url.as_str()),
+            "review_url": review_url,
             "work_id": work.map(|w| w.to_string()),
             "title": title,
         });
@@ -208,6 +230,14 @@ async fn resolve(
             None => Status::OnHub {
                 work: w.id,
                 title: w.title,
+                // The work lookup already succeeded. Keep its status if the browser origin
+                // is temporarily unavailable. Hub's author management route takes the work ID.
+                manage_url: hub
+                    .whoami()
+                    .await
+                    .ok()
+                    .and_then(|me| crate::hub::browser_origin(&me.hub_origin))
+                    .map(|origin| format!("{origin}/works/{}/manage", w.id)),
             },
         },
         Remote::Gone(gone) => return Ok(Err(gone)),
@@ -334,9 +364,11 @@ mod tests {
             ),
             (
                 work_pointer(),
-                FakeHub::default().work_replies([Ok(work(None))]),
+                FakeHub::default()
+                    .work_replies([Ok(work(None))])
+                    .whoami_replies([Ok(fake::whoami(true))]),
                 "on_hub",
-                vec![Call::Work(WORK)],
+                vec![Call::Work(WORK), Call::WhoAmI],
             ),
             (
                 work_pointer(),
@@ -401,7 +433,11 @@ mod tests {
         let before = fs::read(dir.path().join("valency.toml")).unwrap();
 
         let exit = status(
-            || Ok(FakeHub::default().work_replies([Ok(work(None))])),
+            || {
+                Ok(FakeHub::default()
+                    .work_replies([Ok(work(None))])
+                    .whoami_replies([Err(fake::api_error(503, "unavailable"))]))
+            },
             dir.path(),
             true,
             None,

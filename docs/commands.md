@@ -136,6 +136,7 @@ valency status [OPTIONS] [DIR]
 - With `--json`, prints `{"status", "message", "submission_id", "review_url", "work_id", "title"}` with `null` for fields that do not apply.
 - Possible `status` values: `not_submitted`, `waiting_for_upload`, `processing`, `in_review`, `waiting_for_approval`, `failed`, `on_hub`, `removed`, `unknown`.
 - `on_hub` means the paper is on Hub with no new version in progress (either waiting for approval or published). `failed` adds `failure`, `next`, `retry`, and `who`.
+- For `on_hub`, `review_url` links to the author's management page for the work. If Hub cannot supply its browser origin, the status is still returned and the link is `null`.
 
 ---
 

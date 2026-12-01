@@ -176,7 +176,7 @@ fn status_help() -> String {
          adds failure, next, retry and who. on_hub means the paper is on Hub with no new version\n\
          in progress: its latest version is finalized and waiting for approval, or published;\n\
          Hub doesn't say which here. Once submit finalizes, [hub] names the paper, so status\n\
-         reports on_hub.",
+         reports on_hub and links to the paper's management page when Hub supplies its browser origin.",
         None,
     )
 }
