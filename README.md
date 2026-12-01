@@ -91,6 +91,7 @@ If a run stops partway through, repeat the same command in the same folder to re
 | Look up a flag, exit code, or JSON field | [Command reference](docs/commands.md) |
 | Edit the byline, choose the main file, or exclude files | [`valency.toml` and packing](docs/valency-toml.md) |
 | Resolve a token, upload, or installation error | [Troubleshooting](docs/troubleshooting.md) |
+| Build, test, or release the CLI | [Development](docs/development.md) |
 
 ## Platforms, updates, and installation options
 
@@ -105,34 +106,6 @@ Release archives include GitHub artifact attestations. To verify a downloaded Ap
 ```sh
 gh attestation verify valency-aarch64-apple-darwin.tar.xz --repo valency-oss/valency-cli
 ```
-
-## Development
-
-The Rust toolchain version is pinned in `rust-toolchain.toml`. Rustup installs it automatically on the first `cargo` command.
-
-Run the local checks:
-
-```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo deny check
-```
-
-- `tests/agent_workflow.rs` tests the piped JSON workflow from author import through question discovery, initialization, dry run, and status against a local fixture Hub.
-- `contract/cli_v1.openapi.json` is vendored from Hub's CLI API contract, and `contract/VENDORED_FROM` records the source commit and SHA-256. After updating the contract, run `cargo xtask gen-wire` to regenerate `src/hub/wire.rs`.
-- `skills/valency/SKILL.md` is embedded in the binary. Tests verify that every command, flag, and JSON field named in the skill matches the CLI and contract.
-- Releases are built by [cargo-dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`. The `release.yml` host job copies `dist-manifest.json` into the GitHub release so `valency upgrade` can read it. Keep that step when regenerating workflows with `dist generate`.
-
-### Develop with Nix (optional)
-
-`flake.nix` provides a development shell with the Rust toolchain from `rust-toolchain.toml`, cargo-deny, cargo-dist, and the `agentskills` validator. CI runs the Linux checks in this shell. Rustup remains supported.
-
-```sh
-nix develop
-```
-
-To enter the shell automatically with [direnv](https://direnv.net/), run `echo 'use flake' > .envrc` and then `direnv allow`. `.envrc` is ignored by git.
 
 ## License
 
