@@ -19,6 +19,10 @@ env:
 jobs:
   check:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # cache-nix-action deletes this job's superseded Nix store caches.
+      actions: write
     # Every step runs inside the flake's dev shell, so the shell and CI use the same tools.
     defaults:
       run:
@@ -26,7 +30,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
-      # Evaluation alone catches pin drift; entering the shell in the next step builds it.
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.nix', 'flake.lock', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-store-${{ runner.os }}-${{ runner.arch }}-
+          gc-max-store-size-linux: 2G
+          purge: true
+          purge-prefixes: nix-store-${{ runner.os }}-${{ runner.arch }}-
+          purge-created: 0
+          purge-primary-key: never
+      # Root the shell so the cache's garbage collection keeps it.
+      - run: nix develop --profile "$RUNNER_TEMP/dev-shell" --command true
+        shell: bash
+      # Evaluation alone catches pin drift; the shell is already built.
       - run: nix flake check --no-build
       # rust-cache reads rustc from PATH to build its cache key; give it the shell's toolchain.
       - run: dirname "$(command -v cargo)" >> "$GITHUB_PATH"
