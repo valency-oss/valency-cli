@@ -24,6 +24,10 @@ Hub requires an email address for every co-author in `[[authors]]`. Add `email =
 
 ## Installation and upgrades
 
+### The Hub installer returns 404
+
+The Hub install links look for the latest stable GitHub release. While the CLI has only prereleases, use the installer attached to the release candidate you want. [Release-candidate installation instructions](../README.md#install)
+
 ### macOS Gatekeeper blocks a downloaded archive
 
 macOS release binaries are ad-hoc signed and not notarized. Browsers attach a quarantine attribute to downloaded archives, which causes macOS Gatekeeper to block execution.
