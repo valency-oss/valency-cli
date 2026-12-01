@@ -4,7 +4,11 @@ members = ["cargo:."]
 [dist]
 cargo-dist-version = "0.34.0"
 ci = "github"
-installers = ["shell", "powershell"]
+installers = ["shell", "powershell", "homebrew"]
+# brew install valency-oss/tap/valency; the publish job pushes Formula/valency.rb there on stable releases
+tap = "valency-oss/homebrew-tap"
+publish-jobs = ["homebrew"]
+formula = "valency"
 targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-musl", "x86_64-apple-darwin", "x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"]
 github-attestations = true
 install-path = ["$XDG_BIN_HOME/", "$XDG_DATA_HOME/../bin", "~/.local/bin"]
