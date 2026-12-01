@@ -156,6 +156,9 @@ user Path when the receipt says it changed them at install, and on Windows the o
 beside the new one as valency.exe.old. Sends nothing to Hub; it reads the latest release from
 github.com/valency-oss/valency-cli.
 
+A copy that Homebrew, pip, uv, pipx or Nix installed fails with upgrade_unavailable and names
+that package manager's update command, for example brew upgrade valency.
+
 With --json, prints {\"current\": \"0.1.0\", \"latest\": \"0.2.0\", \"updated\": true}, where current is
 the version that ran. A failure prints the usual {\"error\": {...}}.
 
@@ -688,6 +691,7 @@ impl CliError {
             CliError::Answers(err) if err.is_attestation() => next::ATTEST,
             CliError::Answers(err) if err.is_version_note() => next::VERSION_NOTE,
             CliError::Pack(PackError::ChangedWhilePacked { .. }) => next::FILE_CHANGED,
+            CliError::Update(err) => err.next(),
             CliError::Paper(err) => match err.by {
                 crate::paper::By::Flag => next::PAPER_FLAG,
                 crate::paper::By::ValencyToml => next::PAPER_TOML,
