@@ -73,7 +73,7 @@ impl Manager {
         match self {
             Manager::Homebrew => "Run brew upgrade valency instead",
             Manager::Nix => {
-                "Update it through Nix instead, for example with nix profile upgrade valency"
+                "Update it through Nix instead, for example with nix profile upgrade valency-cli"
             }
             Manager::UvTool => "Run uv tool upgrade valency instead",
             Manager::Uvx => "Run uvx valency@latest instead",
@@ -87,7 +87,7 @@ impl Manager {
         let step = match self {
             Manager::Homebrew => "Run brew upgrade valency.",
             Manager::Nix => {
-                "Update valency through Nix: run nix profile upgrade valency, or update the flake \
+                "Update valency through Nix: run nix profile upgrade valency-cli, or update the flake \
                  or Home Manager configuration that installs it."
             }
             Manager::UvTool => "Run uv tool upgrade valency.",

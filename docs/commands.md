@@ -176,7 +176,7 @@ valency upgrade [--json]
   | `uvx valency` | `uvx valency@latest` |
   | `uv pip install` | `uv pip install --upgrade valency` |
   | `pip install` | `python -m pip install --upgrade valency` |
-  | Nix | `nix profile upgrade valency`, or an update to the flake or Home Manager configuration that installs it |
+  | Nix | `nix profile upgrade valency-cli`, or an update to the flake or Home Manager configuration that installs it |
 
   A package-manager copy never runs the daily update check or offers an update after Hub refuses an old version. The package manager decides when to update.
 - On Windows, leaves the previous binary beside the new one as `valency.exe.old`.
