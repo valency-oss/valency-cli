@@ -9,8 +9,6 @@ Standard library only.
 """
 
 import base64
-import email.message
-import email.policy
 import hashlib
 import io
 import json
@@ -78,18 +76,21 @@ def read_archive(path, windows):
 
 
 def metadata(version, readme):
-    msg = email.message.EmailMessage(policy=email.policy.compat32)
-    msg["Metadata-Version"] = "2.4"
-    msg["Name"] = NAME
-    msg["Version"] = version
-    msg["Summary"] = CARGO["description"]
-    msg["License-Expression"] = CARGO["license"]
-    msg["License-File"] = "LICENSE"
-    msg["Project-URL"] = f"Repository, {CARGO['repository']}"
-    msg["Project-URL"] = f"Documentation, {CARGO['repository']}#readme"
-    msg["Description-Content-Type"] = "text/markdown"
-    msg.set_payload(readme.decode("utf-8"))
-    return msg.as_bytes()
+    # Core metadata is UTF-8. The email module would encode the README body as ASCII.
+    readme.decode("utf-8")
+    fields = [
+        ("Metadata-Version", "2.4"),
+        ("Name", NAME),
+        ("Version", version),
+        ("Summary", CARGO["description"]),
+        ("License-Expression", CARGO["license"]),
+        ("License-File", "LICENSE"),
+        ("Project-URL", f"Repository, {CARGO['repository']}"),
+        ("Project-URL", f"Documentation, {CARGO['repository']}#readme"),
+        ("Description-Content-Type", "text/markdown"),
+    ]
+    header = "".join(f"{key}: {value}\n" for key, value in fields)
+    return (header + "\n").encode("utf-8") + readme
 
 
 def wheel_file(tag):
