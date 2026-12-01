@@ -110,7 +110,13 @@ gh attestation verify valency-aarch64-apple-darwin.tar.xz --repo valency-oss/val
 
 A copy that a package manager installed is updated by that package manager. `valency upgrade` tells you the command to run.
 
-**Homebrew.** Not available yet.
+**Homebrew.** On macOS or Linux, run this command.
+
+```sh
+brew install valency-oss/tap/valency
+```
+
+Run `brew upgrade valency` to update. The formula installs the same release archive as the `curl` installer.
 
 **PyPI (pip, uv, pipx).** Not available yet. `pip install valency` installs only an empty `0.0.1` placeholder.
 
@@ -132,7 +138,7 @@ cargo deny check
 - `tests/agent_workflow.rs` tests the piped JSON workflow from author import through question discovery, initialization, dry run, and status against a local fixture Hub.
 - `contract/cli_v1.openapi.json` is vendored from Hub's CLI API contract, and `contract/VENDORED_FROM` records the source commit and SHA-256. After updating the contract, run `cargo xtask gen-wire` to regenerate `src/hub/wire.rs`.
 - `skills/valency/SKILL.md` is embedded in the binary. Tests verify that every command, flag, and JSON field named in the skill matches the CLI and contract.
-- Releases are built by [cargo-dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`. The `release.yml` host job copies `dist-manifest.json` into the GitHub release so `valency upgrade` can read it. Keep that step when regenerating workflows with `dist generate`.
+- Releases are built by [cargo-dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`. The `release.yml` host job copies `dist-manifest.json` into the GitHub release so `valency upgrade` can read it. Keep that step when regenerating workflows with `dist generate`. The `publish-homebrew-formula` job pushes `Formula/valency.rb` to [valency-oss/homebrew-tap](https://github.com/valency-oss/homebrew-tap) on stable releases with the `HOMEBREW_TAP_TOKEN` secret.
 
 ## License
 
