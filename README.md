@@ -113,7 +113,7 @@ A copy that a package manager installed is updated by that package manager. `val
 
 **Homebrew.** Not available yet.
 
-**PyPI (pip, uv, pipx).** Not available yet. `pip install valency` installs only an empty `0.0.1` placeholder.
+**PyPI (pip, uv, pipx).** Install with `pip install valency`, `uv tool install valency`, or `pipx install valency`, or run it without installing with `uvx valency`. The wheel holds the same native binary as the installers, so no Python code runs. To update, run `pip install --upgrade valency`, `uv tool upgrade valency`, or `pipx upgrade valency`. `uvx valency@latest` fetches the newest release. Wheels exist only for the five platforms above. On any other platform, use the `curl` or PowerShell installer.
 
 **npm, Scoop, winget, and crates.io.** Not available. Use the `curl` or PowerShell installer.
 
