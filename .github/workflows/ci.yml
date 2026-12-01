@@ -41,6 +41,14 @@ jobs:
       - run: agentskills validate skills/valency
       - run: cargo deny check
 
+  nix-package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      - run: nix build --print-build-logs
+      - run: ./result/bin/valency --version
+
   cross-os:
     strategy:
       fail-fast: false
