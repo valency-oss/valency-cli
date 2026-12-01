@@ -99,6 +99,7 @@ If a run stops partway through, repeat the same command in the same folder to re
 - **Install folder.** The installer adds `~/.local/bin` (Windows uses `%USERPROFILE%\.local\bin`) to your `PATH` by default. Set `VALENCY_INSTALL_DIR` to choose another folder, or `VALENCY_NO_MODIFY_PATH=1` to manage `PATH` yourself.
 - **Updates.** Run `valency upgrade` to install the latest stable release. At a terminal, `valency` also checks once a day and asks `Update now? [Y/n/s]`. Set `VALENCY_NO_UPDATE_CHECK=1` to turn the check off.
 - **Package managers.** PyPI, npm, and Homebrew are not supported yet. `pip install valency` installs only an empty `0.0.1` placeholder.
+- **Nix.** On Linux and Apple Silicon, once this repository is public, run the CLI with `nix run github:valency-oss/valency-cli` or install it with `nix profile install github:valency-oss/valency-cli`. Nix builds it from source and runs the tests. Update it with `nix profile upgrade valency-cli`.
 - **macOS signing.** macOS binaries are ad-hoc signed and not notarized. The `curl` installer works. macOS Gatekeeper blocks archives that you download in a browser. [Troubleshooting](docs/troubleshooting.md#macos-gatekeeper-blocks-a-downloaded-archive)
 
 Release archives include GitHub artifact attestations. To verify a downloaded Apple Silicon archive, run this command.
