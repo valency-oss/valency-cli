@@ -134,6 +134,16 @@ cargo deny check
 - `skills/valency/SKILL.md` is embedded in the binary. Tests verify that every command, flag, and JSON field named in the skill matches the CLI and contract.
 - Releases are built by [cargo-dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`. The `release.yml` host job copies `dist-manifest.json` into the GitHub release so `valency upgrade` can read it. Keep that step when regenerating workflows with `dist generate`.
 
+### Develop with Nix (optional)
+
+`flake.nix` provides a development shell with the Rust toolchain from `rust-toolchain.toml`, cargo-deny, cargo-dist, and the `agentskills` validator. CI runs the Linux checks in this shell. Rustup remains supported.
+
+```sh
+nix develop
+```
+
+To enter the shell automatically with [direnv](https://direnv.net/), run `echo 'use flake' > .envrc` and then `direnv allow`. `.envrc` is ignored by git.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
