@@ -156,6 +156,9 @@ user Path when the receipt says it changed them at install, and on Windows the o
 beside the new one as valency.exe.old. Sends nothing to Hub; it reads the latest release from
 github.com/valency-oss/valency-cli.
 
+A copy that Homebrew, pip, uv, pipx or Nix installed fails with upgrade_unavailable and names
+that package manager's update command, for example brew upgrade valency.
+
 With --json, prints {\"current\": \"0.1.0\", \"latest\": \"0.2.0\", \"updated\": true}, where current is
 the version that ran. A failure prints the usual {\"error\": {...}}.
 
@@ -167,8 +170,9 @@ fn status_help() -> String {
     with_rate_limit_exit(
         "Writes nothing. Reads valency.toml's [hub] table, or the paper --work names, and asks Hub\n\
          where it stands, with GETs only. Exits 0 whenever Hub answers, whatever the state. With\n\
-         no [hub] table it needs neither Hub nor a token: the paper isn't submitted yet. A [hub]\n\
-         pointer Hub doesn't have exits 1 (hub_pointer_not_found). A DIR that isn't a folder\n\
+         no [hub] table it checks the folder offline, names the manuscript when it can, and\n\
+         suggests valency init or valency submit --dry-run. A [hub] pointer Hub doesn't have\n\
+         exits 1 (hub_pointer_not_found). A DIR that isn't a folder\n\
          exits 2 (dir_invalid).\n\n\
          With --json, prints {\"status\", \"message\", \"submission_id\", \"review_url\", \"work_id\",\n\
          \"title\"}, with null for what doesn't apply. status is not_submitted, waiting_for_upload,\n\
@@ -176,7 +180,7 @@ fn status_help() -> String {
          adds failure, next, retry and who. on_hub means the paper is on Hub with no new version\n\
          in progress: its latest version is finalized and waiting for approval, or published;\n\
          Hub doesn't say which here. Once submit finalizes, [hub] names the paper, so status\n\
-         reports on_hub.",
+         reports on_hub and links to the paper's management page when Hub supplies its browser origin.",
         None,
     )
 }
@@ -688,6 +692,7 @@ impl CliError {
             CliError::Answers(err) if err.is_attestation() => next::ATTEST,
             CliError::Answers(err) if err.is_version_note() => next::VERSION_NOTE,
             CliError::Pack(PackError::ChangedWhilePacked { .. }) => next::FILE_CHANGED,
+            CliError::Update(err) => err.next(),
             CliError::Paper(err) => match err.by {
                 crate::paper::By::Flag => next::PAPER_FLAG,
                 crate::paper::By::ValencyToml => next::PAPER_TOML,
@@ -1034,11 +1039,16 @@ async fn command(mut cli: Cli) -> Exit {
         }
         Command::Upgrade => commands::upgrade::upgrade(cli.json).await,
         Command::Authors { command } => commands::author_tools::run(command, cli.json).await,
-        Command::Status { work, .. } => {
+        Command::Status { work, dir } => {
             let work = work.map(WorkId);
-            let status =
-                commands::submit::status::status(Hub::from_env, Path::new("."), cli.json, work)
-                    .await;
+            let status = commands::submit::status::status(
+                Hub::from_env,
+                Path::new("."),
+                cli.json,
+                work,
+                dir.as_deref(),
+            )
+            .await;
             match status {
                 Ok(exit) => return exit,
                 Err(err) => Err(err),
