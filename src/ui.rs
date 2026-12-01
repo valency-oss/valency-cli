@@ -533,6 +533,7 @@ pub mod fake {
     pub enum Reply {
         /// The option that starts with this text.
         Pick(&'static str),
+        Enter,
         Picks(Vec<&'static str>),
         Type(&'static str),
         Yes,
@@ -657,13 +658,14 @@ pub mod fake {
             message: &str,
             help: &str,
             options: &[String],
-            _cursor: usize,
+            cursor: usize,
         ) -> Result<usize, PromptError> {
             assert_options(message, options);
-            let Reply::Pick(pick) = self.next(message, help)? else {
-                panic!("{message:?} is a select");
+            let index = match self.next(message, help)? {
+                Reply::Pick(pick) => position(options, pick),
+                Reply::Enter => cursor,
+                _ => panic!("{message:?} is a select"),
             };
-            let index = position(options, pick);
             self.log(format!("> {}", options[index]));
             Ok(index)
         }
