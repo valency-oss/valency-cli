@@ -97,7 +97,7 @@ If a run stops partway through, repeat the same command in the same folder to re
 - **Platforms.** Native binaries are available for Apple Silicon and Intel Macs, ARM64 and x86-64 Linux, and x86-64 Windows. No Python or Node runtime is needed.
 - **Install folder.** The installer adds `~/.local/bin` (Windows uses `%USERPROFILE%\.local\bin`) to your `PATH` by default. Set `VALENCY_INSTALL_DIR` to choose another folder, or `VALENCY_NO_MODIFY_PATH=1` to manage `PATH` yourself.
 - **Updates.** Run `valency upgrade` to install the latest stable release. At a terminal, `valency` also checks once a day and asks `Update now? [Y/n/s]`. Set `VALENCY_NO_UPDATE_CHECK=1` to turn the check off.
-- **Package managers.** PyPI, npm, and Homebrew are not supported yet. `pip install valency` installs only an empty `0.0.1` placeholder.
+- **Package managers.** Not supported yet. See [Package managers](#package-managers).
 - **macOS signing.** macOS binaries are ad-hoc signed and not notarized. The `curl` installer works. macOS Gatekeeper blocks archives that you download in a browser. [Troubleshooting](docs/troubleshooting.md#macos-gatekeeper-blocks-a-downloaded-archive)
 
 Release archives include GitHub artifact attestations. To verify a downloaded Apple Silicon archive, run this command.
@@ -105,6 +105,16 @@ Release archives include GitHub artifact attestations. To verify a downloaded Ap
 ```sh
 gh attestation verify valency-aarch64-apple-darwin.tar.xz --repo valency-oss/valency-cli
 ```
+
+### Package managers
+
+A copy that a package manager installed is updated by that package manager. `valency upgrade` tells you the command to run.
+
+**Homebrew.** Not available yet.
+
+**PyPI (pip, uv, pipx).** Not available yet. `pip install valency` installs only an empty `0.0.1` placeholder.
+
+**npm, Scoop, winget, and crates.io.** Not available. Use the `curl` or PowerShell installer.
 
 ## Development
 
