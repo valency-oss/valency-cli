@@ -40,9 +40,11 @@ impl Manager {
             return Some(Manager::Homebrew);
         }
         let installer = python_installer(exe)?;
-        Some(if follows(&["pipx", "venvs", "valency"]) {
+        let prefix = exe.parent()?.parent()?;
+        // pipx writes INSTALLER "uv" when it installs through uv, so its own file decides first.
+        Some(if prefix.join("pipx_metadata.json").is_file() {
             Manager::Pipx
-        } else if installer == "uv" && follows(&["tools", "valency"]) {
+        } else if prefix.join("uv-receipt.toml").is_file() {
             Manager::UvTool
         } else if installer == "uv" {
             Manager::UvPip
@@ -102,7 +104,8 @@ impl Manager {
 
 /// A wheel puts the binary in its environment's scripts folder, `<prefix>/bin` or
 /// `<prefix>\Scripts`; its `valency-*.dist-info` is in that prefix's site-packages, and the
-/// dist-info's `INSTALLER` names the tool that wrote it.
+/// dist-info's `INSTALLER` names the tool that wrote it. Its `RECORD` must list this copy: the
+/// `valency 0.0.1` placeholder on PyPI has a dist-info but no binary.
 fn python_installer(exe: &Path) -> Option<String> {
     let prefix = exe.parent()?.parent()?;
     let lib = |dir: &str| {
@@ -127,15 +130,30 @@ fn python_installer(exe: &Path) -> Option<String> {
     ]);
     site_packages
         .flat_map(|dir| fs::read_dir(dir).into_iter().flatten().flatten())
-        .find(|entry| {
+        .filter(|entry| {
             entry.file_name().to_str().is_some_and(|name| {
                 let name = name.to_ascii_lowercase();
                 name.starts_with("valency-") && name.ends_with(".dist-info")
             })
         })
+        .find(|dist_info| records(&dist_info.path(), exe))
         .map(|dist_info| {
             fs::read_to_string(dist_info.path().join("INSTALLER"))
                 .map(|installer| installer.trim().to_owned())
                 .unwrap_or_default()
         })
+}
+
+fn records(dist_info: &Path, exe: &Path) -> bool {
+    let Some(name) = exe.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    fs::read_to_string(dist_info.join("RECORD")).is_ok_and(|record| {
+        record.lines().any(|line| {
+            let path = line.split(',').next().unwrap_or_default();
+            path.rsplit(['/', '\\'])
+                .next()
+                .is_some_and(|file| file.eq_ignore_ascii_case(name))
+        })
+    })
 }
