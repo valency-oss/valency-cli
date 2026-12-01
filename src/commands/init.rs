@@ -78,6 +78,10 @@ impl AnswersError {
                 || self.problem.contains("missing field `attested`"))
     }
 
+    pub fn is_version_note(&self) -> bool {
+        self.from == crate::commands::submit::VERSION_NOTE_FLAG
+    }
+
     pub fn code(&self) -> &'static str {
         if self.unreadable {
             "answers_unreadable"

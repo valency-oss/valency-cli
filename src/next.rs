@@ -69,6 +69,12 @@ pub const FILE_CHANGED: Next = agent(
      command again.",
     true,
 );
+pub const VERSION_NOTE: Next = agent(
+    "Shorten or fill in --version-note, or leave it off to send valency.toml's version_notes, \
+     then run the command again.",
+    false,
+);
+
 pub const ATTEST: Next = researcher(
     "Ask the researcher to confirm the attestation that valency init --help gives. Set \
      attested to true only if they do, then run the same command again.",

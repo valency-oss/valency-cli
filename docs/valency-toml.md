@@ -62,7 +62,7 @@ The same field structure applies to both `valency.toml` and the JSON object pass
 | `authors` | Yes | Ordered byline. Each entry is a person or an organization. |
 | `ai` | Yes | Either `{ none = true }` or `{ contributors = [...] }`. |
 | `ancillary` | Yes | Either `{ answer = "no" }` or `{ answer = "yes", items = [...] }`. |
-| `version_notes` | No | Summary of changes for a new version of an existing work on Hub. |
+| `version_notes` | No | Summary of changes for a new version of an existing work on Hub. `valency submit --version-note TEXT` replaces it for one run without changing the file. |
 | `title` | No | Overrides the title Hub extracts from the paper. Omit unless needed. |
 | `abstract` | No | Overrides the abstract Hub extracts from the paper. Omit unless needed. |
 | `attested` | Yes | Must be `true`. Records your confirmation: "I am an author of this work or am authorized to submit it on behalf of an organization on its byline." |

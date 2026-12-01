@@ -607,3 +607,90 @@ async fn a_folder_with_only_valency_toml_has_nothing_to_send() {
     );
     assert!(server.received_requests().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn version_note_flag_is_checked_in_place_of_valency_toml_and_nothing_is_written() {
+    let dir = folder();
+    let toml = dir.path().join("valency.toml");
+    let answers = fs::read_to_string(&toml).unwrap();
+    fs::write(
+        &toml,
+        format!("version_notes = \"From the file.\"\n{answers}"),
+    )
+    .unwrap();
+    let server = hub(204, None).await;
+    on_hub(&server, &dir).await;
+    let before = fs::read(&toml).unwrap();
+
+    let out = Command::cargo_bin("valency")
+        .unwrap()
+        .current_dir(dir.path())
+        .args([
+            "submit",
+            "--dry-run",
+            "--json",
+            "--version-note",
+            "- Adds the 2025 floats. ",
+        ])
+        .env("VALENCY_HUB_URL", server.uri())
+        .env("VALENCY_TOKEN", "tok_good")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["status"], "ready");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains(
+            "If submit sends the answers, their version notes are --version-note's, in place of \
+             valency.toml's version_notes, which stays as it is."
+        ),
+        "{stderr}"
+    );
+    let requests = server.received_requests().await.unwrap();
+    let check = requests
+        .iter()
+        .find(|r| r.url.path() == "/api/cli/v1/check")
+        .unwrap();
+    let sent: Value = serde_json::from_slice(&check.body).unwrap();
+    assert_eq!(sent["answers"]["version_notes"], "- Adds the 2025 floats.");
+    assert_eq!(fs::read(&toml).unwrap(), before);
+}
+
+#[tokio::test]
+async fn version_note_flag_over_hubs_limit_is_an_answers_error_in_json_before_any_request() {
+    let dir = folder();
+    let server = hub(204, None).await;
+
+    for args in [
+        &["submit", "--json"][..],
+        &["submit", "--dry-run", "--json"],
+    ] {
+        let out = Command::cargo_bin("valency")
+            .unwrap()
+            .current_dir(dir.path())
+            .args(args)
+            .args(["--version-note", &"x".repeat(2001)])
+            .env("VALENCY_HUB_URL", server.uri())
+            .env("VALENCY_TOKEN", "tok_good")
+            .output()
+            .unwrap();
+
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body["error"]["code"], "answers_invalid");
+        assert_eq!(
+            body["error"]["message"],
+            "Couldn't read the answers from --version-note (answers_invalid): --version-note is \
+             2001 characters; Hub keeps at most 2000."
+        );
+        assert_eq!(body["error"]["who"], "agent");
+        assert_eq!(
+            body["error"]["next"],
+            "Shorten or fill in --version-note, or leave it off to send valency.toml's \
+             version_notes, then run the command again."
+        );
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}

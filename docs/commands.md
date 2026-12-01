@@ -101,6 +101,7 @@ valency submit [OPTIONS] [DIR]
 | `--duplicate-author <N>` | With `request-work`, identify which byline position you are on the matched paper. Requires `--answer-duplicate`. |
 | `--pdf <FILE>` | Send only `FILE` (path inside `DIR`) as the paper, even if listed in `.gitignore` or `.hubignore`. Overrides `pdf` and `tex` in `valency.toml`. Conflicts with `--tex`. |
 | `--tex <FILE>` | Send the folder and instruct Hub to read `FILE` (path inside `DIR`) as the LaTeX main file. Overrides `pdf` and `tex` in `valency.toml`. |
+| `--version-note <TEXT>` | Version notes (what changed) for this run, shown with the version on Hub. Replaces `version_notes` in `valency.toml` for this run only and does not write `valency.toml`. Applies to any version, including the first. With `--dry-run`, Hub checks it with the other answers. Exits `1` (`answers_invalid`) before contacting Hub if it is empty after trimming or longer than 2000 characters. |
 
 ### JSON output
 
