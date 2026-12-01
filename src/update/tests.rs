@@ -453,3 +453,221 @@ async fn upgrade_with_no_stable_release_says_so_and_is_not_retried() {
     assert!(!next.retry);
     assert!(next.step.contains("release candidate"), "{}", next.step);
 }
+
+/// Puts a copy of valency where `exe` names, and a dist-info written by `installer` in
+/// `site_packages` when given, whose RECORD lists the copy as a wheel install leaves it.
+fn installed_at(exe: &Path, site_packages: Option<(&Path, &str)>) {
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::write(exe, "").unwrap();
+    if let Some((site_packages, installer)) = site_packages {
+        let dist_info = site_packages.join("valency-0.1.0.dist-info");
+        fs::create_dir_all(&dist_info).unwrap();
+        fs::write(dist_info.join("INSTALLER"), installer).unwrap();
+        let name = exe.file_name().unwrap().to_str().unwrap();
+        let record =
+            format!("valency-0.1.0.dist-info/INSTALLER,,\n../../../bin/{name},sha256=x,0\n");
+        fs::write(dist_info.join("RECORD"), record).unwrap();
+    }
+}
+
+/// The file pipx or uv tool leaves at the root of the environment it made.
+fn marked_by(exe: &Path, marker: &str) {
+    fs::write(exe.parent().unwrap().parent().unwrap().join(marker), "").unwrap();
+}
+
+#[test]
+fn each_package_managers_layout_names_it() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let home = root.join("home");
+    type Case<'a> = (PathBuf, Option<(PathBuf, &'a str)>, Option<Manager>);
+    let cases: Vec<Case> = vec![
+        (
+            root.join("opt/homebrew/Cellar/valency/0.1.0/bin/valency"),
+            None,
+            Some(Manager::Homebrew),
+        ),
+        (
+            root.join("home/linuxbrew/.linuxbrew/Cellar/valency/0.1.0/bin/valency"),
+            None,
+            Some(Manager::Homebrew),
+        ),
+        (
+            home.join(".local/share/uv/tools/valency/bin/valency"),
+            Some((
+                home.join(".local/share/uv/tools/valency/lib/python3.12/site-packages"),
+                "uv",
+            )),
+            Some(Manager::UvTool),
+        ),
+        // pipx writes INSTALLER "uv" when it installs through uv.
+        (
+            home.join(".local/share/pipx/venvs/valency/bin/valency"),
+            Some((
+                home.join(".local/share/pipx/venvs/valency/lib/python3.12/site-packages"),
+                "uv\n",
+            )),
+            Some(Manager::Pipx),
+        ),
+        (
+            home.join("pipx/venvs/valency/Scripts/valency.exe"),
+            Some((home.join("pipx/venvs/valency/Lib/site-packages"), "pip\n")),
+            Some(Manager::Pipx),
+        ),
+        (
+            root.join("uvv/bin/valency"),
+            Some((root.join("uvv/lib/python3.13/site-packages"), "uv")),
+            Some(Manager::UvPip),
+        ),
+        (
+            home.join(".cache/uv/archive-v0/302MfVsiU41ciUr6/bin/valency"),
+            Some((
+                home.join(".cache/uv/archive-v0/302MfVsiU41ciUr6/lib/python3.13/site-packages"),
+                "uv",
+            )),
+            Some(Manager::Uvx),
+        ),
+        (
+            root.join("venv/bin/valency"),
+            Some((root.join("venv/lib/python3.12/site-packages"), "pip\n")),
+            Some(Manager::Pip),
+        ),
+        (
+            home.join("Library/Python/3.12/bin/valency"),
+            Some((
+                home.join("Library/Python/3.12/lib/python/site-packages"),
+                "pip\n",
+            )),
+            Some(Manager::Pip),
+        ),
+        (
+            home.join("AppData/Roaming/Python/Python312/Scripts/valency.exe"),
+            Some((
+                home.join("AppData/Roaming/Python/Python312/site-packages"),
+                "pip\n",
+            )),
+            Some(Manager::Pip),
+        ),
+        (
+            root.join("usr/local/bin/valency"),
+            Some((root.join("usr/local/lib/python3.12/dist-packages"), "pip\n")),
+            Some(Manager::Pip),
+        ),
+        // A dist-info with an empty INSTALLER still means a wheel install.
+        (
+            root.join("conda/bin/valency"),
+            Some((root.join("conda/lib/python3.12/site-packages"), "")),
+            Some(Manager::Pip),
+        ),
+        // The marker files decide, not the folder names.
+        (
+            root.join("managed/valency/bin/valency"),
+            Some((
+                root.join("managed/valency/lib/python3.12/site-packages"),
+                "uv",
+            )),
+            Some(Manager::UvTool),
+        ),
+        (
+            root.join("pipx-elsewhere/valency/bin/valency"),
+            Some((
+                root.join("pipx-elsewhere/valency/lib/python3.12/site-packages"),
+                "uv",
+            )),
+            Some(Manager::Pipx),
+        ),
+        (
+            root.join("tools/valency/bin/valency"),
+            Some((
+                root.join("tools/valency/lib/python3.12/site-packages"),
+                "uv",
+            )),
+            Some(Manager::UvPip),
+        ),
+        (home.join(".local/bin/valency"), None, None),
+        (root.join("Cellar/other/bin/valency"), None, None),
+    ];
+    for (exe, site_packages, manager) in cases {
+        installed_at(
+            &exe,
+            site_packages.as_ref().map(|(dir, by)| (dir.as_path(), *by)),
+        );
+        match manager {
+            Some(Manager::Pipx) => marked_by(&exe, "pipx_metadata.json"),
+            Some(Manager::UvTool) => marked_by(&exe, "uv-receipt.toml"),
+            _ => {}
+        }
+        assert_eq!(Manager::of(&exe), manager, "{}", exe.display());
+    }
+    assert_eq!(
+        Manager::of(Path::new(
+            "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-valency-0.1.0/bin/valency"
+        )),
+        Some(Manager::Nix)
+    );
+}
+
+#[test]
+fn a_package_manager_copy_is_told_its_command() {
+    let dir = TempDir::new().unwrap();
+    let exe = dir
+        .path()
+        .join("opt/homebrew/Cellar/valency/0.1.0/bin/valency");
+    installed_at(&exe, None);
+    let receipt = dir.path().join("valency-receipt.json");
+
+    let err = Updater::new(&receipt, exe.clone()).err().unwrap();
+    assert_eq!(err.code(), "upgrade_unavailable");
+    assert_eq!(
+        err.to_string(),
+        "valency can't update itself: Homebrew installed it. Run brew upgrade valency instead \
+         (upgrade_unavailable)."
+    );
+    assert_eq!(err.next().step, "Run brew upgrade valency.");
+    let json = crate::cli::CliError::from(err).json();
+    assert_eq!(json["error"]["code"], "upgrade_unavailable");
+    assert_eq!(json["error"]["next"], "Run brew upgrade valency.");
+
+    let elsewhere =
+        json!({ "install_prefix": dir.path().join("elsewhere"), "binaries": ["valency"] });
+    fs::write(&receipt, elsewhere.to_string()).unwrap();
+    let err = Updater::new(&receipt, exe).err().unwrap();
+    assert!(
+        matches!(err, UpdateError::Managed(Manager::Homebrew)),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_receipt_for_this_copy_wins_over_a_package_managers_layout() {
+    let dir = TempDir::new().unwrap();
+    let bin = dir.path().join("Cellar/valency/bin");
+    let exe = bin.join(format!("valency{}", std::env::consts::EXE_SUFFIX));
+    installed_at(&exe, None);
+    let receipt = dir.path().join("valency-receipt.json");
+    let body = json!({
+        "install_prefix": bin,
+        "binaries": [exe.file_name().unwrap().to_str().unwrap()],
+    });
+    fs::write(&receipt, body.to_string()).unwrap();
+    assert_eq!(Manager::of(&exe), Some(Manager::Homebrew));
+    assert!(Updater::new(&receipt, exe).is_ok());
+}
+
+#[test]
+fn a_dist_info_that_does_not_list_this_copy_is_not_its_installer() {
+    let dir = TempDir::new().unwrap();
+    let exe = dir.path().join("venv/bin/valency");
+    installed_at(&exe, None);
+    let dist_info = dir
+        .path()
+        .join("venv/lib/python3.12/site-packages/valency-0.0.1.dist-info");
+    fs::create_dir_all(&dist_info).unwrap();
+    fs::write(dist_info.join("INSTALLER"), "pip\n").unwrap();
+    fs::write(
+        dist_info.join("RECORD"),
+        "valency-0.0.1.dist-info/METADATA,sha256=x,1\nvalency/__init__.py,sha256=x,0\n",
+    )
+    .unwrap();
+    assert_eq!(Manager::of(&exe), None);
+}
