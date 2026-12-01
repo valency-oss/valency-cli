@@ -30,6 +30,10 @@ Install with the `curl` installer instead. [Installation instructions](../README
 
 `0.0.1` is an old, empty placeholder. pip chose it because no wheel matched your platform, or because your pip predates the wheel format the real releases use. Run `pip install --upgrade pip`, then `pip install --upgrade valency`. If pip still picks `0.0.1` or reports `No matching distribution found`, your platform has no wheel. Install `valency` with the `curl` or PowerShell installer.
 
+### `valency upgrade` says a package manager installed it
+
+`valency upgrade` updates only a copy that the `curl` or PowerShell installer installed. A copy that Homebrew, pip, uv, pipx, or Nix installed is updated by that package manager. Run the command in the message, for example `brew upgrade valency`. [Command reference](commands.md#valency-upgrade)
+
 ### `valency upgrade` does not move to a release candidate
 
 `valency upgrade` installs only the latest stable release and never switches to a prerelease tag. To install a specific release candidate, run that release's installer directly:

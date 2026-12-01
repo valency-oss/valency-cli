@@ -16,6 +16,9 @@ use crate::exit::Exit;
 use crate::output::{err, errln};
 use crate::valency_toml::write_atomic;
 
+mod manager;
+pub use manager::Manager;
+
 const RELEASES: &str = "https://github.com/valency-oss/valency-cli/releases";
 const APP: &str = "valency";
 const CHECK_EVERY: SignedDuration = SignedDuration::from_hours(24);
@@ -424,42 +427,56 @@ pub enum Outcome {
 
 impl Updater {
     pub fn for_this_exe() -> Result<Updater, UpdateError> {
-        let path = Receipt::path().ok_or_else(|| {
+        let exe = std::env::current_exe()
+            .map_err(|e| UpdateError::Unavailable(format!("it can't find itself: {e}")))?;
+        let exe = fs::canonicalize(&exe).unwrap_or(exe);
+        let Some(path) = Receipt::path() else {
             let var = if cfg!(windows) {
                 "LOCALAPPDATA"
             } else {
                 "HOME"
             };
-            UpdateError::Unavailable(format!(
-                "{var} isn't set, so it can't find its install receipt"
-            ))
-        })?;
-        let exe = std::env::current_exe()
-            .map_err(|e| UpdateError::Unavailable(format!("it can't find itself: {e}")))?;
-        Updater::new(&path, fs::canonicalize(&exe).unwrap_or(exe))
+            return Err(unavailable(
+                &exe,
+                format!("{var} isn't set, so it can't find its install receipt"),
+            ));
+        };
+        Updater::new(&path, exe)
     }
 
+    /// A receipt that names this copy wins; only without one does a package manager's layout
+    /// decide what the error says.
     fn new(receipt_path: &Path, exe: PathBuf) -> Result<Updater, UpdateError> {
         let receipt = match fs::read(receipt_path) {
             Ok(bytes) => serde_json::from_slice::<Receipt>(&bytes).map_err(|e| {
-                UpdateError::Unavailable(format!(
-                    "its install receipt, {}, can't be read: {e}",
-                    receipt_path.display()
-                ))
+                unavailable(
+                    &exe,
+                    format!(
+                        "its install receipt, {}, can't be read: {e}",
+                        receipt_path.display()
+                    ),
+                )
             })?,
             Err(_) => {
-                return Err(UpdateError::Unavailable(format!(
-                    "there's no install receipt at {}, so the Valency installer didn't install it",
-                    receipt_path.display()
-                )));
+                return Err(unavailable(
+                    &exe,
+                    format!(
+                        "there's no install receipt at {}, so the Valency installer didn't \
+                         install it",
+                        receipt_path.display()
+                    ),
+                ));
             }
         };
         if !receipt.installed(&exe) {
-            return Err(UpdateError::Unavailable(format!(
-                "this copy is {}, and the Valency installer put its copy in {}",
-                without_verbatim_prefix(&exe),
-                receipt.install_prefix.display()
-            )));
+            return Err(unavailable(
+                &exe,
+                format!(
+                    "this copy is {}, and the Valency installer put its copy in {}",
+                    without_verbatim_prefix(&exe),
+                    receipt.install_prefix.display()
+                ),
+            ));
         }
         let releases = std::env::var("VALENCY_RELEASES_URL")
             .ok()
@@ -527,7 +544,7 @@ impl Updater {
                 errln!("Updated valency {} → {version}. {then}", self.current);
             }
             Ok(Outcome::Latest(version)) => errln!("valency {version} is the latest release."),
-            Err(err) => errln!("{err}\n{}", crate::next::for_code(err.code(), None).step),
+            Err(err) => errln!("{err}\n{}", err.next().step),
         }
         outcome.ok()
     }
@@ -586,6 +603,13 @@ impl Updater {
     }
 }
 
+fn unavailable(exe: &Path, reason: String) -> UpdateError {
+    match Manager::of(exe) {
+        Some(manager) => UpdateError::Managed(manager),
+        None => UpdateError::Unavailable(reason),
+    }
+}
+
 /// On Windows, `fs::canonicalize` puts `\\?\` in front of `C:\` and `\\?\UNC\` in place of `\\`.
 fn without_verbatim_prefix(path: &Path) -> String {
     let path = path.display().to_string();
@@ -615,6 +639,7 @@ fn move_running_exe_aside(exe: &Path) -> io::Result<PathBuf> {
 #[derive(Debug)]
 pub enum UpdateError {
     Unavailable(String),
+    Managed(Manager),
     NoStableRelease { url: String },
     Check(String),
     Install(String),
@@ -623,10 +648,17 @@ pub enum UpdateError {
 impl UpdateError {
     pub fn code(&self) -> &'static str {
         match self {
-            UpdateError::Unavailable(_) => "upgrade_unavailable",
+            UpdateError::Unavailable(_) | UpdateError::Managed(_) => "upgrade_unavailable",
             UpdateError::NoStableRelease { .. } => "no_stable_release",
             UpdateError::Check(_) => "update_check_failed",
             UpdateError::Install(_) => "update_failed",
+        }
+    }
+
+    pub fn next(&self) -> crate::next::Next {
+        match self {
+            UpdateError::Managed(manager) => manager.next(),
+            _ => crate::next::for_code(self.code(), None),
         }
     }
 }
@@ -638,6 +670,12 @@ impl fmt::Display for UpdateError {
             UpdateError::Unavailable(reason) => {
                 write!(f, "valency can't update itself: {reason} ({code}).")
             }
+            UpdateError::Managed(manager) => write!(
+                f,
+                "valency can't update itself: {} installed it. {} ({code}).",
+                manager.name(),
+                manager.instead()
+            ),
             UpdateError::NoStableRelease { url } => write!(
                 f,
                 "valency upgrade moves only to stable releases, and github.com has no stable \
