@@ -114,18 +114,36 @@ pub fn chosen(flag: Option<Choice>, answers: &Answers) -> Result<Option<Chosen>,
 }
 
 pub fn from_answers(answers: &Answers) -> Result<Option<Choice>, PaperError> {
-    from(answers, By::ValencyToml)
+    from_paths(
+        answers.pdf.as_deref(),
+        answers.tex.as_deref(),
+        By::ValencyToml,
+    )
 }
 
-fn from(answers: &Answers, by: By) -> Result<Option<Choice>, PaperError> {
-    match (&answers.pdf, &answers.tex) {
+/// Validate a saved choice before offering it as the default in a new interview.
+pub fn saved_choice(
+    root: &Path,
+    listing: &Listing,
+    pdf: Option<&str>,
+    tex: Option<&str>,
+) -> Result<Option<Choice>, PaperError> {
+    let by = By::ValencyToml;
+    let Some(choice) = from_paths(pdf, tex, by)? else {
+        return Ok(None);
+    };
+    check(root, listing, &Chosen { choice, by }).map(Some)
+}
+
+fn from_paths(pdf: Option<&str>, tex: Option<&str>, by: By) -> Result<Option<Choice>, PaperError> {
+    match (pdf, tex) {
         (Some(pdf), Some(_)) => Err(PaperError::new(
-            &Choice::Pdf(pdf.clone()),
+            &Choice::Pdf(pdf.to_owned()),
             by,
             "tex is set too; keep one of the two",
         )),
-        (Some(pdf), None) => Ok(Some(Choice::Pdf(pdf.clone()))),
-        (None, Some(tex)) => Ok(Some(Choice::Tex(tex.clone()))),
+        (Some(pdf), None) => Ok(Some(Choice::Pdf(pdf.to_owned()))),
+        (None, Some(tex)) => Ok(Some(Choice::Tex(tex.to_owned()))),
         (None, None) => Ok(None),
     }
 }
@@ -133,7 +151,9 @@ fn from(answers: &Answers, by: By) -> Result<Option<Choice>, PaperError> {
 /// `init --answers`: the answers' `pdf` or `tex`, checked against the folder and written back as
 /// the archive names the file.
 pub fn check_answers(root: &Path, answers: &mut Answers) -> Result<(), CliError> {
-    let Some(choice) = from(answers, By::Answers).map_err(CliError::Paper)? else {
+    let Some(choice) = from_paths(answers.pdf.as_deref(), answers.tex.as_deref(), By::Answers)
+        .map_err(CliError::Paper)?
+    else {
         return Ok(());
     };
     let listing = listing_for(root, &choice)?;
