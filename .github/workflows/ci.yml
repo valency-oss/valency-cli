@@ -26,7 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
-      - run: nix flake check
+      # Evaluation alone catches pin drift; entering the shell in the next step builds it.
+      - run: nix flake check --no-build
       # rust-cache reads rustc from PATH to build its cache key; give it the shell's toolchain.
       - run: dirname "$(command -v cargo)" >> "$GITHUB_PATH"
       - uses: Swatinem/rust-cache@v2
