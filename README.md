@@ -26,6 +26,17 @@ powershell -ExecutionPolicy ByPass -c "irm https://hub.valency.io/install.ps1 | 
 
 Open a new terminal and run `valency --version`. To install a specific version, use the installer attached to that release. [All releases](https://github.com/valency-oss/valency-cli/releases)
 
+**Nix**
+
+On Linux or Apple Silicon, once this repository is public, run or install the CLI with Nix. The flake builds it from source and runs the tests.
+
+```sh
+nix run github:valency-oss/valency-cli -- --version
+nix profile install github:valency-oss/valency-cli
+```
+
+`valency upgrade` and the daily update check leave a Nix install alone. Update it with `nix profile upgrade valency-cli`.
+
 ## Connect to Hub
 
 In Valency Hub, open **Settings > Access tokens**, choose **Create token**, and leave **Valency CLI → Submit papers** enabled. Copy the token. [Open Valency Hub](https://hub.valency.io)
@@ -132,7 +143,9 @@ cargo deny check
 nix develop
 ```
 
-To enter the shell automatically with [direnv](https://direnv.net/), run `echo 'use flake' > .envrc` and then `direnv allow`. `.envrc` is ignored by git.
+To enter the shell automatically with [direnv](https://direnv.net/), run `echo 'use flake' > .envrc` and then `direnv allow`. `.envrc` is ignored by git. Use [nix-direnv](https://github.com/nix-community/nix-direnv) for `use flake`: it caches the shell and keeps it from being garbage-collected.
+
+`nix build` builds the CLI from `nix/package.nix` into `./result/bin/valency` and runs the test suite.
 
 ## License
 
