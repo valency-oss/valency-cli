@@ -10,45 +10,11 @@ In this tutorial, you install `valency`, configure a Hub access token, answer th
 
 ## 1. Install `valency`
 
-On macOS and Linux, run:
+Follow the [installation instructions for your platform](../README.md#install), then open a new terminal and run `valency --version`.
 
-```sh
-curl -fsSL https://hub.valency.io/install.sh | sh
-```
+## 2. Connect your shell to Hub
 
-On Windows in PowerShell, run:
-
-```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://hub.valency.io/install.ps1 | iex"
-```
-
-Open a new terminal and confirm that `valency` is on your `PATH`:
-
-```sh
-valency --version
-```
-
-The command prints `valency` followed by the installed version number.
-
-## 2. Create and export a Hub token
-
-1. Sign in to [Valency Hub](https://hub.valency.io) and open **Settings > Access tokens**.
-2. Create a new token and leave **Submit papers** enabled.
-3. Copy the token value.
-
-On macOS and Linux, add this line to `~/.zshrc` or `~/.bashrc`:
-
-```sh
-export VALENCY_TOKEN="<token>"
-```
-
-On Windows in PowerShell, save the token for your user:
-
-```powershell
-[Environment]::SetEnvironmentVariable("VALENCY_TOKEN", "<token>", "User")
-```
-
-Open a new terminal so the variable is loaded. Never commit `VALENCY_TOKEN` to a repository.
+Follow [Connect to Hub](../README.md#connect-to-hub) to create a token with **Submit papers** permission and save it as `VALENCY_TOKEN`. Continue in a new terminal.
 
 ## 3. Initialize your paper folder
 
