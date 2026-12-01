@@ -115,6 +115,8 @@ A copy that a package manager installed is updated by that package manager. `val
 
 **PyPI (pip, uv, pipx).** Not available yet. `pip install valency` installs only an empty `0.0.1` placeholder.
 
+**Nix.** On Linux and Apple Silicon, run the CLI with `nix run github:valency-oss/valency-cli` or install it with `nix profile install github:valency-oss/valency-cli`. Nix builds it from source and runs the tests. These build the latest commit on main. To use a release, add its tag, as in `github:valency-oss/valency-cli/<tag>`. Update an install with `nix profile upgrade valency-cli`.
+
 **npm, Scoop, winget, and crates.io.** Not available. Use the `curl` or PowerShell installer.
 
 ## License

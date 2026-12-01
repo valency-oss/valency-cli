@@ -26,4 +26,6 @@ cargo deny check
 nix develop
 ```
 
-To enter the shell automatically with [direnv](https://direnv.net/), run `echo 'use flake' > .envrc` and then `direnv allow`. `.envrc` is ignored by git.
+To enter the shell automatically with [direnv](https://direnv.net/), run `echo 'use flake' > .envrc` and then `direnv allow`. `.envrc` is ignored by git. Use [nix-direnv](https://github.com/nix-community/nix-direnv) for `use flake`: it caches the shell and keeps it from being garbage-collected.
+
+`nix build` builds the CLI from `nix/package.nix` into `./result/bin/valency` and runs the test suite in the Nix sandbox. `nix flake check` builds the package and the shell.
