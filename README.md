@@ -111,7 +111,13 @@ gh attestation verify valency-aarch64-apple-darwin.tar.xz --repo valency-oss/val
 
 A copy that a package manager installed is updated by that package manager. `valency upgrade` tells you the command to run.
 
-**Homebrew.** Not available yet.
+**Homebrew.** On macOS or Linux, run this command.
+
+```sh
+brew install valency-oss/tap/valency
+```
+
+Run `brew upgrade valency` to update. The formula installs the same release archive as the `curl` installer.
 
 **PyPI (pip, uv, pipx).** Not available yet. `pip install valency` installs only an empty `0.0.1` placeholder.
 
