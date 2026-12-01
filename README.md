@@ -91,6 +91,7 @@ If a run stops partway through, repeat the same command in the same folder to re
 | Look up a flag, exit code, or JSON field | [Command reference](docs/commands.md) |
 | Edit the byline, choose the main file, or exclude files | [`valency.toml` and packing](docs/valency-toml.md) |
 | Resolve a token, upload, or installation error | [Troubleshooting](docs/troubleshooting.md) |
+| Build, test, or release the CLI | [Development](docs/development.md) |
 
 ## Platforms, updates, and installation options
 
@@ -115,24 +116,6 @@ A copy that a package manager installed is updated by that package manager. `val
 **PyPI (pip, uv, pipx).** Install with `pip install valency`, `uv tool install valency`, or `pipx install valency`, or run it without installing with `uvx valency`. The wheel holds the same native binary as the installers, so no Python code runs. To update, run `pip install --upgrade valency`, `uv tool upgrade valency`, or `pipx upgrade valency`. `uvx valency@latest` fetches the newest release. Wheels exist only for the five platforms above. On any other platform, use the `curl` or PowerShell installer.
 
 **npm, Scoop, winget, and crates.io.** Not available. Use the `curl` or PowerShell installer.
-
-## Development
-
-The Rust toolchain version is pinned in `rust-toolchain.toml`. Rustup installs it automatically on the first `cargo` command.
-
-Run the local checks:
-
-```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo deny check
-```
-
-- `tests/agent_workflow.rs` tests the piped JSON workflow from author import through question discovery, initialization, dry run, and status against a local fixture Hub.
-- `contract/cli_v1.openapi.json` is vendored from Hub's CLI API contract, and `contract/VENDORED_FROM` records the source commit and SHA-256. After updating the contract, run `cargo xtask gen-wire` to regenerate `src/hub/wire.rs`.
-- `skills/valency/SKILL.md` is embedded in the binary. Tests verify that every command, flag, and JSON field named in the skill matches the CLI and contract.
-- Releases are built by [cargo-dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`. The `release.yml` host job copies `dist-manifest.json` into the GitHub release so `valency upgrade` can read it. The `build-wheels` and `publish-pypi` jobs at the end of `release.yml` turn the release archives into PyPI wheels with `scripts/wheels.py` and publish them through PyPI trusted publishing. Keep these changes when regenerating workflows with `dist generate`.
 
 ## License
 
