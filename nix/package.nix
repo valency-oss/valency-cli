@@ -46,6 +46,9 @@ rustPlatform.buildRustPackage {
   # and the sandbox has none.
   nativeCheckInputs = [ cacert ];
 
+  # Tests bind wiremock servers on 127.0.0.1, which the macOS sandbox blocks by default.
+  __darwinAllowLocalNetworking = true;
+
   meta = {
     inherit (cargoToml.package) description;
     homepage = cargoToml.package.repository;
