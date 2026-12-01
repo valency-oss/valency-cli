@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::answers::{Answers, HubPointer};
 use crate::archive::{Packed, Sha256};
 use crate::cli::CliError;
+use crate::commands::init::AnswersError;
 use crate::exit::Exit;
 use crate::hub::error::{ApiError, MatchRelationship, NoticeStatus, Question};
 use crate::hub::{
@@ -201,8 +202,7 @@ pub struct DuplicateAnswer {
     pub author_position: Option<i64>,
 }
 
-/// The longest note Hub keeps, in characters after trimming.
-const NOTE_MAX: usize = 2000;
+const NOTE_MAX_CHARS: usize = 2000;
 
 impl DuplicateAnswer {
     /// The rules that hold whatever Hub asks, checked before anything is sent.
@@ -217,8 +217,10 @@ impl DuplicateAnswer {
         if !note.is_empty() && self.answer == QuestionAnswer::NewVersion {
             return invalid("--duplicate-note goes with different-work or request-work.");
         }
-        if note.chars().count() > NOTE_MAX {
-            return invalid(&format!("--duplicate-note is over {NOTE_MAX} characters."));
+        if note.chars().count() > NOTE_MAX_CHARS {
+            return invalid(&format!(
+                "--duplicate-note is over {NOTE_MAX_CHARS} characters."
+            ));
         }
         match self.author_position {
             Some(_) if self.answer != QuestionAnswer::RequestWork => {
@@ -241,6 +243,32 @@ pub struct SubmitOptions {
     pub duplicate: Option<DuplicateAnswer>,
     /// `--pdf` or `--tex`: which file is the paper, over valency.toml's choice.
     pub paper: Option<Choice>,
+    pub version_note: Option<String>,
+}
+
+pub(crate) const VERSION_NOTE_FLAG: &str = "--version-note";
+
+pub(crate) fn with_version_note(
+    mut answers: Answers,
+    note: Option<&str>,
+) -> Result<Answers, CliError> {
+    let Some(note) = note.map(str::trim) else {
+        return Ok(answers);
+    };
+    let chars = note.chars().count();
+    let problem = if note.is_empty() {
+        "--version-note is empty. Leave it off to send valency.toml's version_notes.".to_owned()
+    } else if chars > NOTE_MAX_CHARS {
+        format!("--version-note is {chars} characters; Hub keeps at most {NOTE_MAX_CHARS}.")
+    } else {
+        answers.version_notes = Some(note.to_owned());
+        return Ok(answers);
+    };
+    Err(CliError::Answers(AnswersError::new(
+        VERSION_NOTE_FLAG.to_owned(),
+        problem,
+        false,
+    )))
 }
 
 pub async fn submit(
@@ -255,12 +283,13 @@ pub async fn submit(
         work,
         duplicate,
         paper,
+        version_note,
     } = options;
     if let Some(duplicate) = &duplicate {
         duplicate.check()?;
     }
     let toml = root.join("valency.toml");
-    let answers = valency_toml::read(&toml)?;
+    let answers = with_version_note(valency_toml::read(&toml)?, version_note.as_deref())?;
     let pointer = Pointer::from_toml(answers.hub.as_ref()).with_work(work)?;
     tokio::pin!(interrupt);
     let folder = root.to_owned();
@@ -864,8 +893,8 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                     let text = text.trim();
                     if note_needed && text.is_empty() {
                         Err("Add a line on how it differs.".to_owned())
-                    } else if text.chars().count() > NOTE_MAX {
-                        Err(format!("At most {NOTE_MAX} characters."))
+                    } else if text.chars().count() > NOTE_MAX_CHARS {
+                        Err(format!("At most {NOTE_MAX_CHARS} characters."))
                     } else {
                         Ok(())
                     }

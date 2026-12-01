@@ -2855,3 +2855,106 @@ async fn continuing_an_earlier_submission_says_a_choice_may_not_apply_to_it() {
         "{without:?}"
     );
 }
+
+fn with_notes(dir: &TempDir, notes: &str) {
+    let toml = dir.path().join("valency.toml");
+    let answers = fs::read_to_string(&toml).unwrap();
+    fs::write(&toml, format!("version_notes = \"{notes}\"\n{answers}")).unwrap();
+}
+
+async fn with_note(hub: &FakeHub, dir: &TempDir, note: &str) -> Result<Outcome, CliError> {
+    submit(
+        hub,
+        dir.path(),
+        &Script::answering([true]),
+        std::future::pending(),
+        None,
+        SubmitOptions {
+            version_note: Some(note.to_owned()),
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+fn saved_notes(hub: &FakeHub) -> Value {
+    let Call::SaveMetadata { metadata, .. } =
+        calls_named(hub, |c| matches!(c, Call::SaveMetadata { .. })).remove(0)
+    else {
+        unreachable!()
+    };
+    metadata["version_notes"].clone()
+}
+
+#[tokio::test(start_paused = true)]
+async fn version_note_flag_wins_over_valency_toml_and_leaves_the_file_as_it_is() {
+    let dir = folder(&work_pointer());
+    with_notes(&dir, "From the file.");
+    let hub = finishes(creates(FakeHub::default()))
+        .work_replies([Ok(work(Some(Sha256::from_hex(&"b".repeat(64)).unwrap())))])
+        .submission_replies(states([AwaitingUpload, ReadyToFinalize, Finalized]));
+
+    let outcome = with_note(&hub, &dir, "  Adds the 2025 floats.\n")
+        .await
+        .unwrap();
+
+    assert_eq!(outcome, finalized(FinalizedBy::ThisRun));
+    assert_eq!(saved_notes(&hub), "Adds the 2025 floats.");
+    let answers = valency_toml::read(&dir.path().join("valency.toml")).unwrap();
+    assert_eq!(answers.version_notes.as_deref(), Some("From the file."));
+}
+
+#[tokio::test(start_paused = true)]
+async fn version_note_flag_goes_with_a_first_version_too() {
+    let dir = folder("");
+    let hub = finishes(creates(FakeHub::default())).submission_replies(states([
+        AwaitingUpload,
+        ReadyToFinalize,
+        Finalized,
+    ]));
+
+    with_note(&hub, &dir, "First draft for comments.")
+        .await
+        .unwrap();
+
+    assert_eq!(hub.calls()[0], Call::Check(None));
+    assert_eq!(saved_notes(&hub), "First draft for comments.");
+}
+
+#[tokio::test]
+async fn version_note_flag_empty_or_over_hubs_limit_is_refused_before_hub_is_asked() {
+    let at_limit = "é".repeat(NOTE_MAX_CHARS);
+    assert_eq!(
+        with_version_note(answers_fixture(), Some(&at_limit))
+            .unwrap()
+            .version_notes,
+        Some(at_limit.clone())
+    );
+    for (note, problem) in [
+        (" \n\t".to_owned(), "--version-note is empty."),
+        (
+            format!("{at_limit}é"),
+            "--version-note is 2001 characters; Hub keeps at most 2000.",
+        ),
+    ] {
+        let dir = folder(&work_pointer());
+        let hub = FakeHub::default();
+
+        let err = with_note(&hub, &dir, &note).await.unwrap_err();
+
+        assert_eq!(err.code(), "answers_invalid");
+        assert_eq!(Exit::from(&err), Exit::Error);
+        let message = err.to_string();
+        assert!(
+            message
+                .starts_with("Couldn't read the answers from --version-note (answers_invalid): "),
+            "{message}"
+        );
+        assert!(message.contains(problem), "{message}");
+        assert!(hub.calls().is_empty(), "{:?}", hub.calls());
+    }
+}
+
+fn answers_fixture() -> Answers {
+    toml::from_str(include_str!("../../../tests/fixtures/answers/example.toml")).unwrap()
+}
