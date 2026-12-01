@@ -30,6 +30,10 @@ Install with the `curl` installer instead. [Installation instructions](../README
 
 PyPI is not supported yet. `pip install valency` installs a `0.0.1` placeholder with no CLI binary. Remove it (`pip uninstall valency`) and install `valency` with the `curl` or PowerShell installer.
 
+### `valency upgrade` says a package manager installed it
+
+`valency upgrade` updates only a copy that the `curl` or PowerShell installer installed. A copy that Homebrew, pip, uv, pipx, or Nix installed is updated by that package manager. Run the command in the message, for example `brew upgrade valency`. [Command reference](commands.md#valency-upgrade)
+
 ### `valency upgrade` does not move to a release candidate
 
 `valency upgrade` installs only the latest stable release and never switches to a prerelease tag. To install a specific release candidate, run that release's installer directly:

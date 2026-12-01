@@ -168,6 +168,19 @@ valency upgrade [--json]
 ```
 
 - Updates only to stable releases. Never moves to a release candidate.
+- Updates only a copy that the `curl` or PowerShell installer installed. For a copy that a package manager installed, it fails with `upgrade_unavailable` and names the command to run instead. The same command is in the JSON error's `next` field.
+
+  | Installed by | Command it names |
+  | --- | --- |
+  | Homebrew | `brew upgrade valency` |
+  | `uv tool install` | `uv tool upgrade valency` |
+  | `pipx install` | `pipx upgrade valency` |
+  | `uvx valency` | `uvx valency@latest` |
+  | `uv pip install` | `uv pip install --upgrade valency` |
+  | `pip install` | `python -m pip install --upgrade valency` |
+  | Nix | `nix profile upgrade valency-cli`, or an update to the flake or Home Manager configuration that installs it |
+
+  A package-manager copy never runs the daily update check or offers an update after Hub refuses an old version. The package manager decides when to update.
 - On Windows, leaves the previous binary beside the new one as `valency.exe.old`.
 - With `--json`, prints `{"current": "0.1.0", "latest": "0.2.0", "updated": true}`.
 - Exits `1` on `upgrade_unavailable`, `no_stable_release`, `update_check_failed`, or `update_failed`. Never exits `75`.
