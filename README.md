@@ -98,7 +98,7 @@ cd path/to/your-paper
 valency init
 ```
 
-`init` checks your answers with Hub and saves them in `valency.toml`. Your PDF stays beside it. With a single top-level PDF and no LaTeX sources, Valency picks that PDF automatically, so the TOML can omit its filename.
+`init` checks your answers with Hub and saves them in `valency.toml`. Your PDF stays beside it. When the folder has no `.tex` files and `paper.pdf` is its only PDF, Valency picks that PDF automatically, so the TOML can omit its filename.
 
 ```text
 your-paper/
@@ -122,7 +122,7 @@ By default, `submit` packs the folder and respects `.gitignore` and `.hubignore`
 valency submit
 ```
 
-If a run stops partway through, repeat `valency submit` in the same folder to resume. To see where the paper stands, run `valency status`.
+If a run stops partway through, repeat the same command in the same folder to resume. Include `--pdf` again if you used it. To see where the paper stands, run `valency status`.
 
 ## Automation and CI
 
