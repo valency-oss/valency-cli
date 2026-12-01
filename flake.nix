@@ -1,5 +1,5 @@
 {
-  description = "Optional Nix development shell for the Valency CLI";
+  description = "Valency CLI: package and optional development shell";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -63,6 +63,38 @@
       };
     in
     {
+      packages = forAll (
+        pkgs:
+        let
+          t = toolsFor pkgs;
+          valency = pkgs.callPackage ./nix/package.nix {
+            # Build with the dev shell's toolchain, not nixpkgs' rustc.
+            rustPlatform = pkgs.makeRustPlatform {
+              cargo = t.rust;
+              rustc = t.rust;
+            };
+          };
+        in
+        {
+          inherit valency;
+          default = valency;
+        }
+      );
+
+      apps = forAll (
+        pkgs:
+        let
+          valency = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        in
+        {
+          default = {
+            type = "app";
+            program = lib.getExe valency;
+            meta.description = valency.meta.description;
+          };
+        }
+      );
+
       devShells = forAll (
         pkgs:
         let
@@ -71,6 +103,9 @@
         {
           default = pkgs.mkShell {
             name = "valency-cli";
+            # No inputsFrom: the package's aws-lc and pkg-config would make
+            # aws-lc-sys link nixpkgs' AWS-LC here, while release builds compile
+            # it from source. Tests in this shell should match the release.
             packages = [
               t.rust
               t.skills-ref
@@ -108,6 +143,8 @@
             else
               throw ("pin drift: " + lib.concatMapStringsSep "; " (a: a.msg) failed);
           devShell = self.devShells.${pkgs.stdenv.hostPlatform.system}.default;
+          # Builds the package and runs the test suite in the sandbox.
+          package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
         }
       );
 
