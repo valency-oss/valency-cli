@@ -111,6 +111,6 @@
         }
       );
 
-      formatter = forAll (pkgs: pkgs.nixfmt);
+      formatter = forAll (pkgs: pkgs.nixfmt-tree);
     };
 }
