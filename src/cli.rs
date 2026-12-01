@@ -167,8 +167,9 @@ fn status_help() -> String {
     with_rate_limit_exit(
         "Writes nothing. Reads valency.toml's [hub] table, or the paper --work names, and asks Hub\n\
          where it stands, with GETs only. Exits 0 whenever Hub answers, whatever the state. With\n\
-         no [hub] table it needs neither Hub nor a token: the paper isn't submitted yet. A [hub]\n\
-         pointer Hub doesn't have exits 1 (hub_pointer_not_found). A DIR that isn't a folder\n\
+         no [hub] table it checks the folder offline, names the manuscript when it can, and\n\
+         suggests valency init or valency submit --dry-run. A [hub] pointer Hub doesn't have\n\
+         exits 1 (hub_pointer_not_found). A DIR that isn't a folder\n\
          exits 2 (dir_invalid).\n\n\
          With --json, prints {\"status\", \"message\", \"submission_id\", \"review_url\", \"work_id\",\n\
          \"title\"}, with null for what doesn't apply. status is not_submitted, waiting_for_upload,\n\
@@ -1034,11 +1035,16 @@ async fn command(mut cli: Cli) -> Exit {
         }
         Command::Upgrade => commands::upgrade::upgrade(cli.json).await,
         Command::Authors { command } => commands::author_tools::run(command, cli.json).await,
-        Command::Status { work, .. } => {
+        Command::Status { work, dir } => {
             let work = work.map(WorkId);
-            let status =
-                commands::submit::status::status(Hub::from_env, Path::new("."), cli.json, work)
-                    .await;
+            let status = commands::submit::status::status(
+                Hub::from_env,
+                Path::new("."),
+                cli.json,
+                work,
+                dir.as_deref(),
+            )
+            .await;
             match status {
                 Ok(exit) => return exit,
                 Err(err) => Err(err),

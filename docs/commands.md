@@ -132,6 +132,7 @@ valency status [OPTIONS] [DIR]
 ### Behavior and JSON output
 
 - If `valency.toml` has no `[hub]` table and `--work` is not passed, `valency status` reports `not_submitted` offline without needing a token.
+- Before upload, it names the local manuscript and suggests `valency submit --dry-run` when the answers are saved. In a fresh folder it suggests `valency init`. If several files could be the paper, `init` lets you choose one.
 - Exits `0` whenever Hub responds. Exits `1` (`hub_pointer_not_found`) if Hub does not recognize the `[hub]` pointer.
 - With `--json`, prints `{"status", "message", "submission_id", "review_url", "work_id", "title"}` with `null` for fields that do not apply.
 - Possible `status` values: `not_submitted`, `waiting_for_upload`, `processing`, `in_review`, `waiting_for_approval`, `failed`, `on_hub`, `removed`, `unknown`.

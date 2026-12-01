@@ -9,7 +9,7 @@ use crate::answers::{Answers, HubPointer};
 use crate::archive::{self, Limits};
 use crate::authors_book::AuthorsBook;
 use crate::cli::CliError;
-use crate::commands::{authors, skill};
+use crate::commands::{authors, dir_arg, shell_arg, skill};
 use crate::hub::{HubApi, WhoAmI, WorkId};
 use crate::output::outln;
 use crate::paper::{self, Choice, Reading, Survey};
@@ -289,9 +289,7 @@ pub async fn init(
         offer_skill(ui, root, book, install);
     }
     // Last, so the next step doesn't scroll away above the skill offer.
-    let dir_arg = dir
-        .map(|dir| format!(" {}", shell_arg(dir.display().to_string())))
-        .unwrap_or_default();
+    let dir_arg = dir_arg(dir.as_deref());
     if let Some(reading) = manuscript.filter(|_| !json) {
         let linked = answers.hub.as_ref().and_then(linked_hint);
         show_next_steps(ui, &reading, &destination, &dir_arg, linked);
@@ -473,27 +471,6 @@ fn save_interview(ui: &impl Ui, root: &Path, answers: &Answers, dir: Option<&Pat
             }
         }
     }
-}
-
-/// Render a literal path for the documented shells (sh and PowerShell).
-fn shell_arg(path: String) -> String {
-    let path = if path.starts_with('-') {
-        format!("./{path}")
-    } else {
-        path
-    };
-    if path
-        .chars()
-        .all(|c| c.is_alphanumeric() || "-_./: ".contains(c) || (cfg!(windows) && c == '\\'))
-    {
-        return if path.contains(' ') {
-            format!("\"{path}\"")
-        } else {
-            path
-        };
-    }
-    let apostrophe = if cfg!(windows) { "''" } else { r"'\''" };
-    format!("'{}'", path.replace('\'', apostrophe))
 }
 
 /// On Windows, `Path::join` puts `\` after a `works/ice-trends` the user typed.
