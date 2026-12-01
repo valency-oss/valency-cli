@@ -44,6 +44,16 @@ pub fn read(path: &Path) -> Result<Answers, FileError> {
     parse(path)
 }
 
+/// An interactive interview can replace incomplete answers and still keep the paper selection.
+pub fn read_paper(path: &Path) -> Result<(Option<String>, Option<String>), FileError> {
+    #[derive(serde::Deserialize)]
+    struct OnlyPaper {
+        pdf: Option<String>,
+        tex: Option<String>,
+    }
+    parse::<OnlyPaper>(path).map(|file| (file.pdf, file.tex))
+}
+
 pub fn read_hub(path: &Path) -> Result<Option<HubPointer>, FileError> {
     #[derive(serde::Deserialize)]
     struct OnlyHub {
