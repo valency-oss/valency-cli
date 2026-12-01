@@ -643,8 +643,8 @@ async fn version_note_flag_is_checked_in_place_of_valency_toml_and_nothing_is_wr
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(
         stderr.contains(
-            "The version notes are --version-note's, in place of valency.toml's version_notes, \
-             which stays as it is."
+            "If submit sends the answers, their version notes are --version-note's, in place of \
+             valency.toml's version_notes, which stays as it is."
         ),
         "{stderr}"
     );

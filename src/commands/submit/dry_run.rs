@@ -19,8 +19,8 @@ const NOT_SENT: &str = "This run sends no files, so how Hub reads them applies o
 pub const LIMIT: &str = "Hub reads the paper only after the upload, so a dry run can't tell \
                          whether Hub will find a duplicate or fail to parse it.";
 
-const VERSION_NOTE: &str = "The version notes are --version-note's, in place of valency.toml's \
-                            version_notes, which stays as it is.";
+const VERSION_NOTE: &str = "If submit sends the answers, their version notes are --version-note's, \
+                            in place of valency.toml's version_notes, which stays as it is.";
 
 /// What `submit` would do next, read from Hub as a fresh run would.
 #[derive(Debug, Clone, PartialEq, Eq)]
