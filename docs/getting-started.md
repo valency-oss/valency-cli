@@ -10,11 +10,11 @@ In this tutorial, you install `valency`, configure a Hub access token, answer th
 
 ## 1. Install `valency`
 
-Follow the [installation instructions for your platform](../README.md#install), then open a new terminal and run `valency --version`.
+Follow the [installation instructions for your platform](../README.md#install), then open a new terminal and run `valency --version`. To test a release candidate, follow [Testing a release candidate](../README.md#testing-a-release-candidate) for steps 1 and 2.
 
 ## 2. Connect your shell to Hub
 
-Follow [Connect to staging](../README.md#connect-to-staging) to create a token with **Submit papers** permission and set `VALENCY_HUB_URL` and `VALENCY_TOKEN`. Continue in that terminal.
+Follow [Connect to Hub](../README.md#connect-to-hub) to create a token with **Submit papers** permission and save it as `VALENCY_TOKEN`. Continue in a new terminal.
 
 ## 3. Initialize your paper folder
 

@@ -10,9 +10,45 @@
 
 Submit a PDF or LaTeX project to Valency Hub from the folder where you write. The CLI prepares a **private draft** and gives you a link to review it. You decide when to publish in the browser.
 
-**Testing the release candidate?** Use staging for terminal submissions. For a paper you want to publish on the public Hub today, use the browser submission form. [Submit on the public Hub](https://hub.valency.io/submit)
-
 ## Install
+
+**macOS and Linux**
+
+```sh
+curl -fsSL https://hub.valency.io/install.sh | sh
+```
+
+**Windows PowerShell**
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://hub.valency.io/install.ps1 | iex"
+```
+
+Open a new terminal and run `valency --version`. To install a specific version, use the installer attached to that release. [All releases](https://github.com/valency-oss/valency-cli/releases)
+
+## Connect to Hub
+
+In Valency Hub, open **Settings > Access tokens**, choose **Create token**, and leave **Valency CLI → Submit papers** enabled. Copy the token. [Open Valency Hub](https://hub.valency.io)
+
+Save the token as `VALENCY_TOKEN`, then open a new terminal. Never commit the token to a repository.
+
+**macOS and Linux:** add this line to `~/.zshrc` or `~/.bashrc`.
+
+```sh
+export VALENCY_TOKEN="<token>"
+```
+
+**Windows PowerShell:** save the token for your user.
+
+```powershell
+[Environment]::SetEnvironmentVariable("VALENCY_TOKEN", "<token>", "User")
+```
+
+## Testing a release candidate
+
+Until v0.1.0 ships, follow this section in place of [Install](#install) and [Connect to Hub](#connect-to-hub). The `hub.valency.io` installers work from v0.1.0. Use staging for terminal submissions. For a paper you want to publish on the public Hub today, use the browser submission form. [Submit on the public Hub](https://hub.valency.io/submit)
+
+### Install a release candidate
 
 Use the installers for **v0.1.0-rc.4** below, or choose a different version from GitHub. [All releases](https://github.com/valency-oss/valency-cli/releases)
 
@@ -25,12 +61,12 @@ curl -fsSL https://github.com/valency-oss/valency-cli/releases/download/v0.1.0-r
 **Windows PowerShell**
 
 ```powershell
-powershell -ExecutionPolicy Bypass -c "irm https://github.com/valency-oss/valency-cli/releases/download/v0.1.0-rc.4/valency-installer.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://github.com/valency-oss/valency-cli/releases/download/v0.1.0-rc.4/valency-installer.ps1 | iex"
 ```
 
-Open a new terminal and run `valency --version`. You should see `valency 0.1.0-rc.4`. To change release candidates, use the new release’s installer. `valency upgrade` follows stable releases.
+Open a new terminal and run `valency --version`. You should see `valency 0.1.0-rc.4`. To change release candidates, use the new release’s installer. `valency upgrade` follows stable releases, so it offers v0.1.0 when that ships.
 
-## Connect to staging
+### Connect to staging
 
 Sign in to staging, choose **Create token**, and leave **Valency CLI → Submit papers** enabled. Copy the token. [Open staging access tokens](https://hub.staging.valency.io/account/settings#access-tokens)
 
@@ -51,7 +87,7 @@ $env:VALENCY_HUB_URL = 'https://hub.staging.valency.io'
 $env:VALENCY_TOKEN = [System.Net.NetworkCredential]::new('', (Read-Host 'Staging token' -AsSecureString)).Password
 ```
 
-If `init` reports `not_found`, check `VALENCY_HUB_URL` in that terminal. An unset address selects production. Staging needs both the staging address and a token issued by staging. [Troubleshooting](docs/troubleshooting.md)
+If `init` reports `not_found`, check `VALENCY_HUB_URL` in that terminal. An unset address selects production. Staging needs both the staging address and a token issued by staging. [Troubleshooting](docs/troubleshooting.md#init-reports-not_found-while-you-test-a-release-candidate)
 
 ## Prepare your first draft
 
@@ -101,9 +137,13 @@ If a run stops partway through, repeat `valency submit` in the same folder to re
 | Edit the byline, choose the main file, or exclude files | [`valency.toml` and packing](docs/valency-toml.md) |
 | Resolve a token, upload, or installation error | [Troubleshooting](docs/troubleshooting.md) |
 
-## Platforms and installation options
+## Platforms, updates, and installation options
 
-Native binaries are available for Apple Silicon and Intel Macs, ARM64 and x86-64 Linux, and x86-64 Windows. The installer adds `~/.local/bin` (Windows uses `%USERPROFILE%\.local\bin`) to your `PATH` by default. Set `VALENCY_INSTALL_DIR` to choose another folder, or `VALENCY_NO_MODIFY_PATH=1` to manage `PATH` yourself.
+- **Platforms.** Native binaries are available for Apple Silicon and Intel Macs, ARM64 and x86-64 Linux, and x86-64 Windows. No Python or Node runtime is needed.
+- **Install folder.** The installer adds `~/.local/bin` (Windows uses `%USERPROFILE%\.local\bin`) to your `PATH` by default. Set `VALENCY_INSTALL_DIR` to choose another folder, or `VALENCY_NO_MODIFY_PATH=1` to manage `PATH` yourself.
+- **Updates.** Run `valency upgrade` to install the latest stable release. At a terminal, `valency` also checks once a day and asks `Update now? [Y/n/s]`. Set `VALENCY_NO_UPDATE_CHECK=1` to turn the check off.
+- **Package managers.** PyPI, npm, and Homebrew are not supported yet. `pip install valency` installs only an empty `0.0.1` placeholder.
+- **macOS signing.** macOS binaries are ad-hoc signed and not notarized. The `curl` installer works. macOS Gatekeeper blocks archives that you download in a browser. [Troubleshooting](docs/troubleshooting.md#macos-gatekeeper-blocks-a-downloaded-archive)
 
 Release archives from `v0.1.0-rc.3` onward include GitHub artifact attestations. To verify a downloaded Apple Silicon archive, run this command.
 
