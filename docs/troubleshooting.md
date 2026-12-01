@@ -2,13 +2,9 @@
 
 ## Token and account errors
 
-### `init` reports `not_found` while you test a release candidate
-
-This applies only to release candidates such as `v0.1.0-rc.4`. Before v0.1.0, the public Hub does not accept terminal submissions. The CLI defaults to the public Hub. In the shell running `valency`, set `VALENCY_HUB_URL` to `https://hub.staging.valency.io` and use a token issued by that Hub. [Staging setup](../README.md#connect-to-staging)
-
 ### `VALENCY_TOKEN` is missing or rejected (`cli_token_invalid`)
 
-Follow [Connect to Hub](../README.md#connect-to-hub) to set a token with **Submit papers** permission. For a release candidate on staging, follow [Connect to staging](../README.md#connect-to-staging) instead. In the same terminal, run `valency init --questions` to check that the CLI can reach Hub.
+Follow [Connect to Hub](../README.md#connect-to-hub) to set a token with **Submit papers** permission. In the same terminal, run `valency init --questions` to check that the CLI can reach Hub.
 
 ### `VALENCY_TOKEN` can't submit papers (`token_permission`)
 
@@ -23,10 +19,6 @@ If Hub refuses your submission because your account has no profile name, add you
 Hub requires an email address for every co-author in `[[authors]]`. Add `email = "..."` to each co-author entry in `valency.toml` (or in your `--answers` JSON file) and rerun `valency init` or `valency submit`.
 
 ## Installation and upgrades
-
-### The Hub installer returns 404 before v0.1.0
-
-The `hub.valency.io` installers fetch the latest stable GitHub release. Until v0.1.0 ships, only release candidates exist, so these links return 404. Use the installer attached to the release candidate you want. [Install a release candidate](../README.md#install-a-release-candidate)
 
 ### macOS Gatekeeper blocks a downloaded archive
 

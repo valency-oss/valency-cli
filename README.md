@@ -44,69 +44,6 @@ export VALENCY_TOKEN="<token>"
 [Environment]::SetEnvironmentVariable("VALENCY_TOKEN", "<token>", "User")
 ```
 
-## Testing a release candidate
-
-Until v0.1.0 ships, follow this section in place of [Install](#install) and [Connect to Hub](#connect-to-hub). The `hub.valency.io` installers work from v0.1.0. Use staging for terminal submissions. For a paper you want to publish on the public Hub today, use the browser submission form. [Submit on the public Hub](https://hub.valency.io/submit)
-
-### Install a release candidate
-
-Use the installers for **v0.1.0-rc.4** below, or choose a different version from GitHub. [All releases](https://github.com/valency-oss/valency-cli/releases)
-
-**macOS and Linux**
-
-```sh
-curl -fsSL https://github.com/valency-oss/valency-cli/releases/download/v0.1.0-rc.4/valency-installer.sh | sh
-```
-
-**Windows PowerShell**
-
-```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://github.com/valency-oss/valency-cli/releases/download/v0.1.0-rc.4/valency-installer.ps1 | iex"
-```
-
-**While the repository is private,** these installers can't download the binary. If you have access to the repository, sign in with the [GitHub CLI](https://cli.github.com) and install the archive by hand. On an Apple Silicon Mac, run these commands. For another platform, use the archive name from the release.
-
-```sh
-gh release download v0.1.0-rc.4 -R valency-oss/valency-cli -p 'valency-aarch64-apple-darwin.tar.xz'
-tar -xf valency-aarch64-apple-darwin.tar.xz
-mkdir -p ~/.local/bin
-mv valency-aarch64-apple-darwin/valency ~/.local/bin/
-```
-
-On Windows, run these commands in PowerShell.
-
-```powershell
-gh release download v0.1.0-rc.4 -R valency-oss/valency-cli -p 'valency-x86_64-pc-windows-msvc.zip'
-Expand-Archive valency-x86_64-pc-windows-msvc.zip -DestinationPath "$env:USERPROFILE\.local\bin" -Force
-```
-
-If `~/.local/bin` (on Windows, `%USERPROFILE%\.local\bin`) is not on your `PATH`, add it.
-
-Open a new terminal and run `valency --version`. You should see `valency 0.1.0-rc.4`. To change release candidates, use the new release’s installer. `valency upgrade` follows stable releases, so it offers v0.1.0 when that ships.
-
-### Connect to staging
-
-Sign in to staging, choose **Create token**, and leave **Valency CLI → Submit papers** enabled. Copy the token. [Open staging access tokens](https://hub.staging.valency.io/account/settings#access-tokens)
-
-In the terminal where you’ll run Valency, set the Hub address and paste your token at the hidden prompt. These settings last for this shell session.
-
-**macOS and Linux (zsh or bash)**
-
-```sh
-export VALENCY_HUB_URL=https://hub.staging.valency.io
-printf 'Staging token (input hidden): '
-read -rs VALENCY_TOKEN && export VALENCY_TOKEN && printf '\n'
-```
-
-**Windows PowerShell**
-
-```powershell
-$env:VALENCY_HUB_URL = 'https://hub.staging.valency.io'
-$env:VALENCY_TOKEN = [System.Net.NetworkCredential]::new('', (Read-Host 'Staging token' -AsSecureString)).Password
-```
-
-If `init` reports `not_found`, check `VALENCY_HUB_URL` in that terminal. An unset address selects production. Staging needs both the staging address and a token issued by staging. [Troubleshooting](docs/troubleshooting.md#init-reports-not_found-while-you-test-a-release-candidate)
-
 ## Prepare your first draft
 
 **1. Start in the paper’s folder.** For a PDF, a folder containing just `paper.pdf` is enough.
@@ -163,7 +100,7 @@ If a run stops partway through, repeat the same command in the same folder to re
 - **Package managers.** PyPI, npm, and Homebrew are not supported yet. `pip install valency` installs only an empty `0.0.1` placeholder.
 - **macOS signing.** macOS binaries are ad-hoc signed and not notarized. The `curl` installer works. macOS Gatekeeper blocks archives that you download in a browser. [Troubleshooting](docs/troubleshooting.md#macos-gatekeeper-blocks-a-downloaded-archive)
 
-Release archives from `v0.1.0-rc.3` onward include GitHub artifact attestations. To verify a downloaded Apple Silicon archive, run this command.
+Release archives include GitHub artifact attestations. To verify a downloaded Apple Silicon archive, run this command.
 
 ```sh
 gh attestation verify valency-aarch64-apple-darwin.tar.xz --repo valency-oss/valency-cli

@@ -10,7 +10,7 @@ In this tutorial, you install `valency`, configure a Hub access token, answer th
 
 ## 1. Install `valency`
 
-Follow the [installation instructions for your platform](../README.md#install), then open a new terminal and run `valency --version`. To test a release candidate, follow [Testing a release candidate](../README.md#testing-a-release-candidate) for steps 1 and 2.
+Follow the [installation instructions for your platform](../README.md#install), then open a new terminal and run `valency --version`.
 
 ## 2. Connect your shell to Hub
 
