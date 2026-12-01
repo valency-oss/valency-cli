@@ -455,7 +455,7 @@ async fn upgrade_with_no_stable_release_says_so_and_is_not_retried() {
 }
 
 /// Puts a copy of valency where `exe` names, and a dist-info written by `installer` in
-/// `site_packages` when given, as a wheel install leaves them.
+/// `site_packages` when given, whose RECORD lists the copy as a wheel install leaves it.
 fn installed_at(exe: &Path, site_packages: Option<(&Path, &str)>) {
     fs::create_dir_all(exe.parent().unwrap()).unwrap();
     fs::write(exe, "").unwrap();
@@ -463,7 +463,16 @@ fn installed_at(exe: &Path, site_packages: Option<(&Path, &str)>) {
         let dist_info = site_packages.join("valency-0.1.0.dist-info");
         fs::create_dir_all(&dist_info).unwrap();
         fs::write(dist_info.join("INSTALLER"), installer).unwrap();
+        let name = exe.file_name().unwrap().to_str().unwrap();
+        let record =
+            format!("valency-0.1.0.dist-info/INSTALLER,,\n../../../bin/{name},sha256=x,0\n");
+        fs::write(dist_info.join("RECORD"), record).unwrap();
     }
+}
+
+/// The file pipx or uv tool leaves at the root of the environment it made.
+fn marked_by(exe: &Path, marker: &str) {
+    fs::write(exe.parent().unwrap().parent().unwrap().join(marker), "").unwrap();
 }
 
 #[test]
@@ -542,6 +551,31 @@ fn each_package_managers_layout_names_it() {
             Some((root.join("conda/lib/python3.12/site-packages"), "")),
             Some(Manager::Pip),
         ),
+        // The marker files decide, not the folder names.
+        (
+            root.join("managed/valency/bin/valency"),
+            Some((
+                root.join("managed/valency/lib/python3.12/site-packages"),
+                "uv",
+            )),
+            Some(Manager::UvTool),
+        ),
+        (
+            root.join("pipx-elsewhere/valency/bin/valency"),
+            Some((
+                root.join("pipx-elsewhere/valency/lib/python3.12/site-packages"),
+                "uv",
+            )),
+            Some(Manager::Pipx),
+        ),
+        (
+            root.join("tools/valency/bin/valency"),
+            Some((
+                root.join("tools/valency/lib/python3.12/site-packages"),
+                "uv",
+            )),
+            Some(Manager::UvPip),
+        ),
         (home.join(".local/bin/valency"), None, None),
         (root.join("Cellar/other/bin/valency"), None, None),
     ];
@@ -550,6 +584,11 @@ fn each_package_managers_layout_names_it() {
             &exe,
             site_packages.as_ref().map(|(dir, by)| (dir.as_path(), *by)),
         );
+        match manager {
+            Some(Manager::Pipx) => marked_by(&exe, "pipx_metadata.json"),
+            Some(Manager::UvTool) => marked_by(&exe, "uv-receipt.toml"),
+            _ => {}
+        }
         assert_eq!(Manager::of(&exe), manager, "{}", exe.display());
     }
     assert_eq!(
@@ -605,4 +644,22 @@ fn a_receipt_for_this_copy_wins_over_a_package_managers_layout() {
     fs::write(&receipt, body.to_string()).unwrap();
     assert_eq!(Manager::of(&exe), Some(Manager::Homebrew));
     assert!(Updater::new(&receipt, exe).is_ok());
+}
+
+#[test]
+fn a_dist_info_that_does_not_list_this_copy_is_not_its_installer() {
+    let dir = TempDir::new().unwrap();
+    let exe = dir.path().join("venv/bin/valency");
+    installed_at(&exe, None);
+    let dist_info = dir
+        .path()
+        .join("venv/lib/python3.12/site-packages/valency-0.0.1.dist-info");
+    fs::create_dir_all(&dist_info).unwrap();
+    fs::write(dist_info.join("INSTALLER"), "pip\n").unwrap();
+    fs::write(
+        dist_info.join("RECORD"),
+        "valency-0.0.1.dist-info/METADATA,sha256=x,1\nvalency/__init__.py,sha256=x,0\n",
+    )
+    .unwrap();
+    assert_eq!(Manager::of(&exe), None);
 }
