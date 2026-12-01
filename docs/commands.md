@@ -173,6 +173,7 @@ valency upgrade [--json]
   | Homebrew | `brew upgrade valency` |
   | `uv tool install` | `uv tool upgrade valency` |
   | `pipx install` | `pipx upgrade valency` |
+  | `uvx valency` | `uvx valency@latest` |
   | `uv pip install` | `uv pip install --upgrade valency` |
   | `pip install` | `python -m pip install --upgrade valency` |
   | Nix | `nix profile upgrade valency`, or an update to the flake or Home Manager configuration that installs it |

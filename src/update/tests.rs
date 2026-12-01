@@ -520,6 +520,14 @@ fn each_package_managers_layout_names_it() {
             Some(Manager::UvPip),
         ),
         (
+            home.join(".cache/uv/archive-v0/302MfVsiU41ciUr6/bin/valency"),
+            Some((
+                home.join(".cache/uv/archive-v0/302MfVsiU41ciUr6/lib/python3.13/site-packages"),
+                "uv",
+            )),
+            Some(Manager::Uvx),
+        ),
+        (
             root.join("venv/bin/valency"),
             Some((root.join("venv/lib/python3.12/site-packages"), "pip\n")),
             Some(Manager::Pip),
