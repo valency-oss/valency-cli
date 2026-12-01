@@ -145,6 +145,12 @@ pub struct WhoAmI {
     pub hub_origin: String,
 }
 
+/// The browser origin advertised by Hub, which can differ from the CLI API host.
+pub fn browser_origin(raw: &str) -> Option<String> {
+    let url = url::Url::parse(raw).ok()?;
+    matches!(url.scheme(), "https" | "http").then(|| url.origin().ascii_serialization())
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct User {
     pub id: String,

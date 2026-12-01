@@ -222,3 +222,67 @@ fn status_without_a_hub_table_needs_no_token() {
     assert_eq!(body["status"], "not_submitted");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn local_status_names_the_paper_and_gives_one_command_for_the_same_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let paper = dir.path().join("My paper");
+    std::fs::create_dir(&paper).unwrap();
+    std::fs::write(paper.join("draft.pdf"), "%PDF").unwrap();
+    let status = || {
+        let out = valency()
+            .current_dir(dir.path())
+            .args(["status", "My paper", "--json"])
+            .assert()
+            .success();
+        let body: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+        assert_eq!(body["status"], "not_submitted");
+        let message = body["message"].as_str().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out.get_output().stderr).trim_end(),
+            message
+        );
+        message.to_owned()
+    };
+    let init = "valency init \"My paper\"";
+    let preview = "valency submit --dry-run \"My paper\"";
+    let fresh = status();
+    assert!(
+        fresh.contains("Manuscript   draft.pdf") && fresh.ends_with(init),
+        "{fresh}"
+    );
+
+    let toml = paper.join("valency.toml");
+    std::fs::write(&toml, "schema_version = 1\nauthors = []\n").unwrap();
+    assert!(status().ends_with(init));
+    let fixture = include_str!("fixtures/answers/example.toml")
+        .split("[hub]")
+        .next()
+        .unwrap();
+    std::fs::write(&toml, fixture).unwrap();
+    let ready = status();
+    assert!(
+        ready.contains("Manuscript   draft.pdf\nAnswers      Saved in valency.toml")
+            && ready.ends_with(preview),
+        "{ready}"
+    );
+
+    std::fs::write(
+        paper.join("main.tex"),
+        r"\documentclass{article}\begin{document}",
+    )
+    .unwrap();
+    let ambiguous = status();
+    assert!(
+        ambiguous.contains("Multiple possible manuscripts") && ambiguous.ends_with(init),
+        "{ambiguous}"
+    );
+    std::fs::write(&toml, format!("pdf = \"draft.pdf\"\n{fixture}")).unwrap();
+    assert_eq!(status(), ready);
+    std::fs::remove_file(paper.join("draft.pdf")).unwrap();
+    let missing = status();
+    assert!(
+        missing.contains("draft.pdf") && missing.ends_with(init),
+        "{missing}"
+    );
+}

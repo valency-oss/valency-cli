@@ -12,19 +12,27 @@ use crate::hub::{
 };
 use crate::next;
 use crate::output::{errln, outln};
-use crate::valency_toml;
+use crate::paper::{self, Reading, Survey};
+use crate::valency_toml::{self, FileError};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Status {
-    NotSubmitted,
+    NotSubmitted(String),
     WaitingForUpload(Draft),
     Processing(Draft),
     InReview(Draft),
     WaitingForApproval(Draft),
     Failed(Draft, Option<Failure>),
     Unknown(Draft),
-    OnHub { work: WorkId, title: String },
-    Removed { work: WorkId, title: String },
+    OnHub {
+        work: WorkId,
+        title: String,
+        manage_url: Option<String>,
+    },
+    Removed {
+        work: WorkId,
+        title: String,
+    },
 }
 
 /// A submission on Hub, and the paper it is a version of when Hub or `[hub]` names one.
@@ -54,7 +62,7 @@ impl Status {
 
     pub fn code(&self) -> &'static str {
         match self {
-            Status::NotSubmitted => "not_submitted",
+            Status::NotSubmitted(_) => "not_submitted",
             Status::WaitingForUpload(_) => "waiting_for_upload",
             Status::Processing(_) => "processing",
             Status::InReview(_) => "in_review",
@@ -69,7 +77,7 @@ impl Status {
     pub fn message(&self) -> String {
         let at = |d: &Draft| (short(d.submission.0), d.review_url.clone());
         match self {
-            Status::NotSubmitted => "Not submitted yet: valency.toml has no [hub] table.".into(),
+            Status::NotSubmitted(message) => message.clone(),
             Status::WaitingForUpload(d) => {
                 let (s, url) = at(d);
                 format!(
@@ -107,11 +115,19 @@ impl Status {
                      know. See it on Hub: {url}"
                 )
             }
-            Status::OnHub { work, title } => format!(
-                "\"{title}\" ({work}) is on Hub, with no new version in progress. Its latest \
-                 version is finalized and waiting for approval, or published; Hub's CLI API \
-                 doesn't say which, so see it on Hub."
-            ),
+            Status::OnHub {
+                work,
+                title,
+                manage_url,
+            } => {
+                let mut message = format!(
+                    "\"{title}\" ({work}) is on Hub. Open the paper on Hub to check its publication status."
+                );
+                if let Some(url) = manage_url {
+                    message.push_str(&format!("\n{url}"));
+                }
+                message
+            }
             Status::Removed { work, title } => {
                 format!("\"{title}\" ({work}) was removed from Hub.")
             }
@@ -126,23 +142,30 @@ impl Status {
             | Status::WaitingForApproval(d)
             | Status::Failed(d, _)
             | Status::Unknown(d) => Some(d),
-            Status::NotSubmitted | Status::OnHub { .. } | Status::Removed { .. } => None,
+            Status::NotSubmitted(_) | Status::OnHub { .. } | Status::Removed { .. } => None,
         }
     }
 
     pub fn json(&self) -> Value {
         let draft = self.draft();
-        let (work, title) = match self {
-            Status::OnHub { work, title } | Status::Removed { work, title } => {
-                (Some(*work), Some(title.as_str()))
-            }
-            _ => (draft.and_then(|d| d.work), None),
+        let (work, title, review_url) = match self {
+            Status::OnHub {
+                work,
+                title,
+                manage_url,
+            } => (Some(*work), Some(title.as_str()), manage_url.as_deref()),
+            Status::Removed { work, title } => (Some(*work), Some(title.as_str()), None),
+            _ => (
+                draft.and_then(|d| d.work),
+                None,
+                draft.map(|d| d.review_url.as_str()),
+            ),
         };
         let mut out = json!({
             "status": self.code(),
             "message": self.message(),
             "submission_id": draft.map(|d| d.submission.to_string()),
-            "review_url": draft.map(|d| d.review_url.as_str()),
+            "review_url": review_url,
             "work_id": work.map(|w| w.to_string()),
             "title": title,
         });
@@ -189,6 +212,64 @@ fn pointer(root: &Path, work: Option<WorkId>) -> Result<Pointer, CliError> {
     }
 }
 
+/// Before an upload, the next command depends entirely on the files in this folder.
+fn before_upload(root: &Path, dir: Option<&Path>) -> Result<Status, CliError> {
+    let path = root.join("valency.toml");
+    let (pdf, tex, prepared) = match valency_toml::read(&path) {
+        Ok(answers) => (answers.pdf, answers.tex, true),
+        Err(FileError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+            (None, None, false)
+        }
+        // An author draft or partially filled answers may already name the paper.
+        Err(FileError::Parse { .. }) => {
+            let (pdf, tex) = valency_toml::read_paper(&path)?;
+            (pdf, tex, false)
+        }
+        Err(err) => return Err(err.into()),
+    };
+    let dir_arg = crate::commands::dir_arg(dir);
+    let init = |message: &str| Status::NotSubmitted(format!("{message}\n  valency init{dir_arg}"));
+    let listing = paper::list_uncapped(root)?;
+    let reading = match paper::saved_choice(root, &listing, pdf.as_deref(), tex.as_deref()) {
+        Ok(Some(choice)) => choice.reading(),
+        Ok(None) => {
+            let survey = Survey::of(root, &listing)?;
+            if survey.ambiguous() {
+                return Ok(init(
+                    "Multiple possible manuscripts in this folder.\n\nChoose the paper to submit:",
+                ));
+            }
+            survey.reading()
+        }
+        Err(err) => {
+            return Ok(init(&format!(
+                "{err}\n\nCheck the saved manuscript choice:"
+            )));
+        }
+    };
+    let name = match reading {
+        Reading::Pdf(name) | Reading::Latex(name) => name,
+        Reading::NoRoot => {
+            return Ok(init(
+                "Couldn't identify a LaTeX main file.\n\nCheck the source files, then run:",
+            ));
+        }
+        Reading::Undetermined => {
+            return Ok(init(
+                "Couldn't identify a manuscript.\n\nAdd a PDF or LaTeX main file, then run:",
+            ));
+        }
+    };
+    let manuscript = format!("Manuscript   {name}");
+    if prepared {
+        Ok(Status::NotSubmitted(format!(
+            "{manuscript}\nAnswers      Saved in valency.toml\n\nCheck which files will be uploaded:\n  valency submit --dry-run{dir_arg}"
+        )))
+    } else {
+        Ok(init(&format!("{manuscript}\n\nSet up this submission:")))
+    }
+}
+
 /// Asks Hub where `pointer` stands, with GETs only. `Err(gone)` is a `[hub]` pointer Hub doesn't
 /// have; an explicit `--work` that Hub doesn't have is Hub's own error.
 async fn resolve(
@@ -197,7 +278,7 @@ async fn resolve(
     explicit: Option<WorkId>,
 ) -> Result<Result<Status, Gone>, CliError> {
     Ok(Ok(match read(hub, pointer, explicit).await? {
-        Remote::Nothing => Status::NotSubmitted,
+        Remote::Nothing => unreachable!("status handles an empty pointer offline"),
         Remote::Submission(s) => Status::of_submission(s, pointer.work),
         Remote::Work(w) if w.removed => Status::Removed {
             work: w.id,
@@ -208,6 +289,14 @@ async fn resolve(
             None => Status::OnHub {
                 work: w.id,
                 title: w.title,
+                // The work lookup already succeeded. Keep its status if the browser origin
+                // is temporarily unavailable. Hub's author management route takes the work ID.
+                manage_url: hub
+                    .whoami()
+                    .await
+                    .ok()
+                    .and_then(|me| crate::hub::browser_origin(&me.hub_origin))
+                    .map(|origin| format!("{origin}/works/{}/manage", w.id)),
             },
         },
         Remote::Gone(gone) => return Ok(Err(gone)),
@@ -221,10 +310,11 @@ pub async fn status<H: HubApi>(
     root: &Path,
     json: bool,
     work: Option<WorkId>,
+    dir: Option<&Path>,
 ) -> Result<Exit, CliError> {
     let pointer = pointer(root, work)?;
     let status = if pointer == Pointer::default() {
-        Status::NotSubmitted
+        before_upload(root, dir)?
     } else {
         match resolve(&hub()?, pointer, work).await? {
             Ok(status) => status,
@@ -334,9 +424,11 @@ mod tests {
             ),
             (
                 work_pointer(),
-                FakeHub::default().work_replies([Ok(work(None))]),
+                FakeHub::default()
+                    .work_replies([Ok(work(None))])
+                    .whoami_replies([Ok(fake::whoami(true))]),
                 "on_hub",
-                vec![Call::Work(WORK)],
+                vec![Call::Work(WORK), Call::WhoAmI],
             ),
             (
                 work_pointer(),
@@ -375,6 +467,7 @@ mod tests {
             dir.path(),
             true,
             None,
+            None,
         )
         .await
         .unwrap();
@@ -387,6 +480,7 @@ mod tests {
             || -> Result<FakeHub, CliError> { Err(CliError::TokenMissing) },
             empty.path(),
             false,
+            None,
             None,
         )
         .await
@@ -401,9 +495,14 @@ mod tests {
         let before = fs::read(dir.path().join("valency.toml")).unwrap();
 
         let exit = status(
-            || Ok(FakeHub::default().work_replies([Ok(work(None))])),
+            || {
+                Ok(FakeHub::default()
+                    .work_replies([Ok(work(None))])
+                    .whoami_replies([Err(fake::api_error(503, "unavailable"))]))
+            },
             dir.path(),
             true,
+            None,
             None,
         )
         .await
@@ -451,7 +550,7 @@ mod tests {
         assert_eq!(json["work_id"], WORK.to_string());
         assert_eq!(json["review_url"], hub_status(Finalized).review_url);
         let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
-        let nothing = Status::NotSubmitted.json();
+        let nothing = Status::NotSubmitted("Set up this submission".into()).json();
         assert_eq!(keys(&json), keys(&nothing));
         assert!(nothing["submission_id"].is_null() && nothing["work_id"].is_null());
 
