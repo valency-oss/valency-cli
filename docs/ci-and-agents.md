@@ -100,7 +100,7 @@ jobs:
 
 ### Handle the weekly review limit in CI
 
-If Hub has taken its weekly allowance of Valency reviews, `valency submit` exits `1` with `code: "review_limit_reached"` before it finalizes. The upload stays open on Hub, and the error has `next_review_at` and `review_url`. Run the job again after `next_review_at`, or set `review_choice = "neither"` to finalize without a review.
+If Hub has taken its weekly allowance of Valency reviews, `valency submit` exits `1` with `code: "review_limit_reached"` before it finalizes. The upload stays open on Hub, and the error has `next_review_at` and `review_url`. Only the `valency.toml` that run wrote names that upload. A later job from a fresh checkout doesn't continue it, and Hub refuses the same files while it is open. Finish the upload on Hub at `review_url`, where you can ask for the review again after `next_review_at`, or discard it there, then run the job again. To finalize without a review from CI instead, set `review_choice = "neither"` and rerun before the staged copy is gone.
 
 ### Handle Hub duplicate prompts in CI
 

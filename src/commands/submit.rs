@@ -792,9 +792,10 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                     })
                 }
                 Ok(status) => {
+                    // It moved on after the answers were saved, as a 409 at finalize says.
+                    turns.finish_conflicted = true;
                     if status.state == SubmissionState::Finalized {
                         turns.review = ReviewSent::Unconfirmed;
-                        turns.finish_conflicted = true;
                     }
                     turns.finalized = Some(status);
                     Ok(AfterChoice::Read)

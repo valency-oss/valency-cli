@@ -281,6 +281,10 @@ pub async fn dry_run(
 /// answers, which may still stop at a question first.
 fn review_choice_json(choice: Option<ReviewChoice>, plan: &Plan) -> Value {
     let message = match choice {
+        Some(choice) if !plan.sends_answers() => format!(
+            "This run sends no answers, so review_choice = \"{}\" isn't sent either.",
+            choice.key()
+        ),
         Some(choice) => {
             let asks = match choice {
                 ReviewChoice::ReviewAndDoi => "a Valency review and a DOI preference",

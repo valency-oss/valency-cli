@@ -23,6 +23,7 @@ fn folder() -> TempDir {
 }
 
 const WORK: &str = "0b6f3c2e-8d1a-4f5b-9c7e-2a4d6f8b0c1e";
+const SUBMISSION: &str = "7c1e2f0a-5b0d-4c61-9a59-2f4d8f0e6b10";
 
 const LIMIT: &str = "Hub reads the paper only after the upload, so a dry run can't tell whether \
                      Hub will find a duplicate or fail to parse it.";
@@ -748,4 +749,42 @@ async fn an_omitted_choice_applies_to_nothing() {
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(body["review_choice"]["choice"], Value::Null);
     assert_eq!(body["review_choice"]["applies"], false);
+}
+
+#[tokio::test]
+async fn a_choice_on_a_plan_that_sends_nothing_says_it_isnt_sent() {
+    let dir = folder();
+    let toml = dir.path().join("valency.toml");
+    let text = fs::read_to_string(&toml).unwrap().replacen(
+        "schema_version = 1\n",
+        "schema_version = 1\nreview_choice = \"neither\"\n",
+        1,
+    );
+    fs::write(
+        &toml,
+        format!("{text}[hub]\nsubmission = \"{SUBMISSION}\"\n"),
+    )
+    .unwrap();
+    let server = hub(204, None).await;
+    let mut finalized = serde_json::from_str::<Value>(include_str!(
+        "../contract/cli_v1.openapi.json"
+    ))
+    .unwrap()["components"]["schemas"]["SubmissionStatusV1"]["examples"][0]
+        .clone();
+    finalized["status"] = "finalized".into();
+    Mock::given(method("GET"))
+        .and(path(format!("/api/cli/v1/submissions/{SUBMISSION}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(finalized))
+        .mount(&server)
+        .await;
+
+    let out = dry_run(&dir, &server, true);
+
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["plan"]["action"], "already_finalized", "{body}");
+    assert_eq!(
+        body["review_choice"],
+        json!({ "choice": "neither", "applies": false,
+                "message": "This run sends no answers, so review_choice = \"neither\" isn't sent either." })
+    );
 }

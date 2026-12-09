@@ -356,10 +356,11 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
             false,
         ),
         "review_limit_reached" => researcher(
-            "The upload is saved on Hub, not finalized. Run the same command again after \
-             next_review_at to finalize it with the review. To finalize it now without a new \
-             review, set review_choice = \"neither\" in valency.toml, then run the same command \
-             again.",
+            "The upload is saved on Hub, not finalized, and this valency.toml's [hub] table names \
+             it. Run the same command again in this folder after next_review_at to finalize it \
+             with the review, or set review_choice = \"neither\" in valency.toml and run it now \
+             to finalize without one. Without this valency.toml, finish or discard the upload on \
+             Hub at review_url.",
             false,
         ),
         "review_choice_unavailable" => researcher(
