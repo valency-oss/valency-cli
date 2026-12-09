@@ -863,7 +863,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 Ok(AfterChoice::Finalize)
             }
             Err(HubError::Api(err)) if err.code == "review_limit_reached" => {
-                if self.finalize_without_review(&err)? {
+                if self.finalize_without_review(&err, choice)? {
                     turns.review = ReviewSent::LimitReached {
                         next_review_at: err.next_review_at,
                     };
@@ -910,18 +910,31 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
 
     /// At the weekly limit, asks whether to finalize now without the review. Hub saved nothing
     /// from the refused choice, so finalize then carries no review from this run.
-    fn finalize_without_review(&self, err: &ApiError) -> Result<bool, CliError> {
+    fn finalize_without_review(
+        &self,
+        err: &ApiError,
+        choice: ReviewChoice,
+    ) -> Result<bool, CliError> {
         if !self.ask || !self.ui.is_terminal() {
             return Ok(false);
         }
         self.ui
             .say(&HubError::Api(Box::new(err.clone())).to_string());
         self.ui.esc_cancels();
-        let answer = asked(self.ui.offer(
-            "Finalize now without a Valency review?",
-            "No keeps the upload open on Hub: run the same command again after next_review_at to \
-             finalize it with the review.",
-        ))?;
+        let keeps_open = "No keeps the upload open on Hub: run the same command again after \
+                          next_review_at to finalize it with the review.";
+        let help = match choice {
+            ReviewChoice::ReviewAndDoi => {
+                format!(
+                    "A DOI needs the review, so yes finalizes without the DOI too. {keeps_open}"
+                )
+            }
+            _ => keeps_open.to_owned(),
+        };
+        let answer = asked(
+            self.ui
+                .offer("Finalize now without a Valency review?", &help),
+        )?;
         Ok(answer == Some(true))
     }
 
@@ -1559,7 +1572,7 @@ impl ReviewSent {
                     .to_owned(),
             }],
             ReviewSent::FinalizedElsewhere => vec![
-                "This run couldn't confirm the review and DOI choice in valency.toml; the Review \
+                "This run couldn't confirm the review and DOI choice it sent; the Review \
                  tab on Hub shows whether a review was requested."
                     .into(),
             ],

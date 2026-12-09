@@ -123,7 +123,7 @@ an upload, and saves the answer as review_choice; any other run sends no choice.
 the review at its weekly limit (review_limit_reached), a run at a terminal without --yes or --json
 asks whether to finalize now without it. Any other run exits 1 with the upload open: run it
 again after next_review_at, or now with --review-choice neither. With --json, review_choice's
-source says where the choice came from: flag, valency_toml or prompt.
+source says where the choice came from: flag or valency_toml (a --json run never asks).
 
 In CI or a script, run submit --yes --json --wait DURATION. The README's Automation and CI
 section shows a full job.
@@ -839,7 +839,7 @@ impl fmt::Display for CliError {
             ),
             CliError::ReviewChoiceUnavailable { review_url } => write!(
                 f,
-                "Hub didn't take the review and DOI choice in valency.toml for this submission, \
+                "Hub didn't take this run's review and DOI choice for this submission, \
                  which is still open, so it wasn't finalized (review_choice_unavailable). This Hub \
                  may not take the choice from the CLI yet.\nThe submission: {review_url}"
             ),

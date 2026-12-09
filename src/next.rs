@@ -365,9 +365,9 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
         ),
         "review_choice_unavailable" => researcher(
             "Open the submission on Hub at review_url, choose the review and DOI there, and \
-             finalize it there; then run the same command again to link this folder. Or remove \
-             review_choice from valency.toml and run the same command again with --yes, which \
-             doesn't ask for a choice, to finalize without sending one.",
+             finalize it there; then run the same command again to link this folder. Or, to \
+             finalize without sending a choice, remove review_choice from valency.toml and run \
+             the command again without --review-choice and with --yes, which doesn't ask for one.",
             false,
         ),
         "finalize_refused" => researcher(
