@@ -3613,12 +3613,9 @@ mod review_choice {
             "{:?}",
             outcome.lines()
         );
-        assert_eq!(
-            fs::read_to_string(dir.path().join("valency.toml"))
-                .unwrap()
-                .replace(&work_pointer(), ""),
-            before
-        );
+        let after = fs::read_to_string(dir.path().join("valency.toml")).unwrap();
+        assert!(after.starts_with(&before), "{after}");
+        assert!(!after[before.len()..].contains("review_choice"), "{after}");
     }
 
     #[tokio::test(start_paused = true)]

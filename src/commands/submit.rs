@@ -116,6 +116,10 @@ pub enum ReviewSent {
         source: ChoiceSource,
     },
     FinalizedElsewhere,
+    /// Hub's weekly limit refused the review, and the researcher chose to finalize without it.
+    LimitReached {
+        next_review_at: Option<jiff::Timestamp>,
+    },
 }
 
 /// Where this run's review choice came from.
@@ -859,6 +863,12 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 Ok(AfterChoice::Finalize)
             }
             Err(HubError::Api(err)) if err.code == "review_limit_reached" => {
+                if self.finalize_without_review(&err)? {
+                    turns.review = ReviewSent::LimitReached {
+                        next_review_at: err.next_review_at,
+                    };
+                    return Ok(AfterChoice::Finalize);
+                }
                 Err(CliError::ReviewLimitReached {
                     err,
                     review_url: review_url(),
@@ -896,6 +906,23 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
             )),
             Err(err) => Err(err.into()),
         }
+    }
+
+    /// At the weekly limit, asks whether to finalize now without the review. Hub saved nothing
+    /// from the refused choice, so finalize then carries no review from this run.
+    fn finalize_without_review(&self, err: &ApiError) -> Result<bool, CliError> {
+        if !self.ask || !self.ui.is_terminal() {
+            return Ok(false);
+        }
+        self.ui
+            .say(&HubError::Api(Box::new(err.clone())).to_string());
+        self.ui.esc_cancels();
+        let answer = asked(self.ui.offer(
+            "Finalize now without a Valency review?",
+            "No keeps the upload open on Hub: run the same command again after next_review_at to \
+             finalize it with the review.",
+        ))?;
+        Ok(answer == Some(true))
     }
 
     fn refused(&self, err: Box<ApiError>) -> CliError {
@@ -1521,6 +1548,16 @@ impl ReviewSent {
                 }
                 .into(),
             ],
+            ReviewSent::LimitReached { next_review_at } => vec![match next_review_at {
+                Some(at) => format!(
+                    "Finalized without a Valency review: Hub's weekly limit on reviews was \
+                     reached, and Hub takes the next request after {at}. No DOI preference was \
+                     saved either; a DOI needs the review."
+                ),
+                None => "Finalized without a Valency review: Hub's weekly limit on reviews was \
+                         reached. No DOI preference was saved either; a DOI needs the review."
+                    .to_owned(),
+            }],
             ReviewSent::FinalizedElsewhere => vec![
                 "This run couldn't confirm the review and DOI choice in valency.toml; the Review \
                  tab on Hub shows whether a review was requested."
@@ -1537,7 +1574,9 @@ impl ReviewSent {
                 "review_request_id": receipt.review_request_id,
                 "source": source.key(),
             }),
-            ReviewSent::NotSent | ReviewSent::FinalizedElsewhere => Value::Null,
+            ReviewSent::NotSent
+            | ReviewSent::FinalizedElsewhere
+            | ReviewSent::LimitReached { .. } => Value::Null,
         }
     }
 }
