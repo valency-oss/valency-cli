@@ -61,7 +61,7 @@ your-paper/
 └── valency.toml    ← your submission answers
 ```
 
-`init` also asks whether to request a Valency review and a DOI. `submit` asks Hub for them before it finalizes each upload. A review uses your weekly allowance of Valency reviews on Hub, and you confirm the DOI when you publish.
+`init` also asks whether to request a Valency review and a DOI. `submit` asks Hub for them before it finalizes each upload. A review uses your weekly allowance of Valency reviews on Hub, and you confirm the DOI when you publish. `submit --review-choice` chooses for one run without changing `valency.toml`. In a folder with no choice saved, `submit` asks once at a terminal and saves the answer.
 
 For a PDF, the author list starts with your account name unless you already saved a byline. Add your co-authors in the Authors step. For a LaTeX project, Valency can draft the byline from the source. If both a main `.tex` file and a top-level PDF are present, `init` asks which one to use.
 

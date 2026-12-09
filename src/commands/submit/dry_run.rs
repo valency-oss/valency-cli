@@ -26,6 +26,10 @@ pub const LIMIT: &str = "Hub reads the paper only after the upload, so a dry run
 const VERSION_NOTE: &str = "If submit sends the answers, their version notes are --version-note's, \
                             in place of valency.toml's version_notes, which stays as it is.";
 
+const ASKS_AT_A_TERMINAL: &str = "At a terminal, without --yes or --json, submit asks for the \
+                                  choice before it sends or finishes an upload, and saves it in \
+                                  valency.toml.";
+
 /// What `submit` would do next, read from Hub as a fresh run would.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Plan {
@@ -303,7 +307,7 @@ fn review_choice_json(choice: Option<(ReviewChoice, ChoiceSource)>, plan: &Plan)
                 named(given)
             )
         }
-        None => NO_REVIEW_CHOICE.to_owned(),
+        None => format!("{NO_REVIEW_CHOICE} {ASKS_AT_A_TERMINAL}"),
     };
     json!({
         "choice": choice.map(|(c, _)| c.key()),

@@ -84,7 +84,8 @@ fn init_help() -> String {
 }
 
 const SUBMIT_HELP: &str = "\
-Writes valency.toml's [hub] table, which links this folder to its submission and paper on Hub.
+Writes valency.toml's [hub] table, which links this folder to its submission and paper on Hub,
+and review_choice when it asks for one.
 Sends Hub the files `valency submit --dry-run` lists, as one archive, and valency.toml's answers.
 Hub makes an unpublished draft; you preview and publish it on Hub.
 
@@ -113,6 +114,16 @@ command line again doesn't change the file. Hub keeps notes with any version, th
 --dry-run, Hub checks them with the other answers, and the dry run says they come from the flag.
 Empty after trimming, or over 2000 characters, exits 1 (answers_invalid) before anything is sent.
 A run that sends nothing, as when nothing changed, sends no notes either.
+
+Before it finalizes, submit asks Hub for the Valency review and a DOI that valency.toml's
+review_choice names. --review-choice CHOICE (review_and_doi, review_only or neither) replaces it
+for this run only and leaves valency.toml as it is; another value exits 2 before anything is sent.
+With neither, a run at a terminal without --yes or --json asks once, before it sends or finishes
+an upload, and saves the answer as review_choice; any other run sends no choice. If Hub refuses
+the review at its weekly limit (review_limit_reached), a run at a terminal without --yes or --json
+asks whether to finalize now without it. Any other run exits 1 with the upload open: run it
+again after next_review_at, or now with --review-choice neither. With --json, review_choice's
+source says where the choice came from: flag, valency_toml or prompt.
 
 In CI or a script, run submit --yes --json --wait DURATION. The README's Automation and CI
 section shows a full job.

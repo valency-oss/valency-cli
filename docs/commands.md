@@ -102,17 +102,24 @@ valency submit [OPTIONS] [DIR]
 | `--duplicate-author <N>` | With `request-work`, identify which byline position you are on the matched paper. Requires `--answer-duplicate`. |
 | `--pdf <FILE>` | Send only `FILE` (path inside `DIR`) as the paper, even if listed in `.gitignore` or `.hubignore`. Overrides `pdf` and `tex` in `valency.toml`. Conflicts with `--tex`. |
 | `--tex <FILE>` | Send the folder and instruct Hub to read `FILE` (path inside `DIR`) as the LaTeX main file. Overrides `pdf` and `tex` in `valency.toml`. |
+| `--review-choice <CHOICE>` | Ask Hub for a Valency review and a DOI (`review_and_doi`), a review only (`review_only`), or `neither`, for this run only. Replaces `review_choice` in `valency.toml` for this run and does not write `valency.toml`. `--dry-run` takes it too. Any other value exits `2` before contacting Hub. |
 | `--version-note <TEXT>` | Version notes (what changed) for this run, shown with the version on Hub. Replaces `version_notes` in `valency.toml` for this run only and does not write `valency.toml`. Applies to any version, including the first. With `--dry-run`, Hub checks it with the other answers. Exits `1` (`answers_invalid`) before contacting Hub if it is empty after trimming or longer than 2000 characters. |
 
 ### Review and DOI choice
 
-After it saves the answers and before it finalizes, `valency submit` sends `review_choice` from `valency.toml` to Hub, once per run. Hub decides what it can grant, and `submit` reports what Hub saved. Without `review_choice`, `submit` sends nothing and says that the upload's choice on Hub stays as it is. An unchanged folder, an upload that is already finalized, and `--dry-run` send nothing.
+After it saves the answers and before it finalizes, `valency submit` sends the review choice to Hub, once per run. Hub decides what it can grant, and `submit` reports what Hub saved. The choice comes from the first of these that has one:
+
+1. `--review-choice`, for this run only.
+2. `review_choice` in `valency.toml`.
+3. A question at a terminal. When stdin, stdout and stderr are terminals and there is no `--yes` and no `--json`, `submit` asks once, with the same choices as `valency init`. It asks before it uploads, or, for an upload an earlier run started, before it saves the answers. It saves the answer as `review_choice` in `valency.toml` and keeps the rest of the file as it is, so later runs don't ask. Esc or Ctrl-C at the question stops the run with exit `75` before anything is sent.
+
+With none of these, `submit` sends nothing and says that the upload's choice on Hub stays as it is. An unchanged folder, an upload that is already finalized, and `--dry-run` send nothing and never ask.
 
 Finalizing closes the upload to the choice, so `submit` stops before it finalizes when Hub doesn't confirm the choice. The upload stays open on Hub:
 
 | Hub's answer | What `submit` does |
 | --- | --- |
-| `review_limit_reached` | Exits `1`. The error has Hub's `next_review_at` and the upload's `review_url`. Run `submit` again after that time, or set `review_choice = "neither"` to finalize without a review. |
+| `review_limit_reached` | At a terminal, without `--yes` or `--json`, `submit` shows Hub's refusal with `next_review_at` and asks "Finalize now without a Valency review?" (default no). Yes finalizes without sending the choice again; Hub saved nothing from the refused request, and `valency.toml` keeps its choice. No, and any run that can't ask, exits `1`. The error has Hub's `next_review_at` and the upload's `review_url`. Run `submit` again after that time, or run it now with `--review-choice neither` to finalize without a review. |
 | No answer, or a 5xx error | Exits `75` with `status: "incomplete"` and `reason: "review_choice_unconfirmed"`. Run the same command again; it sends the same choice to the same upload. |
 | `404`, and the upload is finalized | Exits `0` and says that this run couldn't confirm the choice. `review_choice` is `null`. |
 | `404`, and the upload is not finalized or failed | Exits `1` with `review_choice_unavailable`, for example from a Hub that doesn't take the choice from the CLI yet. |
@@ -123,10 +130,10 @@ Finalizing closes the upload to the choice, so `submit` stops before it finalize
 With `--json`, `valency submit` prints one object on stdout:
 
 - `status`: `"finalized"`, `"unchanged"`, `"failed"`, or `"incomplete"`.
-- `finalized`: includes `review_url`, `work_id`, `submission_id`, `finalized_by`, and `review_choice`. `review_choice` is what Hub saved on the upload, `{"review_requested": bool, "doi_requested": bool, "review_request_id": string | null}`, or `null` when this run confirmed no choice.
+- `finalized`: includes `review_url`, `work_id`, `submission_id`, `finalized_by`, and `review_choice`. `review_choice` is what Hub saved on the upload, `{"review_requested": bool, "doi_requested": bool, "review_request_id": string | null, "source": "flag" | "valency_toml" | "prompt"}`, or `null` when this run confirmed no choice. `source` says where the choice came from.
 - `unchanged`: includes `title` and `linked: true` when Hub already held the same files as one of your papers and linked the folder to it.
 - `failed` and `incomplete`: include `next`, `retry`, and `who` alongside `status` (plus `review_url` when available). `failed` also includes a `failure` object.
-- With `--dry-run --json`: `status` is `"ready"`, with `archive` (`sha256`, `size`, `files`, `skipped`), `plan` (action, confirmation flag, message), `paper` (`format`, `main_file`, `chosen_by`, `applies`, `warnings`), and `review_choice` (`choice`, `applies`, `message`). `review_choice.applies` is `true` when `valency.toml` has a choice and the plan sends the answers.
+- With `--dry-run --json`: `status` is `"ready"`, with `archive` (`sha256`, `size`, `files`, `skipped`), `plan` (action, confirmation flag, message), `paper` (`format`, `main_file`, `chosen_by`, `applies`, `warnings`), and `review_choice` (`choice`, `source`, `applies`, `message`). `source` is `"flag"`, `"valency_toml"`, or `null` when there is no choice; a dry run never asks. `review_choice.applies` is `true` when there is a choice and the plan sends the answers.
 
 ---
 

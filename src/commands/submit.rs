@@ -29,9 +29,9 @@ pub mod status;
 use dry_run::decimal_size;
 
 pub const NO_REVIEW_CHOICE: &str = "No review or DOI choice is saved in valency.toml, so this run \
-                                    leaves the upload's choices on Hub as they are. To choose, run \
-                                    valency init, or add review_choice to valency.toml; submit then \
-                                    sends it for each upload it finishes from this folder.";
+                                    leaves the upload's choices on Hub as they are. To choose for \
+                                    one run, pass --review-choice; for every upload from this \
+                                    folder, run valency init or add review_choice to valency.toml.";
 const PARSING: &str = "Hub is parsing your paper (usually 30 to 90 seconds)…";
 const CHECKING_UPLOAD: &str = "Checking whether Hub got the upload an earlier run started…";
 const FIRST_POLL: Duration = Duration::from_secs(2);

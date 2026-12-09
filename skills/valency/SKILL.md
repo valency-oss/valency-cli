@@ -55,9 +55,8 @@ it; never print the environment. For token problems, give the researcher the err
 
 ## The researcher's call
 
-These are **the researcher's call**. With the researcher present, propose options from
-`reference` and `draft`, ask, and record exactly what they answer. On the unattended path, fill
-them as above:
+These are **the researcher's call**. With the researcher present, propose options from `reference`
+and `draft`, ask, and record exactly what they answer. On the unattended path, fill them as above:
 
 - **Which file is the paper**, first, when `paper.ambiguous`: one of `paper.candidates`, or a built
   PDF such as `build/main.pdf`. Then rerun step 2 with `--pdf` or `--tex` for its author draft.
@@ -80,9 +79,8 @@ Hub reads the title and abstract from the paper. Set them only when the research
 
 ## Files
 
-- **The answers file** goes in a temporary directory outside the paper folder, because everything
-  in the folder is uploaded with the paper. Delete it once `valency init` exits 0: it holds every
-  co-author's email.
+- **The answers file** goes in a temporary directory outside the paper folder, as everything in the
+  folder is uploaded with the paper. Delete it once `valency init` exits 0: it holds every email.
 - **`valency.toml`** holds the answers. `init` writes the complete answers; `authors import`
   and `authors draft` write only its author list, preserving other fields and comments. To
   change other answers, rerun `init`, adding `--yes` when authorized to replace them.
@@ -99,8 +97,7 @@ Complete an authors-only draft through `init` before submission.
    its `[hub]` table sets the branch:
    - **A `submission` id**: an earlier `submit` stopped, and the next one resumes it with the
      files it already uploaded. Ask whether the answers still hold, and whether the paper's files
-     changed since; changed files go to Hub only as a later version. If the answers hold, go to
-     step 5.
+     changed since; changed files go to Hub only as a later version. If they hold, go to step 5.
    - **A `work` id alone**: the paper is on Hub, and `submit` sends a new version. Ask whether the
      earlier answers still hold and what changed. If they changed, write them again (step 4,
      `--yes`). Go to step 5, with `--version-note "<what changed>"` in steps 5, 6 and every retry.
@@ -120,8 +117,7 @@ Complete an authors-only draft through `init` before submission.
 6. **Submit.** Run `valency submit --json --wait 90s`, or `valency submit --json --wait 90s --yes`
    on the unattended path. When the researcher named the paper this is a new version of, add
    `--work <id>` with that paper's work id, here, in step 5 and on every retry, whatever `[hub]`
-   holds: the CLI then stops on `work_mismatch` or `work_removed` instead of sending the folder
-   elsewhere.
+   holds: the CLI then stops on `work_mismatch` or `work_removed`, not sending the folder elsewhere.
 7. **Hand over**, as below. `valency status --json` says where the paper stands at any time.
 
 For several papers in one repository, pass the paper's folder as DIR: `valency submit works/x`.
@@ -133,6 +129,9 @@ For several papers in one repository, pass the paper's folder as DIR: `valency s
   `--yes`. On a no, stop, and tell them that step wasn't taken. For Hub's duplicate question
   (`reason` `integrity_response_required`), ask which of `allowed_answers` fits `match` (see
   `submit --help`) and rerun with `answer_with`'s flags (plus `--yes`, which never answers it).
+- **`review_limit_reached`** (exit 1): Hub's weekly review allowance is spent; the upload stays open.
+  Ask the researcher, with `next_review_at`: wait and rerun after it, or rerun now with
+  `--review-choice neither` (no review, so no DOI). Never choose `neither` for them.
 - **Exit 75**: the command stopped before it finished. Run the same command again, after the wait
   `next` names; each run picks up where the last one stopped. With the researcher present, leave
   `--yes` off `submit` (each yes answers one question, and the next run may ask a new one), and

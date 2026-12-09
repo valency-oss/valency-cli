@@ -29,9 +29,9 @@ const LIMIT: &str = "Hub reads the paper only after the upload, so a dry run can
                      Hub will find a duplicate or fail to parse it.";
 
 const NO_REVIEW_CHOICE: &str = "No review or DOI choice is saved in valency.toml, so this run \
-                                leaves the upload's choices on Hub as they are. To choose, run \
-                                valency init, or add review_choice to valency.toml; submit then \
-                                sends it for each upload it finishes from this folder.";
+                                leaves the upload's choices on Hub as they are. To choose for one \
+                                run, pass --review-choice; for every upload from this folder, run \
+                                valency init or add review_choice to valency.toml.";
 
 async fn on_hub(server: &MockServer, dir: &TempDir) {
     let toml = dir.path().join("valency.toml");
@@ -105,7 +105,10 @@ async fn lists_the_files_then_says_what_submit_would_do_when_hub_accepts() {
             "Hub accepts the answers.",
             "Would submit this folder as a new paper.",
             LIMIT,
-            NO_REVIEW_CHOICE,
+            &format!(
+                "{NO_REVIEW_CHOICE} At a terminal, without --yes or --json, submit asks for the \
+                 choice before it sends or finishes an upload, and saves it in valency.toml."
+            ),
         ]
     );
 

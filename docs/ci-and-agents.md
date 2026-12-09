@@ -10,7 +10,7 @@
 2. Add it to your repository secrets as `VALENCY_TOKEN`.
 3. Commit `valency.toml` with all required fields, including `attested = true` and every co-author's email.
    - Setting up an unattended job is your confirmation of the attestation.
-   - To have each upload ask for a Valency review and a DOI, add `review_choice = "review_and_doi"` (or `"review_only"`, or `"neither"`). Without it, the job asks for neither and leaves the upload's choice on Hub as it is. v0.1.0 refuses the key, so pin a later release.
+   - To have each upload ask for a Valency review and a DOI, add `review_choice = "review_and_doi"` (or `"review_only"`, or `"neither"`). Without it, the job asks for neither and leaves the upload's choice on Hub as it is. `--review-choice` sets it for one run instead. v0.1.0 refuses the key, so pin a later release.
    - If you generate answers during the job instead of committing `valency.toml`, run `valency init --answers - --yes --json < answers.json` and keep `answers.json` outside the paper folder so it is not uploaded.
 
 ### 2. Link repeated runs to the same work
@@ -100,7 +100,7 @@ jobs:
 
 ### Handle the weekly review limit in CI
 
-If Hub has taken its weekly allowance of Valency reviews, `valency submit` exits `1` with `code: "review_limit_reached"` before it finalizes. The upload stays open on Hub, and the error has `next_review_at` and `review_url`. Only the `valency.toml` that run wrote names that upload. A later job from a fresh checkout doesn't continue it, and Hub refuses the same files while it is open. Finish the upload on Hub at `review_url`, where you can ask for the review again after `next_review_at`, or discard it there, then run the job again. To finalize without a review from CI instead, set `review_choice = "neither"` and rerun before the staged copy is gone.
+If Hub has taken its weekly allowance of Valency reviews, `valency submit` exits `1` with `code: "review_limit_reached"` before it finalizes. The upload stays open on Hub, and the error has `next_review_at` and `review_url`. Only the `valency.toml` that run wrote names that upload. A later job from a fresh checkout doesn't continue it, and Hub refuses the same files while it is open. Finish the upload on Hub at `review_url`, where you can ask for the review again after `next_review_at`, or discard it there, then run the job again. To finalize without a review from CI instead, rerun with `--review-choice neither` before the staged copy is gone.
 
 ### Handle Hub duplicate prompts in CI
 
