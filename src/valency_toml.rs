@@ -181,10 +181,31 @@ fn inline_affiliations(doc: &mut DocumentMut) {
 /// the table removed when both are absent. Everything else in the file, and
 /// the comments on keys it rewrites, stays byte-identical.
 pub fn set_hub(path: &Path, hub: &HubPointer) -> io::Result<()> {
+    edit(path, |doc| set_hub_in(doc, hub))
+}
+
+/// Sets the top-level `review_choice`, keeping the rest of the file byte-identical.
+pub fn set_review_choice(path: &Path, choice: ReviewChoice) -> io::Result<()> {
+    edit(path, |doc| {
+        set_keeping_decor(doc.as_table_mut(), "review_choice", choice.key());
+        Ok(())
+    })
+}
+
+fn edit(path: &Path, change: impl FnOnce(&mut DocumentMut) -> io::Result<()>) -> io::Result<()> {
     let original = fs::read_to_string(path)?;
     let mut doc: DocumentMut = original
         .parse()
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+    change(&mut doc)?;
+    let mut text = doc.to_string();
+    if uses_crlf(&original) {
+        text = text.replace("\r\n", "\n").replace('\n', "\r\n");
+    }
+    write_atomic(path, text.as_bytes())
+}
+
+fn set_hub_in(doc: &mut DocumentMut, hub: &HubPointer) -> io::Result<()> {
     let entries = [
         ("submission", hub.submission.map(|id| id.to_string())),
         ("work", hub.work.map(|id| id.to_string())),
@@ -212,11 +233,7 @@ pub fn set_hub(path: &Path, hub: &HubPointer) -> io::Result<()> {
             }
         }
     }
-    let mut text = doc.to_string();
-    if uses_crlf(&original) {
-        text = text.replace("\r\n", "\n").replace('\n', "\r\n");
-    }
-    write_atomic(path, text.as_bytes())
+    Ok(())
 }
 
 /// toml_edit writes `\n` throughout, so a file written on Windows would

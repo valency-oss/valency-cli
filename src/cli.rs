@@ -1059,7 +1059,9 @@ async fn command(mut cli: Cli) -> Exit {
                             paper,
                             version_note,
                             review_choice,
-                            ask: !yes && !cli.json && std::io::IsTerminal::is_terminal(&std::io::stdout()),
+                            ask: !yes
+                                && !cli.json
+                                && std::io::IsTerminal::is_terminal(&std::io::stdout()),
                         },
                     )
                     .await

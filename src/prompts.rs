@@ -94,7 +94,10 @@ pub fn ask_all(
     })
 }
 
-fn review_choice(ui: &impl Ui, saved: Option<ReviewChoice>) -> Result<ReviewChoice, PromptError> {
+pub(crate) fn review_choice(
+    ui: &impl Ui,
+    saved: Option<ReviewChoice>,
+) -> Result<ReviewChoice, PromptError> {
     let options: Vec<_> = ReviewChoice::ALL
         .iter()
         .map(|c| c.label().to_owned())

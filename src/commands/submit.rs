@@ -338,7 +338,7 @@ pub async fn submit(
         paper,
         version_note,
         review_choice,
-        ask: _,
+        ask,
     } = options;
     if let Some(duplicate) = &duplicate {
         duplicate.check()?;
@@ -371,6 +371,7 @@ pub async fn submit(
         explicit_work: work,
         duplicate,
         choice: Cell::new(review_choice_of(review_choice, &answers)),
+        ask,
     };
     ui.activity("Checking submission status...");
     let result = tokio::select! {
@@ -399,6 +400,8 @@ struct Run<'a, H, U> {
     explicit_work: Option<WorkId>,
     duplicate: Option<DuplicateAnswer>,
     choice: Cell<Option<(ReviewChoice, ChoiceSource)>>,
+    /// See `SubmitOptions::ask`.
+    ask: bool,
 }
 
 #[derive(Default)]
@@ -476,7 +479,11 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
             }
             match step {
                 Step::Done(outcome) => return self.settle(outcome, &turns),
-                Step::Create { target } => self.create(target, &mut turns).await?,
+                Step::Create { target } => {
+                    if let Some(stop) = self.create(target, &mut turns).await? {
+                        return Ok(stop);
+                    }
+                }
                 Step::Discard(id) => {
                     let give_up_at =
                         *turns.stale_seen_at.get_or_insert_with(Instant::now) + UPLOAD_GRACE;
@@ -518,7 +525,9 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 Step::ConfirmNewVersion { target, .. }
                     if turns.confirmed_version == Some(target) =>
                 {
-                    self.create(Some(target), &mut turns).await?;
+                    if let Some(stop) = self.create(Some(target), &mut turns).await? {
+                        return Ok(stop);
+                    }
                 }
                 Step::ConfirmNewVersion { target, title } => {
                     let question = format!(
@@ -529,7 +538,9 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                         return Ok(self.declined());
                     }
                     turns.confirmed_version = Some(target);
-                    self.create(Some(target), &mut turns).await?;
+                    if let Some(stop) = self.create(Some(target), &mut turns).await? {
+                        return Ok(stop);
+                    }
                 }
                 Step::ConfirmNewPaper { title } if self.explicit_work.is_some() => {
                     let work = self.pointer.borrow().work.expect("a removed work was read");
@@ -546,7 +557,9 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                         return Ok(self.declined());
                     }
                     self.set_pointer(Pointer::default())?;
-                    self.create(None, &mut turns).await?;
+                    if let Some(stop) = self.create(None, &mut turns).await? {
+                        return Ok(stop);
+                    }
                 }
             }
         }
@@ -561,9 +574,16 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
         Ok(remote)
     }
 
-    async fn create(&self, target: Option<WorkId>, turns: &mut Turns) -> Result<(), CliError> {
+    async fn create(
+        &self,
+        target: Option<WorkId>,
+        turns: &mut Turns,
+    ) -> Result<Option<Outcome>, CliError> {
         self.ui.activity("Checking your answers...");
         self.hub.check(self.answers, target).await?;
+        if !self.ask_review_choice()? {
+            return Ok(Some(self.stopped(Stop::Interrupted)));
+        }
         self.ui.activity("Creating your submission...");
         let mut declared = self.paper.as_ref().map(|c| &c.choice);
         let created = loop {
@@ -575,7 +595,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 Ok(created) => break created,
                 Err(HubError::Api(err)) if err.code == "duplicate_file" => {
                     turns.duplicates += 1;
-                    return self.adopt_duplicate(err, target, turns);
+                    return self.adopt_duplicate(err, target, turns).map(|()| None);
                 }
                 Err(HubError::Api(err)) if predates_paper_choice(&err) => match declared {
                     // An archive of one PDF at its top level reads as that PDF on any Hub.
@@ -613,7 +633,30 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
             })?;
         turns.ours = true;
         turns.uploaded_at = Some(Instant::now());
-        Ok(())
+        Ok(None)
+    }
+
+    /// With no choice from `--review-choice` or valency.toml, asks the researcher once, before
+    /// this run sends an upload or finishes one, and saves the answer in valency.toml for the
+    /// runs after. False when they stopped at the prompt.
+    fn ask_review_choice(&self) -> Result<bool, CliError> {
+        if self.choice.get().is_some() || !self.ask || !self.ui.is_terminal() {
+            return Ok(true);
+        }
+        self.ui.esc_cancels();
+        let choice = match crate::prompts::review_choice(self.ui, None) {
+            Ok(choice) => choice,
+            Err(PromptError::Cancelled) => return Ok(false),
+            Err(err) => return Err(CliError::Prompt(err)),
+        };
+        valency_toml::set_review_choice(&self.toml, choice).map_err(|source| {
+            CliError::TomlWrite {
+                path: self.toml.clone(),
+                source,
+            }
+        })?;
+        self.choice.set(Some((choice, ChoiceSource::Prompt)));
+        Ok(true)
     }
 
     /// A targeted create adopts only a submission still waiting for its upload, which the
@@ -740,6 +783,9 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
         id: SubmissionId,
         turns: &mut Turns,
     ) -> Result<Option<Outcome>, CliError> {
+        if !self.ask_review_choice()? {
+            return Ok(Some(self.stopped(Stop::Interrupted)));
+        }
         self.ui.activity("Saving your answers...");
         let saved = async {
             let (metadata, etag) = self.hub.metadata(id).await?;
