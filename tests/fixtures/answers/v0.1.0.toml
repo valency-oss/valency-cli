@@ -1,4 +1,4 @@
-# valency.toml as valency 0.1.0 wrote it, before review_choice: submit must take it as it is
+# valency.toml: written by `valency init`; edit freely
 schema_version = 1
 license = "CC-BY-4.0"
 keywords = ["ocean heat", "argo floats"]

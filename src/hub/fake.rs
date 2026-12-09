@@ -246,7 +246,6 @@ pub fn status(state: SubmissionState) -> SubmissionStatus {
     }
 }
 
-/// Hub's answer when it saved what was asked.
 pub fn receipt(choice: ReviewChoice) -> ReviewReceipt {
     let (review_requested, doi_requested) = choice.review_and_doi();
     ReviewReceipt {

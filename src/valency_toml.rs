@@ -54,7 +54,6 @@ pub fn read_paper(path: &Path) -> Result<(Option<String>, Option<String>), FileE
     parse::<OnlyPaper>(path).map(|file| (file.pdf, file.tex))
 }
 
-/// A replaced file's review choice, to offer it again, whatever else it holds.
 pub fn read_review_choice(path: &Path) -> Result<Option<ReviewChoice>, FileError> {
     #[derive(serde::Deserialize)]
     struct OnlyChoice {

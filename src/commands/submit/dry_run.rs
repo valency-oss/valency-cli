@@ -277,8 +277,6 @@ pub async fn dry_run(
     Ok(Exit::Ok)
 }
 
-/// What submit would do with valency.toml's review choice. It applies wherever the plan sends the
-/// answers, which may still stop at a question first.
 fn review_choice_json(choice: Option<ReviewChoice>, plan: &Plan) -> Value {
     let message = match choice {
         Some(choice) if !plan.sends_answers() => format!(

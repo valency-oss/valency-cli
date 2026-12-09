@@ -37,11 +37,10 @@ pub async fn questions(
     let choice = chosen.as_ref().map(|c| &c.choice);
     let draft = authors::draft(hub, root, &me.user, entries, choice).await?;
     let paper = paper_json(&survey, choice);
-    // The researcher's earlier answer, else the web's default; an answer only once recorded.
     let suggested = valency_toml::read_review_choice(&root.join("valency.toml"))
         .ok()
         .flatten()
-        .unwrap_or(ReviewChoice::ReviewAndDoi);
+        .unwrap_or(ReviewChoice::DEFAULT);
     if json {
         let out = json!({
             "reference": reference,

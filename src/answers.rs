@@ -90,8 +90,6 @@ pub struct Answers {
     pub hub: Option<HubPointer>,
 }
 
-/// The researcher's answer on Valency's review and a DOI, the three the web offers after an
-/// upload. `submit` sends it to Hub before finalize; Hub decides what it can grant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewChoice {
@@ -101,14 +99,14 @@ pub enum ReviewChoice {
 }
 
 impl ReviewChoice {
-    /// In the order the web offers them, its default first.
+    /// The web's.
+    pub const DEFAULT: ReviewChoice = ReviewChoice::ReviewAndDoi;
     pub const ALL: [ReviewChoice; 3] = [
         ReviewChoice::ReviewAndDoi,
         ReviewChoice::ReviewOnly,
         ReviewChoice::Neither,
     ];
 
-    /// As valency.toml spells it.
     pub fn key(self) -> &'static str {
         match self {
             ReviewChoice::ReviewAndDoi => "review_and_doi",
@@ -125,7 +123,6 @@ impl ReviewChoice {
         }
     }
 
-    /// Hub's `review` and `doi`.
     pub fn review_and_doi(self) -> (bool, bool) {
         match self {
             ReviewChoice::ReviewAndDoi => (true, true),

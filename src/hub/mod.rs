@@ -53,7 +53,6 @@ pub trait HubApi {
         id: SubmissionId,
         answers: &Answers,
     ) -> Result<SubmissionStatus, HubError>;
-    /// Saves the researcher's review and DOI choice on an open submission, before finalize.
     async fn save_review_choice(
         &self,
         id: SubmissionId,
@@ -77,7 +76,7 @@ pub trait HubApi {
 pub struct ReviewReceipt {
     pub review_requested: bool,
     pub doi_requested: bool,
-    /// The review's request, once Hub has read the paper in full and started it.
+    /// Set only once Hub has read the paper in full and started the review.
     pub review_request_id: Option<Uuid>,
 }
 

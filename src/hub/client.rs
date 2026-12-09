@@ -630,8 +630,6 @@ mod tests {
         );
     }
 
-    /// The review choice has its own route: it never rides on the answers Hub checks, the
-    /// metadata it saves or the finalize.
     #[tokio::test]
     async fn the_review_choice_stays_out_of_every_other_body() {
         let server = MockServer::start().await;

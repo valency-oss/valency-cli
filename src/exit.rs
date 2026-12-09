@@ -42,7 +42,7 @@ impl From<&CliError> for Exit {
             | CliError::TomlWrite { .. }
             | CliError::Upload { .. }
             | CliError::FinalizeRefused { .. }
-            | CliError::ReviewChoiceRefused { .. }
+            | CliError::ReviewLimitReached { .. }
             | CliError::ReviewChoiceUnavailable { .. }
             | CliError::WorkRemoved { .. }
             | CliError::TokenCannotSubmit { .. }

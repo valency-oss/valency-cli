@@ -690,7 +690,6 @@ async fn a_folder_with_no_files_to_send_is_refused_before_any_request() {
     );
 }
 
-/// A folder whose valency.toml has `review_choice`, as written before a submit.
 fn folder_choosing(choice: &str) -> TempDir {
     let dir = folder("");
     let toml = dir.path().join("valency.toml");
@@ -703,8 +702,6 @@ fn folder_choosing(choice: &str) -> TempDir {
     dir
 }
 
-/// The saved choice reaches Hub's review-choice route after the answers are saved and before
-/// finalize, and the run reports what Hub says it saved.
 #[tokio::test]
 async fn a_saved_review_choice_is_sent_to_hub_before_finalize() {
     let server = MockServer::start().await;
@@ -761,15 +758,12 @@ async fn a_saved_review_choice_is_sent_to_hub_before_finalize() {
     );
 }
 
-/// A valency.toml from before review_choice still submits, and asks Hub for nothing about the
-/// review or the DOI.
 #[tokio::test]
 async fn a_valency_toml_from_0_1_0_submits_without_a_review_choice() {
     let server = MockServer::start().await;
     finalizes_one(&server).await;
     let dir = folder("");
     let old = include_str!("fixtures/answers/v0.1.0.toml");
-    // The paper isn't on Hub yet.
     let unlinked = &old[..old.find("[hub]").unwrap()];
     fs::write(dir.path().join("valency.toml"), unlinked).unwrap();
 

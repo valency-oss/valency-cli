@@ -702,8 +702,6 @@ async fn version_note_flag_over_hubs_limit_is_an_answers_error_in_json_before_an
     assert!(server.received_requests().await.unwrap().is_empty());
 }
 
-/// The dry run says what submit would ask Hub for, and asks for nothing itself: `check` is its
-/// only request besides the reads.
 #[tokio::test]
 async fn a_saved_review_choice_is_planned_and_never_sent() {
     let dir = folder();

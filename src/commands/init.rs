@@ -666,7 +666,6 @@ mod tests {
         );
     }
 
-    /// The answers' review choice is written as given, and left out when they leave it out.
     #[tokio::test]
     async fn answers_write_the_review_choice_only_when_they_give_one() {
         for (given, written) in [

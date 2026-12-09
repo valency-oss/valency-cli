@@ -30,7 +30,6 @@ pub const PDF_AUTHORS: &str = "Authors can't be drafted from a PDF, so the autho
                                publish.";
 
 /// `new_version`: `[hub]` names a paper already on Hub. Only a new version has version notes.
-/// `saved_choice`: the review choice of the valency.toml this interview replaces.
 pub fn ask_all(
     ui: &impl Ui,
     reference: &Reference,
@@ -102,8 +101,8 @@ fn review_choice(ui: &impl Ui, saved: Option<ReviewChoice>) -> Result<ReviewChoi
         .collect();
     let cursor = ReviewChoice::ALL
         .iter()
-        .position(|c| Some(*c) == saved)
-        .unwrap_or(0);
+        .position(|c| *c == saved.unwrap_or(ReviewChoice::DEFAULT))
+        .expect("ALL lists every choice");
     let i = ui.select(
         "Valency review and DOI",
         "valency submit asks Hub for these before it finalizes each upload from this folder. A \

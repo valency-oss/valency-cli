@@ -91,7 +91,7 @@ fn finalized(by: FinalizedBy) -> Outcome {
         review_url: status(Finalized).review_url,
         document: None,
         by,
-        review: ReviewSent::No,
+        review: ReviewSent::NotSent,
     }
 }
 
@@ -1454,7 +1454,7 @@ fn a_pdf_finalized_on_its_seed_parse_says_the_render_is_still_running() {
         review_url: "https://hub.valency.io/submit/x".into(),
         document: Some(DocumentState::Processing),
         by: FinalizedBy::ThisRun,
-        review: ReviewSent::No,
+        review: ReviewSent::NotSent,
     };
 
     assert_eq!(
@@ -2968,7 +2968,6 @@ mod review_choice {
     use crate::answers::ReviewChoice;
     use crate::hub::ReviewReceipt;
 
-    /// A folder whose valency.toml has this review choice, and `hub` after it.
     fn choosing(choice: ReviewChoice, hub: &str) -> TempDir {
         let dir = folder(hub);
         let toml = dir.path().join("valency.toml");
@@ -2981,7 +2980,6 @@ mod review_choice {
         dir
     }
 
-    /// A run that creates the submission and saves its answers; finalize is left to each test.
     fn saves(hub: FakeHub) -> FakeHub {
         creates(hub)
             .metadata_replies([Ok(metadata("Parsed title"))])
@@ -3029,7 +3027,6 @@ mod review_choice {
     async fn each_choice_is_sent_after_the_save_and_hubs_receipt_is_reported() {
         for choice in ReviewChoice::ALL {
             let dir = choosing(choice, "");
-            // Hub keeps no DOI without a review, and says so.
             let receipt = ReviewReceipt {
                 review_request_id: Some(Uuid::from_u128(0x4e7)),
                 ..fake::receipt(choice)
@@ -3076,8 +3073,6 @@ mod review_choice {
         }
     }
 
-    /// What the run reports is Hub's answer, not the file's: Hub keeps a review an earlier ask
-    /// started, even when this run asks for neither.
     #[tokio::test(start_paused = true)]
     async fn the_receipt_is_hubs_when_it_differs_from_the_choice() {
         let dir = choosing(ReviewChoice::Neither, "");
@@ -3138,8 +3133,6 @@ mod review_choice {
         assert_eq!(pointer(&dir).submission, Some(SUBMISSION.0));
     }
 
-    /// A lost reply may hide a choice Hub saved. The run stops for the retry loop, which sends
-    /// the same choice to the same open upload, then finalizes it once.
     #[tokio::test(start_paused = true)]
     async fn a_lost_reply_stops_for_a_rerun_that_sends_it_again_to_the_same_upload() {
         let dir = choosing(ReviewChoice::ReviewAndDoi, "");
@@ -3167,7 +3160,6 @@ mod review_choice {
         assert_eq!(pointer(&dir).submission, Some(SUBMISSION.0));
         assert!(calls_named(&hub, |c| matches!(c, Call::Finalize(_))).is_empty());
 
-        // --yes in the retry loop: the rerun finds the upload waiting and finishes it.
         let second = run(&hub, &dir, &Script::answering([true])).await.unwrap();
 
         assert!(
@@ -3209,7 +3201,7 @@ mod review_choice {
         };
         assert_eq!(
             (*review, *by),
-            (ReviewSent::Unconfirmed, FinalizedBy::WizardAfterSave)
+            (ReviewSent::FinalizedElsewhere, FinalizedBy::WizardAfterSave)
         );
         assert_eq!(Exit::from(&outcome), Exit::Ok);
         assert_eq!(outcome.json()["review_choice"], Value::Null);
@@ -3227,7 +3219,6 @@ mod review_choice {
     #[tokio::test(start_paused = true)]
     async fn a_404_on_an_open_upload_stops_before_finalize() {
         let dir = choosing(ReviewChoice::ReviewAndDoi, "");
-        // A Hub without the route answers its own 404, which isn't the CLI's envelope.
         let no_route = HubError::Unexpected {
             status: 404,
             detail: r#"{"detail":"Not Found"}"#.into(),
@@ -3267,7 +3258,6 @@ mod review_choice {
         assert!(calls_named(&hub, |c| matches!(c, Call::Finalize(_))).is_empty());
     }
 
-    /// The choice goes once a run: the finalize after Hub's question sends none.
     #[tokio::test(start_paused = true)]
     async fn the_second_finalize_after_hubs_question_sends_no_second_choice() {
         let dir = choosing(ReviewChoice::ReviewAndDoi, "");
@@ -3312,7 +3302,7 @@ mod review_choice {
         assert!(matches!(
             outcome,
             Outcome::Finalized {
-                review: ReviewSent::No,
+                review: ReviewSent::NotSent,
                 ..
             }
         ));
