@@ -1182,6 +1182,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reinit_enter_keeps_the_saved_review_choice() {
+        let mut folder = Folder::new();
+        fs::write(folder.root().join("main.tex"), ROOT_TEX).unwrap();
+        fs::write(folder.toml(), "review_choice = \"neither\"\n").unwrap();
+
+        folder
+            .init(
+                &terminal_hub().check_replies([Ok(())]),
+                &interview(),
+                None,
+                true,
+                "",
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            valency_toml::read(&folder.toml()).unwrap().review_choice,
+            Some(crate::answers::ReviewChoice::Neither)
+        );
+    }
+
+    #[tokio::test]
     async fn reinit_names_a_missing_manuscript_and_asks_even_for_a_single_replacement() {
         let mut folder = Folder::new();
         fs::write(folder.toml(), "pdf = \"old.pdf\"\n").unwrap();
