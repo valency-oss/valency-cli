@@ -604,7 +604,7 @@
                 "type": "null"
               }
             ],
-            "description": "The LaTeX root, as a manifest path ending in `.tex`. Hub reads this\nfile as the paper and does not pick a root itself; when the file lacks\n`\\documentclass` or `\\begin{document}`, the submission fails with\n`latex_no_root`. Needs `declared_format` `latex` or none.",
+            "description": "The LaTeX root, as a manifest path ending in `.tex`. Hub reads this\nfile as the paper and does not pick a root itself; when the file lacks\n`\\documentclass` or `\\begin{document}`, the submission fails with\n`main_file_invalid`, as it does when the archive has no such entry.\nNeeds `declared_format` `latex` or none.",
             "title": "Main File"
           },
           "target": {
@@ -820,7 +820,7 @@
         "type": "object"
       },
       "DraftV1": {
-        "description": "The byline Hub read from the main file. `main_file` is None when no\n`.tex` file is a LaTeX root; `authors` is then empty.",
+        "description": "The byline Hub read from the main file. `main_file` is None when no\n`.tex` file is a LaTeX root, or when several are and nothing says which is\nthe paper; `authors` is then empty.",
         "examples": [
           {
             "authors": [
@@ -993,6 +993,19 @@
             ],
             "description": "`cli_upgrade_required`: the oldest CLI Hub serves.",
             "title": "Min Version"
+          },
+          "next_review_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`review_limit_reached`: when Hub can take the next review request, if known.",
+            "title": "Next Review At"
           },
           "notice_status": {
             "anyOf": [
@@ -1450,7 +1463,7 @@
             "submission": {
               "id": "7c1e2f4a-3b5d-4e6f-8a9b-0c1d2e3f4a5b",
               "status": "ready_to_finalize",
-              "submission_url": "https://hub.valency.io/submit/7c1e2f4a-3b5d-4e6f-8a9b-0c1d2e3f4a5b"
+              "submission_url": "https://hub.valency.io/submit/continue/7c1e2f4a-3b5d-4e6f-8a9b-0c1d2e3f4a5b"
             },
             "version_of": "0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d"
           }
@@ -2620,6 +2633,74 @@
         "title": "RelatedV1",
         "type": "object"
       },
+      "ReviewChoiceSavedV1": {
+        "description": "What the submission now holds.",
+        "examples": [
+          {
+            "doi": true,
+            "review": true
+          }
+        ],
+        "properties": {
+          "doi": {
+            "description": "A DOI is wanted at Publish.",
+            "title": "Doi",
+            "type": "boolean"
+          },
+          "review": {
+            "description": "The Valency review is asked for.",
+            "title": "Review",
+            "type": "boolean"
+          },
+          "review_request_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The review's request, once it has started. It starts when Hub has read the\npaper in full, so a new upload usually has none yet.",
+            "title": "Review Request Id"
+          }
+        },
+        "required": [
+          "review",
+          "doi"
+        ],
+        "title": "ReviewChoiceSavedV1",
+        "type": "object"
+      },
+      "ReviewChoiceV1": {
+        "additionalProperties": false,
+        "description": "The researcher's answers on Valency's review and a DOI, saved on the\nsubmission before finalize. Finalize carries them to the version.",
+        "examples": [
+          {
+            "doi": true,
+            "review": true
+          }
+        ],
+        "properties": {
+          "doi": {
+            "description": "Ask for a DOI at Publish. A DOI needs the review, so without one Hub saves false.",
+            "title": "Doi",
+            "type": "boolean"
+          },
+          "review": {
+            "description": "Ask for the Valency review. Once asked for, it can't be taken back.",
+            "title": "Review",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "review",
+          "doi"
+        ],
+        "title": "ReviewChoiceV1",
+        "type": "object"
+      },
       "SubmissionStateV1": {
         "description": "Where a submission stands. `ready_to_finalize` is the only state in\nwhich its metadata can be read, saved and finalized.",
         "enum": [
@@ -3014,7 +3095,7 @@
   "paths": {
     "/api/cli/v1/authors/draft": {
       "post": {
-        "description": "Picks the main file with ingest's own rule and returns its authors,\nwith the email, ORCID and affiliations the source gives.",
+        "description": "Picks the main file with ingest's own rule and returns its authors,\nwith the email, ORCID and affiliations the source gives. Only the `.tex`\nheads the CLI sends (at most 16) are seen, and no arXiv `00README.json`,\nso for a large or arXiv project the draft's pick can differ from ingest's\neither way, and so can a project whose pick rests on its figures, `.bib`\nfiles or build output, which the CLI doesn't list. It is a draft: ingest\ndecides.",
         "operationId": "draft_authors_api_cli_v1_authors_draft_post",
         "requestBody": {
           "content": {
@@ -3783,7 +3864,7 @@
     },
     "/api/cli/v1/submissions/{submission_id}/finalize": {
       "post": {
-        "description": "Finalizes the submission into an unpublished draft, as the wizard does.\nThe researcher previews and publishes it on Hub. 422 `answers_invalid`\nnames the answers in this request Hub refused; 422 `metadata_invalid`, a\nsaved field finalize needs, such as `fields.primary` or `license`.",
+        "description": "Finalizes the submission into an unpublished draft, as the wizard does.\nThe researcher previews and publishes it on Hub. 422 `answers_invalid`\nnames the answers in this request Hub refused; 422 `metadata_invalid`, a\nsaved field finalize needs, such as `fields.primary` or `license`, or a\nco-author's address missing or malformed on the list it promotes\n(`authors[i].email`); 422 `finalize_refused` with reason `names_not_set`, an\naccount whose given and family name aren't set yet (set them on Hub, then\nfinalize again), or\n`name_rejected`, a set name Valency support rejected.",
         "operationId": "finalize_api_cli_v1_submissions__submission_id__finalize_post",
         "parameters": [
           {
@@ -4138,6 +4219,120 @@
           }
         },
         "summary": "Get Metadata",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/submissions/{submission_id}/review-choice": {
+      "put": {
+        "description": "Saves the researcher's answers on Valency's review and a DOI, before\nfinalize, as the web asks after an upload. Finalize carries them to the\nversion. Asking again is a no-op. The review starts once Hub has read the\npaper in full. 422 `review_limit_reached` carries `next_review_at`. 404 for\na discarded or finalized submission, or anyone else's.",
+        "operationId": "put_review_choice_api_cli_v1_submissions__submission_id__review_choice_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewChoiceV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewChoiceSavedV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`, `review_limit_reached`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Put Review Choice",
         "tags": [
           "cli"
         ]
