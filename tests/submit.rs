@@ -682,3 +682,74 @@ async fn a_folder_with_no_files_to_send_is_refused_before_any_request() {
             .contains("[hub]")
     );
 }
+
+/// A folder whose valency.toml has `review_choice`, as written before a submit.
+fn folder_choosing(choice: &str) -> TempDir {
+    let dir = folder("");
+    let toml = dir.path().join("valency.toml");
+    let text = fs::read_to_string(&toml).unwrap().replacen(
+        "schema_version = 1\n",
+        &format!("schema_version = 1\nreview_choice = \"{choice}\"\n"),
+        1,
+    );
+    fs::write(toml, text).unwrap();
+    dir
+}
+
+/// The saved choice reaches Hub's review-choice route after the answers are saved and before
+/// finalize, and the run reports what Hub says it saved.
+#[tokio::test]
+async fn a_saved_review_choice_is_sent_to_hub_before_finalize() {
+    let server = MockServer::start().await;
+    finalizes_one(&server).await;
+    Mock::given(method("PUT"))
+        .and(path(format!(
+            "/api/cli/v1/submissions/{SUBMISSION}/review-choice"
+        )))
+        .and(body_json(json!({ "review": true, "doi": true })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "review": true, "doi": true, "review_request_id": null,
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let dir = folder_choosing("review_and_doi");
+
+    let out = valency(&server, &dir, &["submit", "--json"])
+        .output()
+        .unwrap();
+
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["status"], "finalized");
+    assert_eq!(
+        body["review_choice"],
+        json!({ "review_requested": true, "doi_requested": true, "review_request_id": null })
+    );
+    let sent: Vec<String> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| format!("{} {}", r.method, r.url.path()))
+        .collect();
+    let at = |route: &str| {
+        sent.iter()
+            .position(|s| s == route)
+            .unwrap_or_else(|| panic!("{route}: {sent:?}"))
+    };
+    let put = at(&format!(
+        "PUT /api/cli/v1/submissions/{SUBMISSION}/review-choice"
+    ));
+    assert!(
+        at(&format!("PATCH /api/cli/v1/submissions/{SUBMISSION}")) < put,
+        "{sent:?}"
+    );
+    assert!(
+        put < at(&format!(
+            "POST /api/cli/v1/submissions/{SUBMISSION}/finalize"
+        )),
+        "{sent:?}"
+    );
+}
