@@ -572,6 +572,17 @@ pub enum CliError {
         err: Box<ApiError>,
         review_url: String,
     },
+    /// Hub refused the review choice, so the run stopped before finalize and the upload stays
+    /// open: `review_limit_reached`.
+    ReviewChoiceRefused {
+        err: Box<ApiError>,
+        review_url: String,
+    },
+    /// Hub answered 404 for the review choice on a submission that is still open, such as a Hub
+    /// without the route. The run stopped before finalize.
+    ReviewChoiceUnavailable {
+        review_url: String,
+    },
     ConfirmationNeeded(String),
     NotATerminal,
     ValencyTomlExists,
@@ -658,6 +669,8 @@ impl CliError {
             CliError::TomlWrite { .. } => "valency_toml_unwritable",
             CliError::Upload { err, .. } => err.code(),
             CliError::FinalizeRefused { err, .. } => &err.code,
+            CliError::ReviewChoiceRefused { err, .. } => &err.code,
+            CliError::ReviewChoiceUnavailable { .. } => "review_choice_unavailable",
             CliError::QuestionUnanswered { .. } => "confirmation_needed",
             CliError::DuplicateAnswer { .. } => "duplicate_answer_invalid",
             CliError::ConfirmationNeeded(_) => "confirmation_needed",
@@ -711,6 +724,20 @@ impl CliError {
                 if err.reason.as_deref() == Some(next::INTEGRITY_RESPONSE_REQUIRED) {
                     error.insert("message".into(), integrity_question(err).into());
                 }
+                self.next().add_to(&mut error);
+                return serde_json::json!({ "error": error });
+            }
+            CliError::ReviewChoiceRefused { err, review_url } => {
+                let mut error = err.body.as_object().cloned().unwrap_or_default();
+                error.insert("review_url".into(), review_url.as_str().into());
+                self.next().add_to(&mut error);
+                return serde_json::json!({ "error": error });
+            }
+            CliError::ReviewChoiceUnavailable { review_url } => {
+                let mut error = serde_json::Map::new();
+                error.insert("code".into(), self.code().into());
+                error.insert("message".into(), self.to_string().into());
+                error.insert("review_url".into(), review_url.as_str().into());
                 self.next().add_to(&mut error);
                 return serde_json::json!({ "error": error });
             }
@@ -792,6 +819,17 @@ impl fmt::Display for CliError {
                     )
                 }
             }
+            CliError::ReviewChoiceRefused { err, review_url } => write!(
+                f,
+                "{}\nThe submission, still open on Hub: {review_url}",
+                HubError::Api(err.clone())
+            ),
+            CliError::ReviewChoiceUnavailable { review_url } => write!(
+                f,
+                "Hub didn't take the review and DOI choice in valency.toml for this submission, \
+                 which is still open, so it wasn't finalized (review_choice_unavailable). This Hub \
+                 may not take the choice from the CLI yet.\nThe submission: {review_url}"
+            ),
             CliError::QuestionUnanswered { err, review_url } => {
                 write!(f, "{}", question_unanswered(err))?;
                 write_question(f, err, review_url)

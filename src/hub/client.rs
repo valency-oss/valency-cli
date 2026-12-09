@@ -296,6 +296,18 @@ impl HubApi for Hub {
         Ok(w.into())
     }
 
+    async fn save_review_choice(
+        &self,
+        id: SubmissionId,
+        choice: ReviewChoice,
+    ) -> Result<ReviewReceipt, HubError> {
+        let request = self
+            .request(Method::PUT, &format!("submissions/{id}/review-choice"))
+            .json(&convert::review_choice(choice));
+        let w: wire::ReviewChoiceSavedV1 = self.read(request).await?;
+        Ok(w.into())
+    }
+
     async fn discard(&self, id: SubmissionId) -> Result<(), HubError> {
         self.send(self.request(Method::DELETE, &format!("submissions/{id}")))
             .await?;
@@ -349,7 +361,7 @@ impl HubApi for Hub {
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
-    use wiremock::matchers::{body_partial_json, header, method, path};
+    use wiremock::matchers::{body_json, body_partial_json, header, method, path};
     use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
     use super::*;
@@ -544,6 +556,106 @@ mod tests {
             .await
             .unwrap();
         hub.finalize(SUBMISSION, &answers()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_review_choice_is_a_put_of_two_answers_and_reads_hubs_receipt() {
+        use crate::answers::ReviewChoice;
+        for (choice, review, doi) in [
+            (ReviewChoice::ReviewAndDoi, true, true),
+            (ReviewChoice::ReviewOnly, true, false),
+            (ReviewChoice::Neither, false, false),
+        ] {
+            let server = MockServer::start().await;
+            let request = "4e7c1a2b-3d4e-4f5a-8b6c-7d8e9f0a1b2c";
+            Mock::given(method("PUT"))
+                .and(path(format!(
+                    "/api/cli/v1/submissions/{SUBMISSION}/review-choice"
+                )))
+                .and(header("authorization", format!("Bearer {TOKEN}")))
+                .and(body_json(json!({ "review": review, "doi": doi })))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "review": review, "doi": doi, "review_request_id": request,
+                })))
+                .expect(1)
+                .mount(&server)
+                .await;
+
+            let receipt = hub(&server)
+                .save_review_choice(SUBMISSION, choice)
+                .await
+                .unwrap();
+
+            assert_eq!(
+                receipt,
+                ReviewReceipt {
+                    review_requested: review,
+                    doi_requested: doi,
+                    review_request_id: Some(request.parse().unwrap()),
+                },
+                "{choice:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_weekly_review_limit_keeps_hubs_next_review_at() {
+        let server = MockServer::start().await;
+        let body = json!({ "error": {
+            "code": "review_limit_reached",
+            "message": "The weekly limit on Valency reviews is reached.",
+            "next_review_at": "2026-12-14T09:30:00Z",
+        }});
+        route(
+            &server,
+            "PUT",
+            &format!("submissions/{SUBMISSION}/review-choice"),
+            422,
+            Some(body),
+        )
+        .await;
+
+        let err = hub(&server)
+            .save_review_choice(SUBMISSION, crate::answers::ReviewChoice::ReviewAndDoi)
+            .await
+            .unwrap_err();
+
+        let HubError::Api(api) = &err else {
+            panic!("{err:?}");
+        };
+        assert_eq!(api.code, "review_limit_reached");
+        assert_eq!(
+            api.next_review_at,
+            Some("2026-12-14T09:30:00Z".parse().unwrap())
+        );
+    }
+
+    /// The review choice has its own route: it never rides on the answers Hub checks, the
+    /// metadata it saves or the finalize.
+    #[tokio::test]
+    async fn the_review_choice_stays_out_of_every_other_body() {
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200).set_body_json(example("SubmissionStatusV1")))
+            .mount(&server)
+            .await;
+        let hub = hub(&server);
+        let mut answers = answers();
+        answers.review_choice = Some(crate::answers::ReviewChoice::ReviewAndDoi);
+
+        hub.check(&answers, Some(WORK)).await.unwrap();
+        let (metadata, etag) = fake::metadata("Parsed title");
+        hub.save_metadata(SUBMISSION, &metadata.with_answers(&answers), &etag)
+            .await
+            .unwrap();
+        hub.finalize(SUBMISSION, &answers).await.unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 3);
+        for request in requests {
+            let body = String::from_utf8(request.body).unwrap();
+            assert!(!body.contains("review"), "{}: {body}", request.url.path());
+        }
     }
 
     #[tokio::test]

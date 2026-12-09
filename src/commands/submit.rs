@@ -15,7 +15,7 @@ use crate::exit::Exit;
 use crate::hub::error::{ApiError, MatchRelationship, NoticeStatus, Question};
 use crate::hub::{
     AuthorNote, Disposition, DocumentState, Failure, HubApi, HubError, QuestionAnswer,
-    QuestionReply, SubmissionId, SubmissionState, SubmissionStatus, Work, WorkId,
+    QuestionReply, ReviewReceipt, SubmissionId, SubmissionState, SubmissionStatus, Work, WorkId,
 };
 use crate::next::{self, Next};
 use crate::output::outln;
@@ -28,6 +28,11 @@ pub mod status;
 
 use dry_run::decimal_size;
 
+/// Said when a run finishes an upload with no review choice to send.
+pub const NO_REVIEW_CHOICE: &str = "No review or DOI choice is saved in valency.toml, so this run \
+                                    leaves the upload's choices on Hub as they are. To choose, run \
+                                    valency init, or add review_choice to valency.toml; submit then \
+                                    sends it for each upload it finishes from this folder.";
 const PARSING: &str = "Hub is parsing your paper (usually 30 to 90 seconds)…";
 const CHECKING_UPLOAD: &str = "Checking whether Hub got the upload an earlier run started…";
 const FIRST_POLL: Duration = Duration::from_secs(2);
@@ -67,6 +72,7 @@ pub enum Outcome {
         review_url: String,
         document: Option<DocumentState>,
         by: FinalizedBy,
+        review: ReviewSent,
     },
     Unchanged {
         work: WorkId,
@@ -102,11 +108,25 @@ pub enum FinalizedBy {
     WizardAfterSave,
 }
 
+/// What this run learned of the upload's review and DOI choice.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReviewSent {
+    /// None sent: valency.toml has no choice, or this run didn't finish the upload.
+    #[default]
+    No,
+    /// Hub saved it, and said what the upload now holds.
+    Saved(ReviewReceipt),
+    /// Hub answered 404 for it, and the submission turned out finalized elsewhere.
+    Unconfirmed,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
     Interrupted,
     WaitExpired,
     RateLimited,
+    /// No answer from Hub to the review choice, which it may have saved: finalize waits.
+    ReviewChoiceUnconfirmed,
 }
 
 pub fn next_step(remote: &Remote, archive_sha: &Sha256, ours: bool) -> Step {
@@ -124,6 +144,7 @@ pub fn next_step(remote: &Remote, archive_sha: &Sha256, ours: bool) -> Step {
                 review_url: s.review_url.clone(),
                 document: s.document,
                 by: FinalizedBy::Earlier,
+                review: ReviewSent::No,
             }),
             Failed => Step::Done(Outcome::Failed {
                 failure: s.failure.clone(),
@@ -364,6 +385,15 @@ struct Turns {
     /// Hub's `own_work` refusal, kept while the folder it linked is read again: unless the files
     /// are that paper's current version, it is the answer, and a new version would only repeat it.
     own_work: Option<Box<ApiError>>,
+    review: ReviewSent,
+    no_choice_said: bool,
+}
+
+/// After the review choice: finalize, read where the submission stands, or stop with this.
+enum AfterChoice {
+    Finalize,
+    Read,
+    Stop(Outcome),
 }
 
 impl<H: HubApi, U: Ui> Run<'_, H, U> {
@@ -427,7 +457,11 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                         return Ok(stopped);
                     }
                 }
-                Step::Finish(id) => self.finish(id, &mut turns).await?,
+                Step::Finish(id) => {
+                    if let Some(stop) = self.finish(id, &mut turns).await? {
+                        return Ok(stop);
+                    }
+                }
                 Step::ConfirmThenFinish(id) => {
                     let question = format!(
                         "Submission {} is waiting in review on Hub. Finish it with the answers \
@@ -438,7 +472,9 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                         return Ok(self.declined());
                     }
                     turns.ours = true;
-                    self.finish(id, &mut turns).await?;
+                    if let Some(stop) = self.finish(id, &mut turns).await? {
+                        return Ok(stop);
+                    }
                 }
                 Step::ConfirmNewVersion { .. } if turns.own_work.is_some() => {
                     let refused = turns.own_work.take().expect("checked");
@@ -664,9 +700,14 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
         }
     }
 
-    async fn finish(&self, id: SubmissionId, turns: &mut Turns) -> Result<(), CliError> {
+    /// `Some` when the run stops before finalize.
+    async fn finish(
+        &self,
+        id: SubmissionId,
+        turns: &mut Turns,
+    ) -> Result<Option<Outcome>, CliError> {
         self.ui.activity("Saving your answers...");
-        let finalized = async {
+        let saved = async {
             let (metadata, etag) = self.hub.metadata(id).await?;
             self.hub
                 .save_metadata(id, &metadata.with_answers(self.answers), &etag)
@@ -682,10 +723,20 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
             if self.pointer.borrow().work.is_some() && metadata.authors_editable() {
                 self.say_author_notes(id).await;
             }
-            self.ui.activity("Finalizing your submission...");
-            self.hub.finalize(id, self.answers).await
+            Ok(())
         }
         .await;
+        let finalized = match saved {
+            Ok(()) => match self.send_review_choice(id, turns).await? {
+                AfterChoice::Finalize => {
+                    self.ui.activity("Finalizing your submission...");
+                    self.hub.finalize(id, self.answers).await
+                }
+                AfterChoice::Read => return Ok(None),
+                AfterChoice::Stop(outcome) => return Ok(Some(outcome)),
+            },
+            Err(err) => Err(err),
+        };
         match finalized {
             Ok(status) => {
                 turns.finalized_here = true;
@@ -696,11 +747,71 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 turns.finish_conflicted = true;
             }
             Err(HubError::Api(err)) if err.code == "finalize_refused" => {
-                return self.refused_at_finalize(id, err, turns).await;
+                self.refused_at_finalize(id, err, turns).await?;
             }
             Err(err) => return Err(err.into()),
         }
-        Ok(())
+        Ok(None)
+    }
+
+    /// Sends valency.toml's review choice, once a run, after the answers are saved and before
+    /// the first finalize. Finalize closes the upload to the choice for good, so a refused or
+    /// unconfirmed choice stops the run with the upload open.
+    async fn send_review_choice(
+        &self,
+        id: SubmissionId,
+        turns: &mut Turns,
+    ) -> Result<AfterChoice, CliError> {
+        let Some(choice) = self.answers.review_choice else {
+            if !turns.no_choice_said {
+                turns.no_choice_said = true;
+                self.ui.say(NO_REVIEW_CHOICE);
+            }
+            return Ok(AfterChoice::Finalize);
+        };
+        if turns.review != ReviewSent::No {
+            return Ok(AfterChoice::Finalize);
+        }
+        let review_url = || self.review_url.borrow().clone().unwrap_or_default();
+        self.ui.activity("Saving your review and DOI choice...");
+        match self.hub.save_review_choice(id, choice).await {
+            Ok(receipt) => {
+                turns.review = ReviewSent::Saved(receipt);
+                Ok(AfterChoice::Finalize)
+            }
+            Err(HubError::Api(err)) if err.code == "review_limit_reached" => {
+                Err(CliError::ReviewChoiceRefused {
+                    err,
+                    review_url: review_url(),
+                })
+            }
+            Err(err) if err.status() == Some(404) => match self.hub.submission(id).await {
+                Ok(status) if status.state == SubmissionState::ReadyToFinalize => {
+                    Err(CliError::ReviewChoiceUnavailable {
+                        review_url: review_url(),
+                    })
+                }
+                Ok(status) => {
+                    if status.state == SubmissionState::Finalized {
+                        turns.review = ReviewSent::Unconfirmed;
+                        turns.finish_conflicted = true;
+                    }
+                    turns.finalized = Some(status);
+                    Ok(AfterChoice::Read)
+                }
+                Err(err) if not_found(&err) => {
+                    Ok(AfterChoice::Stop(Outcome::Gone(Gone::Submission(id))))
+                }
+                Err(err) if unanswered(&err) => Ok(AfterChoice::Stop(
+                    self.stopped(Stop::ReviewChoiceUnconfirmed),
+                )),
+                Err(err) => Err(err.into()),
+            },
+            Err(err) if unanswered(&err) => Ok(AfterChoice::Stop(
+                self.stopped(Stop::ReviewChoiceUnconfirmed),
+            )),
+            Err(err) => Err(err.into()),
+        }
     }
 
     fn refused(&self, err: Box<ApiError>) -> CliError {
@@ -973,6 +1084,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                     review_url,
                     document,
                     by,
+                    review: turns.review,
                 }
             }
             Outcome::Failed {
@@ -1066,6 +1178,14 @@ fn predates_paper_choice(err: &ApiError) -> bool {
         })
 }
 
+/// The request may have reached Hub, which didn't answer: no reply, or a gateway's error page.
+fn unanswered(err: &HubError) -> bool {
+    matches!(
+        err,
+        HubError::Network(_) | HubError::Unexpected { status: 500.., .. }
+    )
+}
+
 fn not_found(err: &HubError) -> bool {
     matches!(err, HubError::Api(api) if api.status == 404 && api.code == "not_found")
 }
@@ -1108,6 +1228,7 @@ impl Outcome {
                 review_url,
                 document,
                 by,
+                review,
                 ..
             } => {
                 lines.push(match by {
@@ -1135,6 +1256,7 @@ impl Outcome {
                             .into(),
                     );
                 }
+                lines.extend(review.lines());
             }
             Outcome::Unchanged { title, linked, .. } => {
                 lines.push(format!(
@@ -1187,6 +1309,10 @@ impl Outcome {
                         "Stopped at the --wait limit; Hub is still working.".into()
                     }
                     Stop::RateLimited => "Hub is rate limiting requests (rate_limited).".into(),
+                    Stop::ReviewChoiceUnconfirmed => "Hub didn't confirm it saved the review and \
+                                                      DOI choice (review_choice_unconfirmed), so \
+                                                      this run stopped before finalizing."
+                        .into(),
                 });
                 if let Some(url) = review_url {
                     lines.push(format!("The submission: {url}"));
@@ -1222,6 +1348,7 @@ impl Outcome {
                 review_url,
                 document,
                 by,
+                review,
             } => json!({
                 "status": "finalized",
                 "review_url": review_url,
@@ -1238,6 +1365,7 @@ impl Outcome {
                     DocumentState::Failed => "failed",
                     DocumentState::Unknown => "unknown",
                 }),
+                "review_choice": review.json(),
             }),
             Outcome::Unchanged {
                 work,
@@ -1277,6 +1405,7 @@ impl Outcome {
                     Stop::Interrupted => "interrupted",
                     Stop::WaitExpired => "wait_expired",
                     Stop::RateLimited => "rate_limited",
+                    Stop::ReviewChoiceUnconfirmed => "review_choice_unconfirmed",
                 },
             }),
             Outcome::UnknownState { review_url } => json!({ "error": {
@@ -1289,6 +1418,44 @@ impl Outcome {
                 "message": message,
                 "review_url": review_url,
             }}),
+        }
+    }
+}
+
+impl ReviewSent {
+    fn lines(self) -> Vec<String> {
+        match self {
+            ReviewSent::No => vec![],
+            ReviewSent::Saved(receipt) => vec![
+                if receipt.review_requested {
+                    "Valency review requested on the upload."
+                } else {
+                    "No Valency review requested on the upload."
+                }
+                .into(),
+                if receipt.doi_requested {
+                    "DOI preference saved on the upload. Confirm it when you publish on Hub."
+                } else {
+                    "No DOI preference saved on the upload."
+                }
+                .into(),
+            ],
+            ReviewSent::Unconfirmed => vec![
+                "This run couldn't confirm the review and DOI choice in valency.toml; the Review \
+                 tab on Hub shows whether a review was requested."
+                    .into(),
+            ],
+        }
+    }
+
+    fn json(self) -> Value {
+        match self {
+            ReviewSent::Saved(receipt) => json!({
+                "review_requested": receipt.review_requested,
+                "doi_requested": receipt.doi_requested,
+                "review_request_id": receipt.review_request_id,
+            }),
+            ReviewSent::No | ReviewSent::Unconfirmed => Value::Null,
         }
     }
 }

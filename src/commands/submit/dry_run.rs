@@ -4,7 +4,8 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::{Gone, Outcome, Pointer, Remote, Step, next_step, read, short};
+use super::{Gone, NO_REVIEW_CHOICE, Outcome, Pointer, Remote, Step, next_step, read, short};
+use crate::answers::ReviewChoice;
 use crate::archive::{self, Limits, Packed};
 use crate::cli::CliError;
 use crate::exit::Exit;
@@ -253,6 +254,10 @@ pub async fn dry_run(
     if version_note.is_some() && plan.sends_answers() {
         errln!("{VERSION_NOTE}");
     }
+    let review_choice = review_choice_json(answers.review_choice, &plan);
+    if plan.sends_answers() {
+        errln!("{}", review_choice["message"].as_str().expect("a string"));
+    }
     paper["applies"] = json!(plan.uploads());
     if !plan.uploads() {
         errln!("{NOT_SENT}");
@@ -266,9 +271,35 @@ pub async fn dry_run(
         let mut ready = ready_json(&packed);
         ready["plan"] = plan.json();
         ready["paper"] = paper;
+        ready["review_choice"] = review_choice;
         outln!("{ready}");
     }
     Ok(Exit::Ok)
+}
+
+/// What submit would do with valency.toml's review choice. It applies wherever the plan sends the
+/// answers, which may still stop at a question first.
+fn review_choice_json(choice: Option<ReviewChoice>, plan: &Plan) -> Value {
+    let message = match choice {
+        Some(choice) => {
+            let asks = match choice {
+                ReviewChoice::ReviewAndDoi => "a Valency review and a DOI preference",
+                ReviewChoice::ReviewOnly => "a Valency review and no DOI preference",
+                ReviewChoice::Neither => "no Valency review and no DOI preference",
+            };
+            format!(
+                "Before finalizing, would save review_choice = \"{}\" on the upload: {asks}. \
+                 Hub decides what it can grant; a dry run doesn't ask it.",
+                choice.key()
+            )
+        }
+        None => NO_REVIEW_CHOICE.to_owned(),
+    };
+    json!({
+        "choice": choice.map(ReviewChoice::key),
+        "applies": choice.is_some() && plan.sends_answers(),
+        "message": message,
+    })
 }
 
 /// How Hub will read the paper, and anything the researcher may want to change about it.

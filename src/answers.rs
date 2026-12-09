@@ -40,6 +40,11 @@ the researcher gives. Keys marked * are required.
                       formal_proof (add proof_system: "lean4", the default, or "bend2"),
                       formal_proof_registry, proof_link or astra.
   version_notes       For a new version of a paper on Hub: what changed.
+  review_choice       Valency's review and a DOI for each upload submit finishes from this
+                      folder: "review_and_doi", "review_only" or "neither". A review uses
+                      Hub's weekly allowance of Valency reviews; the DOI is confirmed when
+                      the researcher publishes on Hub. Leave it out to leave the upload's
+                      choice on Hub as it is.
   title, abstract     Only to replace what Hub reads from the paper.
   attested *          true, once the researcher confirms: "I am an author of this work or am
                       authorized to submit it on behalf of an organization on its byline."
@@ -80,7 +85,54 @@ pub struct Answers {
     pub r#abstract: Option<String>,
     pub attested: Attested,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_choice: Option<ReviewChoice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hub: Option<HubPointer>,
+}
+
+/// The researcher's answer on Valency's review and a DOI, the three the web offers after an
+/// upload. `submit` sends it to Hub before finalize; Hub decides what it can grant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewChoice {
+    ReviewAndDoi,
+    ReviewOnly,
+    Neither,
+}
+
+impl ReviewChoice {
+    /// In the order the web offers them, its default first.
+    pub const ALL: [ReviewChoice; 3] = [
+        ReviewChoice::ReviewAndDoi,
+        ReviewChoice::ReviewOnly,
+        ReviewChoice::Neither,
+    ];
+
+    /// As valency.toml spells it.
+    pub fn key(self) -> &'static str {
+        match self {
+            ReviewChoice::ReviewAndDoi => "review_and_doi",
+            ReviewChoice::ReviewOnly => "review_only",
+            ReviewChoice::Neither => "neither",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ReviewChoice::ReviewAndDoi => "Request a Valency review and a DOI",
+            ReviewChoice::ReviewOnly => "Request a Valency review only",
+            ReviewChoice::Neither => "Request neither",
+        }
+    }
+
+    /// Hub's `review` and `doi`.
+    pub fn review_and_doi(self) -> (bool, bool) {
+        match self {
+            ReviewChoice::ReviewAndDoi => (true, true),
+            ReviewChoice::ReviewOnly => (true, false),
+            ReviewChoice::Neither => (false, false),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

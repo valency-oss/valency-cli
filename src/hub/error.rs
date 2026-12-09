@@ -57,6 +57,8 @@ pub struct ApiError {
     /// it takes this account's next one, from `Retry-After`.
     pub cap: Option<i64>,
     pub retry_after: Option<Duration>,
+    /// `review_limit_reached`: when Hub can take the next review request, if it knows.
+    pub next_review_at: Option<jiff::Timestamp>,
     pub body: Value,
     /// `token_permission`: VALENCY_TOKEN's hint, so the researcher can find it in Hub.
     pub token_hint: Option<String>,
@@ -273,6 +275,9 @@ impl fmt::Display for HubError {
                 if let Some(reason) = &err.reason {
                     write!(f, "\n  reason: {reason}")?;
                 }
+                if let Some(at) = &err.next_review_at {
+                    write!(f, "\n  next_review_at: {at}")?;
+                }
                 for path in &err.paths {
                     write!(f, "\n  {path}")?;
                 }
@@ -402,6 +407,7 @@ impl ApiError {
             min_version: wire.min_version,
             cap: wire.cap,
             retry_after: None,
+            next_review_at: wire.next_review_at,
             body,
             token_hint: None,
         }

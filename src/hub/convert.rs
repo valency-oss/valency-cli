@@ -623,6 +623,21 @@ pub(super) fn question_reply(reply: &QuestionReply) -> wire::IntegrityAnswerV1 {
     }
 }
 
+pub(super) fn review_choice(choice: ReviewChoice) -> wire::ReviewChoiceV1 {
+    let (review, doi) = choice.review_and_doi();
+    wire::ReviewChoiceV1 { review, doi }
+}
+
+impl From<wire::ReviewChoiceSavedV1> for ReviewReceipt {
+    fn from(w: wire::ReviewChoiceSavedV1) -> Self {
+        ReviewReceipt {
+            review_requested: w.review,
+            doi_requested: w.doi,
+            review_request_id: w.review_request_id,
+        }
+    }
+}
+
 impl From<wire::IntegrityAnsweredV1> for Answered {
     fn from(w: wire::IntegrityAnsweredV1) -> Self {
         Answered {

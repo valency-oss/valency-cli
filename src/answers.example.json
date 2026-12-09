@@ -45,5 +45,6 @@
       { "role": "formal_proof", "proof_system": "lean4", "url": "https://github.com/ada/ocean-heat-proofs" }
     ]
   },
-  "attested": true
+  "attested": true,
+  "review_choice": "review_and_doi"
 }

@@ -18,6 +18,11 @@ fn example(name: &str) -> Value {
     contract["components"]["schemas"][name]["examples"][0].clone()
 }
 
+const NO_REVIEW_CHOICE: &str = "No review or DOI choice is saved in valency.toml, so this run \
+                                leaves the upload's choices on Hub as they are. To choose, run \
+                                valency init, or add review_choice to valency.toml; submit then \
+                                sends it for each upload it finishes from this folder.";
+
 fn copy_dir(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for entry in fs::read_dir(from).unwrap() {
@@ -148,13 +153,15 @@ async fn a_ready_folder_is_finalized_in_one_run() {
         &lines[2..],
         [
             "Saved your answers",
+            NO_REVIEW_CHOICE,
             &format!("Finalized. Preview and publish it on Hub: {url}"),
             "The full render is still running; the preview appears at the same link when it's done.",
         ]
     );
     assert_eq!(
         serde_json::from_slice::<Value>(&out.stdout).unwrap(),
-        json!({ "status": "finalized", "review_url": url, "work_id": WORK, "document": "processing", "finalized_by": "this_run" })
+        json!({ "status": "finalized", "review_url": url, "work_id": WORK, "document": "processing",
+                "finalized_by": "this_run", "review_choice": null })
     );
     let toml = fs::read_to_string(dir.path().join("valency.toml")).unwrap();
     assert!(
@@ -751,5 +758,35 @@ async fn a_saved_review_choice_is_sent_to_hub_before_finalize() {
             "POST /api/cli/v1/submissions/{SUBMISSION}/finalize"
         )),
         "{sent:?}"
+    );
+}
+
+/// A valency.toml from before review_choice still submits, and asks Hub for nothing about the
+/// review or the DOI.
+#[tokio::test]
+async fn a_valency_toml_from_0_1_0_submits_without_a_review_choice() {
+    let server = MockServer::start().await;
+    finalizes_one(&server).await;
+    let dir = folder("");
+    let old = include_str!("fixtures/answers/v0.1.0.toml");
+    // The paper isn't on Hub yet.
+    let unlinked = &old[..old.find("[hub]").unwrap()];
+    fs::write(dir.path().join("valency.toml"), unlinked).unwrap();
+
+    let out = valency(&server, &dir, &["submit", "--json"])
+        .output()
+        .unwrap();
+
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains(NO_REVIEW_CHOICE), "{stderr}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["review_choice"], Value::Null);
+    let requests = server.received_requests().await.unwrap();
+    assert!(
+        requests
+            .iter()
+            .all(|r| !r.url.path().ends_with("/review-choice")),
+        "{requests:?}"
     );
 }

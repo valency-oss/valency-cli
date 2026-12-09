@@ -254,7 +254,18 @@ pub async fn init(
             }
             ui.activity("Preparing the author list...");
             let draft = authors::draft(hub, root, &me.user, entries, chosen.as_ref()).await?;
-            let mut answers = prompts::ask_all(ui, &reference, draft, &me.user, target.is_some())?;
+            let saved_choice = path
+                .exists()
+                .then(|| valency_toml::read_review_choice(&path).ok().flatten())
+                .flatten();
+            let mut answers = prompts::ask_all(
+                ui,
+                &reference,
+                draft,
+                &me.user,
+                target.is_some(),
+                saved_choice,
+            )?;
             paper::set(&mut answers, chosen);
             (answers, Some(reading))
         }
@@ -655,6 +666,72 @@ mod tests {
         );
     }
 
+    /// The answers' review choice is written as given, and left out when they leave it out.
+    #[tokio::test]
+    async fn answers_write_the_review_choice_only_when_they_give_one() {
+        for (given, written) in [
+            (
+                Some("review_only"),
+                Some(crate::answers::ReviewChoice::ReviewOnly),
+            ),
+            (Some("neither"), Some(crate::answers::ReviewChoice::Neither)),
+            (None, None),
+        ] {
+            let mut folder = Folder::new();
+            let answers = match given {
+                Some(choice) => ANSWERS.replace(
+                    "\"attested\": true",
+                    &format!("\"attested\": true, \"review_choice\": \"{choice}\""),
+                ),
+                None => ANSWERS.to_owned(),
+            };
+
+            folder
+                .init(
+                    &hub(),
+                    &Script::without_terminal(),
+                    Some(AnswersSource::Stdin),
+                    false,
+                    &answers,
+                )
+                .await
+                .unwrap();
+
+            let text = fs::read_to_string(folder.toml()).unwrap();
+            assert_eq!(text.contains("review_choice"), given.is_some(), "{text}");
+            assert_eq!(
+                valency_toml::read(&folder.toml()).unwrap().review_choice,
+                written
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn answers_with_a_review_choice_hub_doesnt_offer_are_refused_before_hub() {
+        let mut folder = Folder::new();
+        let answers = ANSWERS.replace(
+            "\"attested\": true",
+            "\"attested\": true, \"review_choice\": \"doi_only\"",
+        );
+        let hub = FakeHub::default();
+
+        let err = folder
+            .init(
+                &hub,
+                &Script::without_terminal(),
+                Some(AnswersSource::Stdin),
+                false,
+                &answers,
+            )
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.code(), "answers_invalid");
+        assert!(err.to_string().contains("doi_only"), "{err}");
+        assert!(hub.calls().is_empty());
+        assert!(!folder.toml().exists());
+    }
+
     #[test]
     fn the_example_in_the_help_is_answers_init_takes() {
         let answers = AnswersSource::Stdin.read(crate::answers::EXAMPLE.as_bytes());
@@ -1023,6 +1100,7 @@ mod tests {
         vec![
             ("License", Pick("CC BY")),
             ("Has this paper", No),
+            ("Valency review and DOI", Enter),
             ("Primary field", Pick("Oceanography")),
             ("Topics", Picks(vec![])),
             ("Tags", Type("")),

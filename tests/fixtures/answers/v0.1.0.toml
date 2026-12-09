@@ -1,0 +1,36 @@
+# valency.toml as valency 0.1.0 wrote it, before review_choice: submit must take it as it is
+schema_version = 1
+license = "CC-BY-4.0"
+keywords = ["ocean heat", "argo floats"]
+attested = true
+
+[fields]
+primary = "oceanography"
+
+[[authors]]
+given_names = "Ada"
+family_name = "Lovelace"
+appears_as = "A. Lovelace"
+email = "ada@example.edu"
+orcid = "0000-0002-1825-0097"
+me = true
+affiliations = [{ name = "University of London", country = "GB" }]
+
+[[authors]]
+given_names = "Charles"
+family_name = "Babbage"
+email = "cb@example.org"
+affiliations = [{ name = "Analytical Engines Ltd" }]
+
+[[authors]]
+organization = "O_7f3k2m9q"
+
+[ai]
+none = true
+
+[ancillary]
+answer = "no"
+
+[hub] # written by `valency submit`; delete it to submit as a new paper
+submission = "7c1e2f0a-5b0d-4c61-9a59-2f4d8f0e6b10"
+work = "0b6f3c2e-8d1a-4f5b-9c7e-2a4d6f8b0c1e"
