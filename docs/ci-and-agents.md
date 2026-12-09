@@ -39,7 +39,7 @@ jobs:
   submit:
     runs-on: ubuntu-latest
     env:
-      VALENCY_VERSION: v0.1.0
+      VALENCY_VERSION: v0.1.0 # a valency.toml with review_choice needs a later release
     steps:
       - uses: actions/checkout@v4
       - name: Build paper
