@@ -113,9 +113,9 @@ Finalizing closes the upload to the choice, so `submit` stops before it finalize
 | Hub's answer | What `submit` does |
 | --- | --- |
 | `review_limit_reached` | Exits `1`. The error has Hub's `next_review_at` and the upload's `review_url`. Run `submit` again after that time, or set `review_choice = "neither"` to finalize without a review. |
-| No answer, or a gateway error | Exits `75` with `status: "incomplete"` and `reason: "review_choice_unconfirmed"`. Run the same command again; it sends the same choice to the same upload. |
+| No answer, or a 5xx error | Exits `75` with `status: "incomplete"` and `reason: "review_choice_unconfirmed"`. Run the same command again; it sends the same choice to the same upload. |
 | `404`, and the upload is finalized | Exits `0` and says that this run couldn't confirm the choice. `review_choice` is `null`. |
-| `404`, and the upload is still open | Exits `1` with `review_choice_unavailable`, for example from a Hub that doesn't take the choice from the CLI yet. |
+| `404`, and the upload is not finalized or failed | Exits `1` with `review_choice_unavailable`, for example from a Hub that doesn't take the choice from the CLI yet. |
 | `404`, and the upload is gone | Exits `1` with `hub_pointer_not_found`. |
 
 ### JSON output

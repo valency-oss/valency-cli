@@ -777,7 +777,12 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 })
             }
             Err(err) if err.status() == Some(404) => match self.hub.submission(id).await {
-                Ok(status) if status.state == SubmissionState::ReadyToFinalize => {
+                Ok(status)
+                    if !matches!(
+                        status.state,
+                        SubmissionState::Finalized | SubmissionState::Failed
+                    ) =>
+                {
                     Err(CliError::ReviewChoiceUnavailable {
                         review_url: review_url(),
                     })
@@ -1169,12 +1174,9 @@ fn predates_paper_choice(err: &ApiError) -> bool {
         })
 }
 
-/// The request may have reached Hub and been saved: no reply, or a gateway's error page.
+/// The request may have reached Hub and been saved: no reply, or a 5xx from Hub or a gateway.
 fn unanswered(err: &HubError) -> bool {
-    matches!(
-        err,
-        HubError::Network(_) | HubError::Unexpected { status: 500.., .. }
-    )
+    matches!(err, HubError::Network(_)) || err.status().is_some_and(|s| s >= 500)
 }
 
 fn not_found(err: &HubError) -> bool {

@@ -3240,6 +3240,45 @@ mod review_choice {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_404_on_an_upload_still_processing_stops_before_finalize() {
+        let dir = choosing(ReviewChoice::ReviewAndDoi, "");
+        let hub = saves(FakeHub::default())
+            .review_choice_replies([Err(fake::api_error(404, "not_found"))])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize, Processing]));
+
+        let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
+
+        assert_eq!(err.code(), "review_choice_unavailable");
+        assert_eq!(
+            calls_named(&hub, |c| matches!(c, Call::ReviewChoice { .. })).len(),
+            1
+        );
+        assert!(calls_named(&hub, |c| matches!(c, Call::Finalize(_))).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_5xx_from_hub_on_the_choice_is_unconfirmed() {
+        let dir = choosing(ReviewChoice::ReviewAndDoi, "");
+        let hub = saves(FakeHub::default())
+            .review_choice_replies([Err(fake::api_error(502, "bad_gateway"))])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+
+        let outcome = run(&hub, &dir, &Script::default()).await.unwrap();
+
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Stopped {
+                    why: Stop::ReviewChoiceUnconfirmed,
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
+        assert!(calls_named(&hub, |c| matches!(c, Call::Finalize(_))).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_404_on_an_upload_gone_from_hub_is_the_missing_pointer() {
         let dir = choosing(ReviewChoice::ReviewAndDoi, "");
         let hub = saves(FakeHub::default())
