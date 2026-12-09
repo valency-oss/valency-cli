@@ -42,7 +42,7 @@ On the unattended path:
   missing, Hub refuses the answers with `who` set to `researcher`: report that and stop.
 - **Hub's duplicate question**: answer it only when you know (an update of the matched paper is
   `new-version`); otherwise report it, as the researcher's call, and stop.
-- **Pass `--yes`** to `init` and `submit`, so a question doesn't stop the run.
+- **Pass `--yes`** to `init` and `submit` so questions don't stop the run; never invent a `review_choice`.
 - **Honor both `who` and `retry`.** When `who` is `researcher`, report `next` and any
   `review_url` and stop. If `retry` is `true`, follow `next` and the ten-minute limit below.
   If `retry` is `false`, correct what `next` describes or report the blocker; never repeat unchanged.
@@ -61,7 +61,7 @@ them as above:
 
 - **Which file is the paper**, first, when `paper.ambiguous`: one of `paper.candidates`, or a built
   PDF such as `build/main.pdf`. Then rerun step 2 with `--pdf` or `--tex` for its author draft.
-- **The license**, and whether the paper was published elsewhere (a DOI or URL).
+- **The license**, any earlier publication (a DOI or URL), and the review and DOI (`review_choice`).
 - **The fields, topics and keywords.**
 - **The authors.** Show the draft in byline order and have them confirm each name, the order and
   the affiliations. Ask for each co-author's email. The draft lists the researcher first when it
@@ -70,8 +70,7 @@ them as above:
 - **AI use**: each tool, and its credit roles. "None" is a valid answer. A tool named without its
   model, such as "Claude", gets a follow-up question for the model; use the "Other" template only
   when they don't know. If you helped with this paper, say so; they decide how to record it.
-- **Code, data or proofs** that go with the paper.
-- **Version notes**, for a new version only.
+- **Code, data or proofs** that go with the paper, and **version notes**, for a new version only.
 - **The attestation.** Ask it word for word, as `valency init --help` gives it, and set `attested`
   only on their yes.
 - **Any yes** a command asks for (replacing earlier answers, `submit`'s question, installing the
@@ -114,10 +113,10 @@ Complete an authors-only draft through `init` before submission.
    `valency init --answers <file> --json`. On the unattended path, run
    `valency init --answers <file> --yes --json`.
 5. **Dry run.** Run `valency submit --dry-run --json`, with step 6's `--work <id>` if any. Show
-   the researcher the files in the archive and those left out, and tell them `paper.message` and
-   `plan.message`: how Hub reads it and what `submit` would do. Files they want left out go in
-   `.hubignore`, but never all of them (`archive_empty`). If they asked only to prepare the paper,
-   stop here. Unattended, check the list yourself: build output, notes and unneeded data go there.
+   the researcher the files in the archive and those left out, and tell them `paper.message`,
+   `plan.message` and `review_choice.message`: how Hub reads it and what `submit` would do. Files
+   they want left out go in `.hubignore`, but never all of them (`archive_empty`). If they asked
+   only to prepare the paper, stop here. Unattended, check the list yourself: build output, notes and unneeded data go there.
 6. **Submit.** Run `valency submit --json --wait 90s`, or `valency submit --json --wait 90s --yes`
    on the unattended path. When the researcher named the paper this is a new version of, add
    `--work <id>` with that paper's work id, here, in step 5 and on every retry, whatever `[hub]`
@@ -143,8 +142,9 @@ For several papers in one repository, pass the paper's folder as DIR: `valency s
 
 ## Hand over
 
-When `submit` reports `finalized`, give the researcher `review_url`: they open it, choose
-**Preview how it reads**, then **Publish this version**. A PDF preview can take a few more minutes.
+When `submit` reports `finalized`, give the researcher `review_url` and what Hub saved in
+`review_choice`: they open the link, choose **Preview how it reads**, then **Publish this
+version**. A PDF preview can take a few more minutes.
 Unattended, report that the draft is waiting for their approval, with `review_url`.
 
 - **`finalized_by` is `wizard`**: the submission was finished in Hub's web form before these

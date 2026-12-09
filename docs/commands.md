@@ -37,7 +37,8 @@ valency init [OPTIONS] [DIR]
 - Without `--answers`, `valency init` runs an interactive interview at a terminal.
 - If Hub rejects answers during an interactive run, `valency init` saves them to `.valency-answers.json` in the folder. Running `valency init --answers .valency-answers.json` removes that file once `valency.toml` is written.
 - `valency init` adds confirmed authors to your local author book (`~/.config/valency/authors.json` on macOS and Linux, `%APPDATA%\valency\authors.json` on Windows).
-- With `--questions --json`, `valency init` outputs `{"reference": {...}, "draft": {...}, "paper": {...}}`.
+- The interview asks for the Valency review and DOI (`review_choice`). It suggests a review and a DOI, or the choice in the `valency.toml` it replaces. With `--answers`, `valency.toml` gets `review_choice` only when the answers include it.
+- With `--questions --json`, `valency init` outputs `{"reference": {...}, "draft": {...}, "paper": {...}, "review_choice": {"options": [...], "suggested": "..."}}`. `suggested` is the choice in the existing `valency.toml`, or `review_and_doi`.
 
 ---
 
@@ -103,15 +104,29 @@ valency submit [OPTIONS] [DIR]
 | `--tex <FILE>` | Send the folder and instruct Hub to read `FILE` (path inside `DIR`) as the LaTeX main file. Overrides `pdf` and `tex` in `valency.toml`. |
 | `--version-note <TEXT>` | Version notes (what changed) for this run, shown with the version on Hub. Replaces `version_notes` in `valency.toml` for this run only and does not write `valency.toml`. Applies to any version, including the first. With `--dry-run`, Hub checks it with the other answers. Exits `1` (`answers_invalid`) before contacting Hub if it is empty after trimming or longer than 2000 characters. |
 
+### Review and DOI choice
+
+After it saves the answers and before it finalizes, `valency submit` sends `review_choice` from `valency.toml` to Hub, once per run. Hub decides what it can grant, and `submit` reports what Hub saved. Without `review_choice`, `submit` sends nothing and says that the upload's choice on Hub stays as it is. An unchanged folder, an upload that is already finalized, and `--dry-run` send nothing.
+
+Finalizing closes the upload to the choice, so `submit` stops before it finalizes when Hub doesn't confirm the choice. The upload stays open on Hub:
+
+| Hub's answer | What `submit` does |
+| --- | --- |
+| `review_limit_reached` | Exits `1`. The error has Hub's `next_review_at` and the upload's `review_url`. Run `submit` again after that time, or set `review_choice = "neither"` to finalize without a review. |
+| No answer, or a gateway error | Exits `75` with `status: "incomplete"` and `reason: "review_choice_unconfirmed"`. Run the same command again; it sends the same choice to the same upload. |
+| `404`, and the upload is finalized | Exits `0` and says that this run couldn't confirm the choice. `review_choice` is `null`. |
+| `404`, and the upload is still open | Exits `1` with `review_choice_unavailable`, for example from a Hub that doesn't take the choice from the CLI yet. |
+| `404`, and the upload is gone | Exits `1` with `hub_pointer_not_found`. |
+
 ### JSON output
 
 With `--json`, `valency submit` prints one object on stdout:
 
 - `status`: `"finalized"`, `"unchanged"`, `"failed"`, or `"incomplete"`.
-- `finalized`: includes `review_url`, `work_id`, `submission_id`, and `finalized_by`.
+- `finalized`: includes `review_url`, `work_id`, `submission_id`, `finalized_by`, and `review_choice`. `review_choice` is what Hub saved on the upload, `{"review_requested": bool, "doi_requested": bool, "review_request_id": string | null}`, or `null` when this run confirmed no choice.
 - `unchanged`: includes `title` and `linked: true` when Hub already held the same files as one of your papers and linked the folder to it.
 - `failed` and `incomplete`: include `next`, `retry`, and `who` alongside `status` (plus `review_url` when available). `failed` also includes a `failure` object.
-- With `--dry-run --json`: `status` is `"ready"`, with `archive` (`sha256`, `size`, `files`, `skipped`), `plan` (action, confirmation flag, message), and `paper` (`format`, `main_file`, `chosen_by`, `applies`, `warnings`).
+- With `--dry-run --json`: `status` is `"ready"`, with `archive` (`sha256`, `size`, `files`, `skipped`), `plan` (action, confirmation flag, message), `paper` (`format`, `main_file`, `chosen_by`, `applies`, `warnings`), and `review_choice` (`choice`, `applies`, `message`). `review_choice.applies` is `true` when `valency.toml` has a choice and the plan sends the answers.
 
 ---
 
@@ -209,7 +224,7 @@ valency upgrade [--json]
 | `0` | Success. Submission finalized, unchanged, dry run passed, or status read. |
 | `1` | Failure. Check the error message or JSON `error.code`. |
 | `2` | Usage error. Covers invalid flags, `dir_invalid`, `paper_file_invalid`, `archive_empty`, `work_mismatch`, `duplicate_answer_invalid`, and prompts that require a terminal (`not_a_terminal`, `valency_toml_exists`, `confirmation_needed`). |
-| `75` | Unfinished (`EX_TEMPFAIL`). Triggered by `--wait`, Ctrl-C, a Hub rate limit, or an inline CLI update at a terminal. Run the same command again to continue. |
+| `75` | Unfinished (`EX_TEMPFAIL`). Triggered by `--wait`, Ctrl-C, a Hub rate limit, an unconfirmed review choice, or an inline CLI update at a terminal. Run the same command again to continue. |
 | `141` | Downstream pipe closed early (for example when piped to `head`). |
 
 ## JSON error contract

@@ -9,6 +9,7 @@ schema_version = 1
 license = "CC-BY-4.0"
 keywords = ["ocean heat", "argo floats"]
 attested = true
+review_choice = "review_and_doi"
 
 [fields]
 primary = "oceanography"
@@ -65,8 +66,13 @@ The same field structure applies to both `valency.toml` and the JSON object pass
 | `version_notes` | No | Summary of changes for a new version of an existing work on Hub. `valency submit --version-note TEXT` replaces it for one run without changing the file. |
 | `title` | No | Overrides the title Hub extracts from the paper. Omit unless needed. |
 | `abstract` | No | Overrides the abstract Hub extracts from the paper. Omit unless needed. |
+| `review_choice` | No | The Valency review and DOI that `valency submit` asks Hub for before it finalizes each upload from this folder: `"review_and_doi"`, `"review_only"`, or `"neither"`. A review uses Hub's weekly allowance of Valency reviews. You confirm the DOI when you publish on Hub. Leave it out to leave the upload's choice on Hub as it is. Needs a valency release after v0.1.0; see [Compatibility](#compatibility). |
 | `attested` | Yes | Must be `true`. Records your confirmation: "I am an author of this work or am authorized to submit it on behalf of an organization on its byline." |
 | `hub` | Managed | Written by `valency submit`. Stores `submission` and `work` UUIDs. |
+
+### Compatibility
+
+`schema_version` stays `1`. This valency reads a `valency.toml` written by v0.1.0, which has no `review_choice`, and sends no review choice for it. valency v0.1.0 refuses a file that has `review_choice` with `valency_toml_invalid`, so update valency, and the version a CI job pins, before you add it.
 
 ### `authors` entries
 

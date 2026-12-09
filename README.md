@@ -61,6 +61,8 @@ your-paper/
 └── valency.toml    ← your submission answers
 ```
 
+`init` also asks whether to request a Valency review and a DOI. `submit` asks Hub for them before it finalizes each upload. A review uses your weekly allowance of Valency reviews on Hub, and you confirm the DOI when you publish.
+
 For a PDF, the author list starts with your account name unless you already saved a byline. Add your co-authors in the Authors step. For a LaTeX project, Valency can draft the byline from the source. If both a main `.tex` file and a top-level PDF are present, `init` asks which one to use.
 
 **2. Preview the upload.** This lists the files, identifies the manuscript, and checks your answers with Hub. You can edit `valency.toml` and repeat the preview.
