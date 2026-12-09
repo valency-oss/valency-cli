@@ -15,7 +15,7 @@ use std::fmt;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::answers::Answers;
+use crate::answers::{Answers, ReviewChoice};
 use crate::archive::{Packed, Sha256};
 use crate::paper::Choice;
 
@@ -53,6 +53,11 @@ pub trait HubApi {
         id: SubmissionId,
         answers: &Answers,
     ) -> Result<SubmissionStatus, HubError>;
+    async fn save_review_choice(
+        &self,
+        id: SubmissionId,
+        choice: ReviewChoice,
+    ) -> Result<ReviewReceipt, HubError>;
     async fn discard(&self, id: SubmissionId) -> Result<(), HubError>;
     async fn work(&self, id: WorkId) -> Result<Work, HubError>;
     /// Answers the question a `finalize_refused` named, as the review page's card does.
@@ -63,6 +68,16 @@ pub trait HubApi {
     ) -> Result<Answered, HubError>;
     /// Sends the archive to S3, not to Hub, so it carries no token.
     async fn upload(&self, to: &PresignedPost, archive: &Packed) -> Result<(), UploadError>;
+}
+
+/// What the submission holds once Hub saved a review choice. Hub can hold more than was asked,
+/// such as a review an earlier ask started, or less, such as no DOI without a review.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewReceipt {
+    pub review_requested: bool,
+    pub doi_requested: bool,
+    /// Set only once Hub has read the paper in full and started the review.
+    pub review_request_id: Option<Uuid>,
 }
 
 /// An answer to Hub's possible-duplicate question, as the review page's card offers them.

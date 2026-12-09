@@ -195,7 +195,11 @@ async fn json_nests_the_reference_and_the_merged_draft_and_writes_nothing() {
             "hub_reads": { "format": null, "main_file": null },
         })
     );
-    assert_eq!(body.as_object().unwrap().len(), 3);
+    assert_eq!(
+        body["review_choice"],
+        json!({ "options": ["review_and_doi", "review_only", "neither"], "suggested": "review_and_doi" })
+    );
+    assert_eq!(body.as_object().unwrap().len(), 4);
     assert_eq!((files(run.folder.path()), files(run.home.path())), before);
     let routes: Vec<_> = server
         .received_requests()

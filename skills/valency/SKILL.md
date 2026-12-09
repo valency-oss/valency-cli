@@ -42,7 +42,7 @@ On the unattended path:
   missing, Hub refuses the answers with `who` set to `researcher`: report that and stop.
 - **Hub's duplicate question**: answer it only when you know (an update of the matched paper is
   `new-version`); otherwise report it, as the researcher's call, and stop.
-- **Pass `--yes`** to `init` and `submit`, so a question doesn't stop the run.
+- **Pass `--yes`** to `init` and `submit` so questions don't stop the run; never invent a `review_choice`.
 - **Honor both `who` and `retry`.** When `who` is `researcher`, report `next` and any
   `review_url` and stop. If `retry` is `true`, follow `next` and the ten-minute limit below.
   If `retry` is `false`, correct what `next` describes or report the blocker; never repeat unchanged.
@@ -55,13 +55,12 @@ it; never print the environment. For token problems, give the researcher the err
 
 ## The researcher's call
 
-These are **the researcher's call**. With the researcher present, propose options from
-`reference` and `draft`, ask, and record exactly what they answer. On the unattended path, fill
-them as above:
+These are **the researcher's call**. With the researcher present, propose options from `reference`
+and `draft`, ask, and record exactly what they answer. On the unattended path, fill them as above:
 
 - **Which file is the paper**, first, when `paper.ambiguous`: one of `paper.candidates`, or a built
   PDF such as `build/main.pdf`. Then rerun step 2 with `--pdf` or `--tex` for its author draft.
-- **The license**, and whether the paper was published elsewhere (a DOI or URL).
+- **The license**, any earlier publication (a DOI or URL), and the review and DOI (`review_choice`).
 - **The fields, topics and keywords.**
 - **The authors.** Show the draft in byline order and have them confirm each name, the order and
   the affiliations. Ask for each co-author's email. The draft lists the researcher first when it
@@ -70,8 +69,7 @@ them as above:
 - **AI use**: each tool, and its credit roles. "None" is a valid answer. A tool named without its
   model, such as "Claude", gets a follow-up question for the model; use the "Other" template only
   when they don't know. If you helped with this paper, say so; they decide how to record it.
-- **Code, data or proofs** that go with the paper.
-- **Version notes**, for a new version only.
+- **Code, data or proofs** that go with the paper, and **version notes**, for a new version only.
 - **The attestation.** Ask it word for word, as `valency init --help` gives it, and set `attested`
   only on their yes.
 - **Any yes** a command asks for (replacing earlier answers, `submit`'s question, installing the
@@ -81,9 +79,8 @@ Hub reads the title and abstract from the paper. Set them only when the research
 
 ## Files
 
-- **The answers file** goes in a temporary directory outside the paper folder, because everything
-  in the folder is uploaded with the paper. Delete it once `valency init` exits 0: it holds every
-  co-author's email.
+- **The answers file** goes in a temporary directory outside the paper folder, as everything in the
+  folder is uploaded with the paper. Delete it once `valency init` exits 0: it holds every email.
 - **`valency.toml`** holds the answers. `init` writes the complete answers; `authors import`
   and `authors draft` write only its author list, preserving other fields and comments. To
   change other answers, rerun `init`, adding `--yes` when authorized to replace them.
@@ -100,8 +97,7 @@ Complete an authors-only draft through `init` before submission.
    its `[hub]` table sets the branch:
    - **A `submission` id**: an earlier `submit` stopped, and the next one resumes it with the
      files it already uploaded. Ask whether the answers still hold, and whether the paper's files
-     changed since; changed files go to Hub only as a later version. If the answers hold, go to
-     step 5.
+     changed since; changed files go to Hub only as a later version. If they hold, go to step 5.
    - **A `work` id alone**: the paper is on Hub, and `submit` sends a new version. Ask whether the
      earlier answers still hold and what changed. If they changed, write them again (step 4,
      `--yes`). Go to step 5, with `--version-note "<what changed>"` in steps 5, 6 and every retry.
@@ -114,15 +110,14 @@ Complete an authors-only draft through `init` before submission.
    `valency init --answers <file> --json`. On the unattended path, run
    `valency init --answers <file> --yes --json`.
 5. **Dry run.** Run `valency submit --dry-run --json`, with step 6's `--work <id>` if any. Show
-   the researcher the files in the archive and those left out, and tell them `paper.message` and
-   `plan.message`: how Hub reads it and what `submit` would do. Files they want left out go in
-   `.hubignore`, but never all of them (`archive_empty`). If they asked only to prepare the paper,
-   stop here. Unattended, check the list yourself: build output, notes and unneeded data go there.
+   the researcher the files in the archive and those left out, and tell them `paper.message`,
+   `plan.message` and `review_choice.message`: how Hub reads it and what `submit` would do. Files
+   they want left out go in `.hubignore`, but never all of them (`archive_empty`). If they asked
+   only to prepare the paper, stop here. Unattended, check the list yourself: build output, notes and unneeded data go there.
 6. **Submit.** Run `valency submit --json --wait 90s`, or `valency submit --json --wait 90s --yes`
    on the unattended path. When the researcher named the paper this is a new version of, add
    `--work <id>` with that paper's work id, here, in step 5 and on every retry, whatever `[hub]`
-   holds: the CLI then stops on `work_mismatch` or `work_removed` instead of sending the folder
-   elsewhere.
+   holds: the CLI then stops on `work_mismatch` or `work_removed`, not sending the folder elsewhere.
 7. **Hand over**, as below. `valency status --json` says where the paper stands at any time.
 
 For several papers in one repository, pass the paper's folder as DIR: `valency submit works/x`.
@@ -134,6 +129,9 @@ For several papers in one repository, pass the paper's folder as DIR: `valency s
   `--yes`. On a no, stop, and tell them that step wasn't taken. For Hub's duplicate question
   (`reason` `integrity_response_required`), ask which of `allowed_answers` fits `match` (see
   `submit --help`) and rerun with `answer_with`'s flags (plus `--yes`, which never answers it).
+- **`review_limit_reached`** (exit 1): Hub's weekly review allowance is spent; the upload stays open.
+  Ask the researcher, with `next_review_at`: wait and rerun after it, or rerun now with
+  `--review-choice neither` (no review, so no DOI). Never choose `neither` for them.
 - **Exit 75**: the command stopped before it finished. Run the same command again, after the wait
   `next` names; each run picks up where the last one stopped. With the researcher present, leave
   `--yes` off `submit` (each yes answers one question, and the next run may ask a new one), and
@@ -143,8 +141,9 @@ For several papers in one repository, pass the paper's folder as DIR: `valency s
 
 ## Hand over
 
-When `submit` reports `finalized`, give the researcher `review_url`: they open it, choose
-**Preview how it reads**, then **Publish this version**. A PDF preview can take a few more minutes.
+When `submit` reports `finalized`, give the researcher `review_url` and what Hub saved in
+`review_choice`: they open the link, choose **Preview how it reads**, then **Publish this
+version**. A PDF preview can take a few more minutes.
 Unattended, report that the draft is waiting for their approval, with `review_url`.
 
 - **`finalized_by` is `wizard`**: the submission was finished in Hub's web form before these

@@ -36,6 +36,10 @@ pub enum Call {
         id: SubmissionId,
         reply: QuestionReply,
     },
+    ReviewChoice {
+        id: SubmissionId,
+        choice: ReviewChoice,
+    },
     Discard(SubmissionId),
     Work(WorkId),
     Upload {
@@ -77,6 +81,7 @@ routes! {
     save_metadata / save_metadata_replies: ();
     finalize / finalize_replies: SubmissionStatus;
     answer / answer_replies: Answered;
+    review_choice / review_choice_replies: ReviewReceipt;
     discard / discard_replies: ();
     work / work_replies: Work;
     upload / upload_replies: (), UploadError;
@@ -194,6 +199,14 @@ impl HubApi for FakeHub {
         self.answer(call, |r| &mut r.answer)
     }
 
+    async fn save_review_choice(
+        &self,
+        id: SubmissionId,
+        choice: ReviewChoice,
+    ) -> Result<ReviewReceipt, HubError> {
+        self.answer(Call::ReviewChoice { id, choice }, |r| &mut r.review_choice)
+    }
+
     async fn discard(&self, id: SubmissionId) -> Result<(), HubError> {
         self.answer(Call::Discard(id), |r| &mut r.discard)
     }
@@ -230,6 +243,15 @@ pub fn status(state: SubmissionState) -> SubmissionStatus {
         work: (state == SubmissionState::Finalized).then_some(WORK),
         document: None,
         failure: None,
+    }
+}
+
+pub fn receipt(choice: ReviewChoice) -> ReviewReceipt {
+    let (review_requested, doi_requested) = choice.review_and_doi();
+    ReviewReceipt {
+        review_requested,
+        doi_requested,
+        review_request_id: None,
     }
 }
 

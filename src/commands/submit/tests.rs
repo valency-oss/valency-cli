@@ -8,7 +8,7 @@ use super::*;
 use crate::archive;
 use crate::hub::fake::{self, Call, FakeHub, SUBMISSION, WORK, created, metadata, status, work};
 use crate::hub::{Disposition, Etag, UploadError};
-use crate::ui::fake::Script;
+use crate::ui::fake::{Reply, Script};
 
 use SubmissionState::*;
 
@@ -91,6 +91,7 @@ fn finalized(by: FinalizedBy) -> Outcome {
         review_url: status(Finalized).review_url,
         document: None,
         by,
+        review: ReviewSent::NotSent,
     }
 }
 
@@ -284,6 +285,7 @@ async fn a_ready_folder_runs_from_create_to_finalized() {
             format!("Uploading {size}"),
             PARSING.to_owned(),
             "Saved your answers".to_owned(),
+            NO_REVIEW_CHOICE.to_owned(),
         ]
     );
     assert!(ui.asked.borrow().is_empty());
@@ -1452,6 +1454,7 @@ fn a_pdf_finalized_on_its_seed_parse_says_the_render_is_still_running() {
         review_url: "https://hub.valency.io/submit/x".into(),
         document: Some(DocumentState::Processing),
         by: FinalizedBy::ThisRun,
+        review: ReviewSent::NotSent,
     };
 
     assert_eq!(
@@ -1464,7 +1467,8 @@ fn a_pdf_finalized_on_its_seed_parse_says_the_render_is_still_running() {
     assert_eq!(
         outcome.json(),
         json!({ "status": "finalized", "review_url": "https://hub.valency.io/submit/x",
-                "work_id": WORK.to_string(), "document": "processing", "finalized_by": "this_run" })
+                "work_id": WORK.to_string(), "document": "processing", "finalized_by": "this_run",
+                "review_choice": null })
     );
 }
 
@@ -2957,4 +2961,715 @@ async fn version_note_flag_empty_or_over_hubs_limit_is_refused_before_hub_is_ask
 
 fn answers_fixture() -> Answers {
     toml::from_str(include_str!("../../../tests/fixtures/answers/example.toml")).unwrap()
+}
+
+mod review_choice {
+    use super::*;
+    use crate::answers::ReviewChoice;
+    use crate::hub::ReviewReceipt;
+
+    fn choosing(choice: ReviewChoice, hub: &str) -> TempDir {
+        let dir = folder(hub);
+        let toml = dir.path().join("valency.toml");
+        let text = fs::read_to_string(&toml).unwrap().replacen(
+            "schema_version = 1\n",
+            &format!("schema_version = 1\nreview_choice = \"{}\"\n", choice.key()),
+            1,
+        );
+        fs::write(toml, text).unwrap();
+        dir
+    }
+
+    fn saves(hub: FakeHub) -> FakeHub {
+        creates(hub)
+            .metadata_replies([Ok(metadata("Parsed title"))])
+            .save_metadata_replies([Ok(())])
+    }
+
+    fn sent(hub: &FakeHub) -> Vec<Call> {
+        calls_named(hub, |c| {
+            matches!(
+                c,
+                Call::SaveMetadata { .. } | Call::ReviewChoice { .. } | Call::Finalize(_)
+            )
+        })
+        .into_iter()
+        .map(|c| match c {
+            Call::SaveMetadata { id, .. } => Call::SaveMetadata {
+                id,
+                etag: Etag(String::new()),
+                metadata: Value::Null,
+            },
+            other => other,
+        })
+        .collect()
+    }
+
+    fn saved_then(choice: ReviewChoice, finalized: bool) -> Vec<Call> {
+        let mut calls = vec![
+            Call::SaveMetadata {
+                id: SUBMISSION,
+                etag: Etag(String::new()),
+                metadata: Value::Null,
+            },
+            Call::ReviewChoice {
+                id: SUBMISSION,
+                choice,
+            },
+        ];
+        if finalized {
+            calls.push(Call::Finalize(SUBMISSION));
+        }
+        calls
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn each_choice_is_sent_after_the_save_and_hubs_receipt_is_reported() {
+        for choice in ReviewChoice::ALL {
+            let dir = choosing(choice, "");
+            let receipt = ReviewReceipt {
+                review_request_id: Some(Uuid::from_u128(0x4e7)),
+                ..fake::receipt(choice)
+            };
+            let hub = saves(FakeHub::default())
+                .review_choice_replies([Ok(receipt)])
+                .finalize_replies([Ok(status(Finalized))])
+                .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+            let ui = Script::default();
+
+            let outcome = run(&hub, &dir, &ui).await.unwrap();
+
+            assert_eq!(sent(&hub), saved_then(choice, true), "{choice:?}");
+            let Outcome::Finalized { review, by, .. } = &outcome else {
+                panic!("{outcome:?}");
+            };
+            assert_eq!(
+                (*review, *by),
+                (
+                    ReviewSent::Saved {
+                        receipt,
+                        source: ChoiceSource::ValencyToml
+                    },
+                    FinalizedBy::ThisRun
+                )
+            );
+            let (review, doi) = choice.review_and_doi();
+            assert_eq!(
+                outcome.json()["review_choice"],
+                json!({ "review_requested": review, "doi_requested": doi,
+                        "review_request_id": Uuid::from_u128(0x4e7), "source": "valency_toml" })
+            );
+            let lines = outcome.lines();
+            let expected = match choice {
+                ReviewChoice::ReviewAndDoi => [
+                    "Valency review requested on the upload.",
+                    "DOI preference saved on the upload. Confirm it when you publish on Hub.",
+                ],
+                ReviewChoice::ReviewOnly => [
+                    "Valency review requested on the upload.",
+                    "No DOI preference saved on the upload.",
+                ],
+                ReviewChoice::Neither => [
+                    "No Valency review requested on the upload.",
+                    "No DOI preference saved on the upload.",
+                ],
+            };
+            assert_eq!(lines[1..], expected, "{choice:?}");
+            assert!(!ui.transcript().contains(&NO_REVIEW_CHOICE.to_owned()));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_receipt_is_hubs_when_it_differs_from_the_choice() {
+        let dir = choosing(ReviewChoice::Neither, "");
+        let hub = saves(FakeHub::default())
+            .review_choice_replies([Ok(fake::receipt(ReviewChoice::ReviewOnly))])
+            .finalize_replies([Ok(status(Finalized))])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+
+        let outcome = run(&hub, &dir, &Script::default()).await.unwrap();
+
+        assert_eq!(
+            outcome.lines()[1],
+            "Valency review requested on the upload."
+        );
+        assert_eq!(
+            outcome.json()["review_choice"]["review_requested"],
+            json!(true)
+        );
+    }
+
+    fn limit_reached() -> HubError {
+        fake::api_error_body(
+            422,
+            json!({ "error": {
+                "code": "review_limit_reached",
+                "message": "The weekly limit on Valency reviews is reached. `next_review_at` says when you can ask again. You can submit without one.",
+                "next_review_at": "2026-12-14T09:30:00Z",
+            }}),
+        )
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_weekly_limit_stops_before_finalize_and_keeps_the_upload() {
+        let dir = choosing(ReviewChoice::ReviewAndDoi, "");
+        let hub = saves(FakeHub::default())
+            .review_choice_replies([Err(limit_reached())])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+
+        let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
+
+        assert_eq!(sent(&hub), saved_then(ReviewChoice::ReviewAndDoi, false));
+        assert_eq!(err.code(), "review_limit_reached");
+        assert_eq!(Exit::from(&err), Exit::Error);
+        let url = status(ReadyToFinalize).review_url;
+        let json = err.json();
+        assert_eq!(json["error"]["next_review_at"], "2026-12-14T09:30:00Z");
+        assert_eq!(json["error"]["review_url"], url);
+        assert_eq!(
+            (&json["error"]["who"], &json["error"]["retry"]),
+            (&json!("researcher"), &json!(false))
+        );
+        let next = json["error"]["next"].as_str().unwrap();
+        assert!(next.contains("after next_review_at"), "{next}");
+        assert!(
+            next.contains("run it now with --review-choice neither"),
+            "{next}"
+        );
+        assert!(!next.contains("valency.toml and run"), "{next}");
+        let text = err.to_string();
+        assert!(
+            text.contains("next_review_at: 2026-12-14T09:30:00Z"),
+            "{text}"
+        );
+        assert!(text.ends_with(&url), "{text}");
+        assert_eq!(pointer(&dir).submission, Some(SUBMISSION.0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_reply_stops_for_a_rerun_that_sends_it_again_to_the_same_upload() {
+        let dir = choosing(ReviewChoice::ReviewAndDoi, "");
+        let hub = saves(FakeHub::default())
+            .review_choice_replies([
+                Err(HubError::Network("operation timed out".into())),
+                Ok(fake::receipt(ReviewChoice::ReviewAndDoi)),
+            ])
+            .finalize_replies([Ok(status(Finalized))])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+
+        let first = run(&hub, &dir, &Script::default()).await.unwrap();
+
+        let url = status(ReadyToFinalize).review_url;
+        assert_eq!(
+            first,
+            Outcome::Stopped {
+                review_url: Some(url.clone()),
+                why: Stop::ReviewChoiceUnconfirmed
+            }
+        );
+        assert_eq!(Exit::from(&first), Exit::Incomplete);
+        assert_eq!(first.json()["reason"], "review_choice_unconfirmed");
+        assert_eq!(first.json()["retry"], true);
+        assert_eq!(pointer(&dir).submission, Some(SUBMISSION.0));
+        assert!(calls_named(&hub, |c| matches!(c, Call::Finalize(_))).is_empty());
+
+        let second = run(&hub, &dir, &Script::answering([true])).await.unwrap();
+
+        assert!(
+            matches!(
+                second,
+                Outcome::Finalized {
+                    review: ReviewSent::Saved { .. },
+                    ..
+                }
+            ),
+            "{second:?}"
+        );
+        let put = Call::ReviewChoice {
+            id: SUBMISSION,
+            choice: ReviewChoice::ReviewAndDoi,
+        };
+        assert_eq!(
+            calls_named(&hub, |c| matches!(c, Call::ReviewChoice { .. })),
+            [put.clone(), put]
+        );
+        assert_eq!(
+            calls_named(&hub, |c| matches!(c, Call::Finalize(_))).len(),
+            1
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_404_on_an_upload_finalized_elsewhere_settles_and_says_the_choice_is_unconfirmed() {
+        let dir = choosing(ReviewChoice::ReviewOnly, "");
+        let hub = saves(FakeHub::default())
+            .review_choice_replies([Err(fake::api_error(404, "not_found"))])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize, Finalized]));
+
+        let outcome = run(&hub, &dir, &Script::default()).await.unwrap();
+
+        assert_eq!(sent(&hub), saved_then(ReviewChoice::ReviewOnly, false));
+        let Outcome::Finalized { review, by, .. } = &outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(
+            (*review, *by),
+            (ReviewSent::FinalizedElsewhere, FinalizedBy::WizardAfterSave)
+        );
+        assert_eq!(Exit::from(&outcome), Exit::Ok);
+        assert_eq!(outcome.json()["review_choice"], Value::Null);
+        assert!(
+            outcome
+                .lines()
+                .iter()
+                .any(|l| l.starts_with("This run couldn't confirm the review and DOI choice")),
+            "{:?}",
+            outcome.lines()
+        );
+        assert_eq!(pointer(&dir).work, Some(WORK.0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_404_on_an_open_upload_stops_before_finalize() {
+        let dir = choosing(ReviewChoice::ReviewAndDoi, "");
+        let no_route = HubError::Unexpected {
+            status: 404,
+            detail: r#"{"detail":"Not Found"}"#.into(),
+        };
+        let hub = saves(FakeHub::default())
+            .review_choice_replies([Err(no_route)])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+
+        let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
+
+        assert_eq!(err.code(), "review_choice_unavailable");
+        assert_eq!(Exit::from(&err), Exit::Error);
+        assert_eq!(
+            err.json()["error"]["review_url"],
+            status(ReadyToFinalize).review_url
+        );
+        assert!(calls_named(&hub, |c| matches!(c, Call::Finalize(_))).is_empty());
+        assert_eq!(pointer(&dir).submission, Some(SUBMISSION.0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_404_on_an_upload_still_processing_stops_before_finalize() {
+        let dir = choosing(ReviewChoice::ReviewAndDoi, "");
+        let hub = saves(FakeHub::default())
+            .review_choice_replies([Err(fake::api_error(404, "not_found"))])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize, Processing]));
+
+        let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
+
+        assert_eq!(err.code(), "review_choice_unavailable");
+        assert_eq!(
+            calls_named(&hub, |c| matches!(c, Call::ReviewChoice { .. })).len(),
+            1
+        );
+        assert!(calls_named(&hub, |c| matches!(c, Call::Finalize(_))).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_5xx_from_hub_on_the_choice_is_unconfirmed() {
+        let dir = choosing(ReviewChoice::ReviewAndDoi, "");
+        let hub = saves(FakeHub::default())
+            .review_choice_replies([Err(fake::api_error(502, "bad_gateway"))])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+
+        let outcome = run(&hub, &dir, &Script::default()).await.unwrap();
+
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Stopped {
+                    why: Stop::ReviewChoiceUnconfirmed,
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
+        assert!(calls_named(&hub, |c| matches!(c, Call::Finalize(_))).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_404_on_an_upload_gone_from_hub_is_the_missing_pointer() {
+        let dir = choosing(ReviewChoice::ReviewAndDoi, "");
+        let hub = saves(FakeHub::default())
+            .review_choice_replies([Err(fake::api_error(404, "not_found"))])
+            .submission_replies([
+                Ok(status(AwaitingUpload)),
+                Ok(status(ReadyToFinalize)),
+                Err(fake::api_error(404, "not_found")),
+            ]);
+
+        let outcome = run(&hub, &dir, &Script::default()).await.unwrap();
+
+        assert_eq!(outcome, Outcome::Gone(Gone::Submission(SUBMISSION)));
+        assert_eq!(Exit::from(&outcome), Exit::Error);
+        assert_eq!(outcome.json()["error"]["code"], "hub_pointer_not_found");
+        assert!(calls_named(&hub, |c| matches!(c, Call::Finalize(_))).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_second_finalize_after_hubs_question_sends_no_second_choice() {
+        let dir = choosing(ReviewChoice::ReviewAndDoi, "");
+        let hub = asked(FakeHub::default())
+            .review_choice_replies([Ok(fake::receipt(ReviewChoice::ReviewAndDoi))])
+            .answer_replies([Ok(answered(ReadyToFinalize, None))]);
+
+        let outcome = run_answering(
+            &hub,
+            &dir,
+            &Script::without_terminal(),
+            answering(QuestionAnswer::DifferentWork, WORK, Some("A methods note.")),
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Finalized {
+                    review: ReviewSent::Saved { .. },
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            calls_named(&hub, |c| matches!(c, Call::ReviewChoice { .. })).len(),
+            1
+        );
+        assert_eq!(
+            calls_named(&hub, |c| matches!(c, Call::Finalize(_))).len(),
+            2
+        );
+    }
+
+    async fn run_asking(hub: &FakeHub, dir: &TempDir, ui: &Script) -> Result<Outcome, CliError> {
+        submit(
+            hub,
+            dir.path(),
+            ui,
+            std::future::pending(),
+            None,
+            SubmitOptions {
+                ask: true,
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    const ASKED: &str = "? Valency review and DOI";
+
+    fn asked_at(ui: &Script) -> Option<usize> {
+        ui.transcript().iter().position(|l| l == ASKED)
+    }
+
+    fn choices_sent(hub: &FakeHub) -> Vec<Call> {
+        calls_named(hub, |c| matches!(c, Call::ReviewChoice { .. }))
+    }
+
+    /// A folder with no review_choice, with a comment and Windows line endings to keep.
+    fn unchosen(hub: &str) -> (TempDir, String) {
+        let dir = folder(hub);
+        let toml = dir.path().join("valency.toml");
+        let text =
+            format!("# my notes\n{}", fs::read_to_string(&toml).unwrap()).replace('\n', "\r\n");
+        fs::write(&toml, &text).unwrap();
+        (dir, text)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn with_no_choice_anywhere_a_new_paper_asks_once_before_the_upload_and_saves_it() {
+        let (dir, before) = unchosen("");
+        let hub = saves(FakeHub::default())
+            .review_choice_replies([Ok(fake::receipt(ReviewChoice::ReviewOnly))])
+            .finalize_replies([Ok(status(Finalized))])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+        let ui = Script::new([(
+            "Valency review and DOI",
+            Reply::Pick("Request a Valency review only"),
+        )]);
+
+        let outcome = run_asking(&hub, &dir, &ui).await.unwrap();
+
+        let lines = ui.transcript();
+        let asked = asked_at(&ui).expect("asked");
+        let uploading = lines
+            .iter()
+            .position(|l| l.starts_with("Uploading"))
+            .unwrap();
+        assert!(asked < uploading, "{lines:#?}");
+        assert_eq!(lines.iter().filter(|l| *l == ASKED).count(), 1);
+        assert!(!lines.contains(&NO_REVIEW_CHOICE.to_owned()), "{lines:#?}");
+        assert_eq!(
+            choices_sent(&hub),
+            [Call::ReviewChoice {
+                id: SUBMISSION,
+                choice: ReviewChoice::ReviewOnly
+            }]
+        );
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Finalized {
+                    review: ReviewSent::Saved {
+                        source: ChoiceSource::Prompt,
+                        ..
+                    },
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
+        assert_eq!(outcome.json()["review_choice"]["source"], "prompt");
+        let after = fs::read_to_string(dir.path().join("valency.toml")).unwrap();
+        let attested = "attested = true                         # \"I am an author of this work and have the right to submit it\"\r\n";
+        let expected = before.replacen(
+            attested,
+            &format!("{attested}review_choice = \"review_only\"\r\n"),
+            1,
+        );
+        assert_eq!(&after[..expected.len()], expected, "{after}");
+        assert_eq!(
+            valency_toml::read(&dir.path().join("valency.toml"))
+                .unwrap()
+                .review_choice,
+            Some(ReviewChoice::ReviewOnly)
+        );
+
+        // The next run, a new version, reads the saved choice and doesn't ask.
+        fs::write(
+            dir.path().join("main.tex"),
+            "\\documentclass{article}\n% v2\n",
+        )
+        .unwrap();
+        let hub = saves(FakeHub::default())
+            .work_replies([Ok(work(None))])
+            .review_choice_replies([Ok(fake::receipt(ReviewChoice::ReviewOnly))])
+            .finalize_replies([Ok(status(Finalized))])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+        let ui = Script::answering([true]);
+
+        let outcome = run_asking(&hub, &dir, &ui).await.unwrap();
+
+        assert_eq!(asked_at(&ui), None);
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Finalized {
+                    review: ReviewSent::Saved {
+                        source: ChoiceSource::ValencyToml,
+                        ..
+                    },
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_resumed_upload_asks_before_the_save() {
+        let (dir, _) = unchosen(&submission_pointer());
+        let hub = FakeHub::default()
+            .metadata_replies([Ok(metadata("Parsed title"))])
+            .save_metadata_replies([Ok(())])
+            .review_choice_replies([Ok(fake::receipt(ReviewChoice::ReviewAndDoi))])
+            .finalize_replies([Ok(status(Finalized))])
+            .submission_replies(states([ReadyToFinalize]));
+        let ui = Script::new([("Valency review and DOI", Reply::Enter)]).with_answers([true]);
+
+        let outcome = run_asking(&hub, &dir, &ui).await.unwrap();
+
+        let lines = ui.transcript();
+        let saved = lines
+            .iter()
+            .position(|l| l == "Saved your answers")
+            .unwrap();
+        assert!(asked_at(&ui).expect("asked") < saved, "{lines:#?}");
+        assert_eq!(
+            choices_sent(&hub),
+            [Call::ReviewChoice {
+                id: SUBMISSION,
+                choice: ReviewChoice::ReviewAndDoi
+            }]
+        );
+        assert!(matches!(outcome, Outcome::Finalized { .. }), "{outcome:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn esc_or_ctrl_c_at_the_prompt_stops_before_anything_is_sent_or_written() {
+        let (dir, before) = unchosen("");
+        let hub = FakeHub::default().check_replies([Ok(())]);
+        let ui = Script::new([("Valency review and DOI", Reply::Cancel)]);
+
+        let outcome = run_asking(&hub, &dir, &ui).await.unwrap();
+
+        assert_eq!(
+            outcome,
+            Outcome::Stopped {
+                review_url: None,
+                why: Stop::Interrupted
+            }
+        );
+        assert_eq!(Exit::from(&outcome), Exit::Incomplete);
+        assert!(calls_named(&hub, |c| matches!(c, Call::Create { .. })).is_empty());
+        assert_eq!(
+            fs::read_to_string(dir.path().join("valency.toml")).unwrap(),
+            before
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_prompt_with_yes_or_json_or_without_a_terminal() {
+        // --yes or --json, or stdout not a terminal: the run isn't asked to ask.
+        let not_asked = (false, Script::default());
+        // stdin or stderr not a terminal.
+        let no_terminal = (true, Script::without_terminal());
+        for (ask, ui) in [not_asked, no_terminal] {
+            let (dir, before) = unchosen("");
+            let hub = finishes(creates(FakeHub::default()))
+                .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+
+            let outcome = submit(
+                &hub,
+                dir.path(),
+                &ui,
+                std::future::pending(),
+                None,
+                SubmitOptions {
+                    ask,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+            assert!(matches!(outcome, Outcome::Finalized { .. }), "{outcome:?}");
+            assert_eq!(asked_at(&ui), None);
+            assert!(ui.transcript().contains(&NO_REVIEW_CHOICE.to_owned()));
+            assert!(choices_sent(&hub).is_empty());
+            let after = fs::read_to_string(dir.path().join("valency.toml")).unwrap();
+            assert!(after.starts_with(&before) && !after.contains("review_choice"));
+        }
+    }
+
+    #[tokio::test]
+    async fn no_prompt_for_a_run_that_finds_it_finalized_or_unchanged() {
+        let (dir, _) = unchosen(&submission_pointer());
+        let hub = FakeHub::default().submission_replies(states([Finalized]));
+        let ui = Script::default();
+        run_asking(&hub, &dir, &ui).await.unwrap();
+        assert_eq!(asked_at(&ui), None);
+
+        let (dir, _) = unchosen(&work_pointer());
+        let hub = FakeHub::default().work_replies([Ok(work(Some(sha(&dir))))]);
+        let ui = Script::default();
+        let outcome = run_asking(&hub, &dir, &ui).await.unwrap();
+        assert!(matches!(outcome, Outcome::Unchanged { .. }), "{outcome:?}");
+        assert_eq!(asked_at(&ui), None);
+    }
+
+    const FINALIZE_ANYWAY: &str = "Finalize now without a Valency review?";
+
+    #[tokio::test(start_paused = true)]
+    async fn at_the_weekly_limit_yes_finalizes_without_a_second_choice() {
+        let dir = choosing(ReviewChoice::ReviewAndDoi, "");
+        let before = fs::read_to_string(dir.path().join("valency.toml")).unwrap();
+        let hub = saves(FakeHub::default())
+            .review_choice_replies([Err(limit_reached())])
+            .finalize_replies([Ok(status(Finalized))])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+        let ui = Script::new([(FINALIZE_ANYWAY, Reply::Yes)]);
+
+        let outcome = run_asking(&hub, &dir, &ui).await.unwrap();
+
+        assert_eq!(sent(&hub), saved_then(ReviewChoice::ReviewAndDoi, true));
+        let lines = ui.transcript();
+        let refusal = lines
+            .iter()
+            .position(|l| l.contains("next_review_at: 2026-12-14T09:30:00Z"))
+            .unwrap_or_else(|| panic!("{lines:#?}"));
+        let question = lines
+            .iter()
+            .position(|l| *l == format!("? {FINALIZE_ANYWAY}"))
+            .unwrap();
+        assert!(refusal < question, "{lines:#?}");
+        assert!(matches!(
+            outcome,
+            Outcome::Finalized {
+                by: FinalizedBy::ThisRun,
+                ..
+            }
+        ));
+        assert_eq!(Exit::from(&outcome), Exit::Ok);
+        assert!(
+            outcome.lines()[1..]
+                .iter()
+                .any(|l| l.starts_with("Finalized without a Valency review: Hub's weekly limit")),
+            "{:?}",
+            outcome.lines()
+        );
+        let after = fs::read_to_string(dir.path().join("valency.toml")).unwrap();
+        assert!(after.starts_with(&before), "{after}");
+        assert!(!after[before.len()..].contains("review_choice"), "{after}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn at_the_weekly_limit_no_stops_as_before() {
+        let dir = choosing(ReviewChoice::ReviewOnly, "");
+        let hub = saves(FakeHub::default())
+            .review_choice_replies([Err(limit_reached())])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+        let ui = Script::new([(FINALIZE_ANYWAY, Reply::No)]);
+
+        let err = run_asking(&hub, &dir, &ui).await.unwrap_err();
+
+        assert_eq!(err.code(), "review_limit_reached");
+        assert_eq!(Exit::from(&err), Exit::Error);
+        assert!(calls_named(&hub, |c| matches!(c, Call::Finalize(_))).is_empty());
+        assert_eq!(pointer(&dir).submission, Some(SUBMISSION.0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn at_the_weekly_limit_without_a_terminal_it_stops_and_names_the_flag() {
+        let dir = choosing(ReviewChoice::ReviewAndDoi, "");
+        let hub = saves(FakeHub::default())
+            .review_choice_replies([Err(limit_reached())])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+
+        let err = run_asking(&hub, &dir, &Script::without_terminal())
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.code(), "review_limit_reached");
+        assert_eq!(Exit::from(&err), Exit::Error);
+        let next = err.json()["error"]["next"].as_str().unwrap().to_owned();
+        assert!(next.contains("--review-choice neither"), "{next}");
+        assert!(calls_named(&hub, |c| matches!(c, Call::Finalize(_))).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_run_that_finds_it_finalized_or_unchanged_sends_no_choice() {
+        let dir = choosing(ReviewChoice::ReviewAndDoi, &submission_pointer());
+        let hub = FakeHub::default().submission_replies(states([Finalized]));
+        let outcome = run(&hub, &dir, &Script::default()).await.unwrap();
+        assert!(matches!(
+            outcome,
+            Outcome::Finalized {
+                review: ReviewSent::NotSent,
+                ..
+            }
+        ));
+
+        let dir = choosing(ReviewChoice::ReviewAndDoi, &work_pointer());
+        let hub = FakeHub::default().work_replies([Ok(work(Some(sha(&dir))))]);
+        let outcome = run(&hub, &dir, &Script::default()).await.unwrap();
+        assert!(matches!(outcome, Outcome::Unchanged { .. }), "{outcome:?}");
+
+        assert!(calls_named(&hub, |c| matches!(c, Call::ReviewChoice { .. })).is_empty());
+    }
 }

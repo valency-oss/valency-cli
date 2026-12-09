@@ -523,7 +523,8 @@ pub struct CreateSubmissionV1 {
     /**The LaTeX root, as a manifest path ending in `.tex`. Hub reads this
     file as the paper and does not pick a root itself; when the file lacks
     `\documentclass` or `\begin{document}`, the submission fails with
-    `latex_no_root`. Needs `declared_format` `latex` or none.*/
+    `main_file_invalid`, as it does when the archive has no such entry.
+    Needs `declared_format` `latex` or none.*/
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub main_file: ::std::option::Option<::std::string::String>,
     ///A work the caller created: submit the archive as its new version.
@@ -722,7 +723,8 @@ pub struct DraftRequestV1 {
     pub tex: ::std::vec::Vec<TexHeadV1>,
 }
 /**The byline Hub read from the main file. `main_file` is None when no
-`.tex` file is a LaTeX root; `authors` is then empty.*/
+`.tex` file is a LaTeX root, or when several are and nothing says which is
+the paper; `authors` is then empty.*/
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct DraftV1 {
     pub authors: ::std::vec::Vec<DraftAuthorV1>,
@@ -767,6 +769,9 @@ pub struct ErrorBodyV1 {
     ///`cli_upgrade_required`: the oldest CLI Hub serves.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub min_version: ::std::option::Option<::std::string::String>,
+    ///`review_limit_reached`: when Hub can take the next review request, if known.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub next_review_at: ::std::option::Option<::jiff::Timestamp>,
     /**`finalize_refused` with reason `integrity_response_required`: the question
     has no answer yet (`unanswered`), or a request to Valency staff for the
     matched work holds finalize (`work_requested`): this submission's own answer,
@@ -1954,6 +1959,28 @@ impl ::std::convert::TryFrom<::std::string::String> for RelatedV1Scheme {
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
     }
+}
+///What the submission now holds.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ReviewChoiceSavedV1 {
+    ///A DOI is wanted at Publish.
+    pub doi: bool,
+    ///The Valency review is asked for.
+    pub review: bool,
+    /**The review's request, once it has started. It starts when Hub has read the
+    paper in full, so a new upload usually has none yet.*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub review_request_id: ::std::option::Option<::uuid::Uuid>,
+}
+/**The researcher's answers on Valency's review and a DOI, saved on the
+submission before finalize. Finalize carries them to the version.*/
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewChoiceV1 {
+    ///Ask for a DOI at Publish. A DOI needs the review, so without one Hub saves false.
+    pub doi: bool,
+    ///Ask for the Valency review. Once asked for, it can't be taken back.
+    pub review: bool,
 }
 /**Where a submission stands. `ready_to_finalize` is the only state in
 which its metadata can be read, saved and finalized.*/

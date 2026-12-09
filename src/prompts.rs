@@ -1,8 +1,8 @@
 use crate::answers::{
     Affiliation, AiUse, Ancillary, AncillaryAnswer, AncillaryItem, AncillaryRole, Answers,
     Attested, AttestedRelation, Author, Email, Fields, IdentifierScheme, LicenseId,
-    MachineContributor, Orcid, OrgId, Person, ProofSystem, RelatedIdentifier, SchemaVersion,
-    TemplateContributor,
+    MachineContributor, Orcid, OrgId, Person, ProofSystem, RelatedIdentifier, ReviewChoice,
+    SchemaVersion, TemplateContributor,
 };
 use crate::cli::CliError;
 use crate::commands::authors::{self, Draft, Placement};
@@ -36,10 +36,12 @@ pub fn ask_all(
     draft: Draft,
     user: &User,
     new_version: bool,
+    saved_choice: Option<ReviewChoice>,
 ) -> Result<Answers, CliError> {
     ui.section(1, "Publication");
     let license = license(ui, reference)?;
     let related = published_elsewhere(ui)?;
+    let review_choice = review_choice(ui, saved_choice)?;
     ui.section(2, "Discovery");
     let fields = fields(ui, reference)?;
     let keywords = keywords(ui)?;
@@ -87,8 +89,32 @@ pub fn ask_all(
         title: None,
         r#abstract: None,
         attested: Attested,
+        review_choice: Some(review_choice),
         hub: None,
     })
+}
+
+pub(crate) fn review_choice(
+    ui: &impl Ui,
+    saved: Option<ReviewChoice>,
+) -> Result<ReviewChoice, PromptError> {
+    let options: Vec<_> = ReviewChoice::ALL
+        .iter()
+        .map(|c| c.label().to_owned())
+        .collect();
+    let cursor = ReviewChoice::ALL
+        .iter()
+        .position(|c| *c == saved.unwrap_or(ReviewChoice::DEFAULT))
+        .expect("ALL lists every choice");
+    let i = ui.select(
+        "Valency review and DOI",
+        "valency submit asks Hub for these before it finalizes each upload from this folder. A \
+         review uses your weekly allowance of Valency reviews on Hub. You confirm the DOI when you \
+         publish on Hub.",
+        &options,
+        cursor,
+    )?;
+    Ok(ReviewChoice::ALL[i])
 }
 
 fn license(ui: &impl Ui, reference: &Reference) -> Result<LicenseId, PromptError> {
@@ -893,6 +919,10 @@ mod tests {
         let ui = Script::new([
             ("License", Pick("CC BY 4.0")),
             ("Has this paper", No),
+            (
+                "Valency review and DOI",
+                Pick("Request a Valency review only"),
+            ),
             ("Primary field", Pick("Oceanography")),
             ("Other fields", Picks(vec![])),
             ("Topics", Picks(vec!["Ocean mixing"])),
@@ -911,7 +941,15 @@ mod tests {
         ]);
         let draft = draft_with(&[("Ada Lovelace", None), ("Charles Babbage", None)]);
 
-        let answers = ask_all(&ui, &two_fields(), draft, &fake::whoami(true).user, true).unwrap();
+        let answers = ask_all(
+            &ui,
+            &two_fields(),
+            draft,
+            &fake::whoami(true).user,
+            true,
+            None,
+        )
+        .unwrap();
 
         assert_eq!(
             ui.transcript(),
@@ -924,6 +962,11 @@ mod tests {
                 "  Point to its journal, conference, or preprint record, and say how this paper \
                  relates to it.",
                 "> no",
+                "? Valency review and DOI",
+                "  valency submit asks Hub for these before it finalizes each upload from this \
+                 folder. A review uses your weekly allowance of Valency reviews on Hub. You confirm \
+                 the DOI when you publish on Hub.",
+                "> Request a Valency review only",
                 "? Primary field",
                 "  Choose the closest field. Search by field name or domain.",
                 "> Oceanography (Physical Sciences)",
@@ -982,6 +1025,7 @@ mod tests {
             license = "CC-BY-4.0"
             keywords = ["ocean heat", "argo floats"]
             attested = true
+            review_choice = "review_only"
             [fields]
             primary = "oceanography"
             topics = ["ocean-mixing"]
@@ -1010,6 +1054,7 @@ mod tests {
         let ui = Script::new([
             ("License", Pick("CC BY 4.0")),
             ("Has this paper", No),
+            ("Valency review and DOI", Enter),
             ("Primary field", Pick("Oceanography")),
             ("Topics", Picks(vec![])),
             ("Tags", Type("")),
@@ -1031,6 +1076,7 @@ mod tests {
             draft,
             &fake::whoami(true).user,
             true,
+            None,
         )
         .unwrap_err();
 
@@ -1272,6 +1318,22 @@ mod tests {
     }
 
     #[test]
+    fn a_replaced_file_offers_its_review_choice_and_a_new_one_the_webs_default() {
+        let ui = Script::new([("Valency review and DOI", Enter)]);
+        assert_eq!(
+            review_choice(&ui, Some(ReviewChoice::Neither)).unwrap(),
+            ReviewChoice::Neither
+        );
+        assert_eq!(ui.transcript().last().unwrap(), "> Request neither");
+
+        let ui = Script::new([("Valency review and DOI", Enter)]);
+        assert_eq!(
+            review_choice(&ui, None).unwrap(),
+            ReviewChoice::ReviewAndDoi
+        );
+    }
+
+    #[test]
     fn a_cancelled_prompt_stops_the_interview() {
         let ui = Script::new([("License", Cancel)]);
         let draft = merge(None, &fake::whoami(true).user, &[]);
@@ -1281,6 +1343,7 @@ mod tests {
             draft,
             &fake::whoami(true).user,
             true,
+            None,
         )
         .unwrap_err();
         assert!(

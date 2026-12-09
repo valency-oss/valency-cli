@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use crate::answers::ReviewChoice;
 use crate::archive;
 use crate::authors_book::AuthorsBook;
 use crate::cli::CliError;
@@ -36,11 +37,19 @@ pub async fn questions(
     let choice = chosen.as_ref().map(|c| &c.choice);
     let draft = authors::draft(hub, root, &me.user, entries, choice).await?;
     let paper = paper_json(&survey, choice);
+    let suggested = valency_toml::read_review_choice(&root.join("valency.toml"))
+        .ok()
+        .flatten()
+        .unwrap_or(ReviewChoice::DEFAULT);
     if json {
         let out = json!({
             "reference": reference,
             "draft": authors::draft_json(&draft),
             "paper": paper,
+            "review_choice": {
+                "options": ReviewChoice::ALL.map(ReviewChoice::key),
+                "suggested": suggested.key(),
+            },
         });
         outln!("{out}");
     } else {
@@ -48,6 +57,7 @@ pub async fn questions(
         err!("{}", authors::listing(&draft, &me.user.organizations));
         let said = matches!(draft.source, authors::Source::Pdf(_));
         err!("{}", paper_listing(&survey, chosen.as_ref(), said));
+        err!("{}", review_choice_listing(suggested));
     }
     Ok(())
 }
@@ -125,6 +135,22 @@ fn paper_listing(survey: &Survey, chosen: Option<&Chosen>, reading_said: bool) -
             .map_or_else(|| survey.reading(), Choice::reading)
             .line();
         out.push('\n');
+    }
+    out
+}
+
+fn review_choice_listing(suggested: ReviewChoice) -> String {
+    let mut out = String::from(
+        "Valency review and DOI (review_choice), sent before each finalize; a review uses Hub's \
+         weekly allowance:\n",
+    );
+    for choice in ReviewChoice::ALL {
+        let mark = if choice == suggested {
+            ", suggested"
+        } else {
+            ""
+        };
+        let _ = writeln!(out, "  {} ({}{mark})", choice.key(), choice.label());
     }
     out
 }

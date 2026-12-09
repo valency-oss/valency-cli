@@ -355,6 +355,21 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
              add --duplicate-note), or answer on Hub, then run the same command again.",
             false,
         ),
+        "review_limit_reached" => researcher(
+            "The upload is saved on Hub, not finalized, and this valency.toml's [hub] table names \
+             it. Ask the researcher which they want: run the same command again in this folder \
+             after next_review_at to finalize it with the review, or run it now with \
+             --review-choice neither to finalize without one. Without this valency.toml, finish \
+             or discard the upload on Hub at review_url.",
+            false,
+        ),
+        "review_choice_unavailable" => researcher(
+            "Open the submission on Hub at review_url, choose the review and DOI there, and \
+             finalize it there; then run the same command again to link this folder. Or, to \
+             finalize without sending a choice, remove review_choice from valency.toml and run \
+             the command again without --review-choice and with --yes, which doesn't ask for one.",
+            false,
+        ),
         "finalize_refused" => researcher(
             "Open the submission on Hub; `reason` says why Hub won't make the draft.",
             false,

@@ -73,6 +73,8 @@ fn parsers() -> BTreeMap<String, Parse> {
         PersonV1,
         ReferenceV1,
         RelatedV1,
+        ReviewChoiceSavedV1,
+        ReviewChoiceV1,
         SubmissionStatusV1,
         TexHeadV1,
         TopicV1,

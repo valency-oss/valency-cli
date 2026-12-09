@@ -23,9 +23,15 @@ fn folder() -> TempDir {
 }
 
 const WORK: &str = "0b6f3c2e-8d1a-4f5b-9c7e-2a4d6f8b0c1e";
+const SUBMISSION: &str = "7c1e2f0a-5b0d-4c61-9a59-2f4d8f0e6b10";
 
 const LIMIT: &str = "Hub reads the paper only after the upload, so a dry run can't tell whether \
                      Hub will find a duplicate or fail to parse it.";
+
+const NO_REVIEW_CHOICE: &str = "No review or DOI choice is saved in valency.toml, so this run \
+                                leaves the upload's choices on Hub as they are. To choose for one \
+                                run, pass --review-choice; for every upload from this folder, run \
+                                valency init or add review_choice to valency.toml.";
 
 async fn on_hub(server: &MockServer, dir: &TempDir) {
     let toml = dir.path().join("valency.toml");
@@ -98,7 +104,11 @@ async fn lists_the_files_then_says_what_submit_would_do_when_hub_accepts() {
             "Hub will read this as LaTeX (main.tex).",
             "Hub accepts the answers.",
             "Would submit this folder as a new paper.",
-            LIMIT
+            LIMIT,
+            &format!(
+                "{NO_REVIEW_CHOICE} At a terminal, without --yes or --json, submit asks for the \
+                 choice before it sends or finishes an upload, and saves it in valency.toml."
+            ),
         ]
     );
 
@@ -693,4 +703,117 @@ async fn version_note_flag_over_hubs_limit_is_an_answers_error_in_json_before_an
         );
     }
     assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_saved_review_choice_is_planned_and_never_sent() {
+    let dir = folder();
+    let toml = dir.path().join("valency.toml");
+    let text = fs::read_to_string(&toml).unwrap().replacen(
+        "schema_version = 1\n",
+        "schema_version = 1\nreview_choice = \"review_only\"\n",
+        1,
+    );
+    fs::write(&toml, text).unwrap();
+    let server = hub(204, None).await;
+
+    let out = dry_run(&dir, &server, true);
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let message = "Before finalizing, would save review_choice = \"review_only\" on the upload: \
+                   a Valency review and no DOI preference. Hub decides what it can grant; a dry \
+                   run doesn't ask it.";
+    assert_eq!(
+        body["review_choice"],
+        json!({ "choice": "review_only", "source": "valency_toml", "applies": true,
+                "message": message })
+    );
+    assert!(String::from_utf8(out.stderr).unwrap().contains(message));
+    let routes: Vec<_> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| format!("{} {}", r.method, r.url.path()))
+        .collect();
+    assert_eq!(routes, ["POST /api/cli/v1/check"]);
+}
+
+#[tokio::test]
+async fn an_omitted_choice_applies_to_nothing() {
+    let dir = folder();
+    let server = hub(204, None).await;
+    on_hub(&server, &dir).await;
+
+    let out = dry_run(&dir, &server, true);
+
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["review_choice"]["choice"], Value::Null);
+    assert_eq!(body["review_choice"]["applies"], false);
+    assert_eq!(body["review_choice"]["source"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_choice_on_a_plan_that_sends_nothing_says_it_isnt_sent() {
+    let dir = folder();
+    let toml = dir.path().join("valency.toml");
+    let text = fs::read_to_string(&toml).unwrap().replacen(
+        "schema_version = 1\n",
+        "schema_version = 1\nreview_choice = \"neither\"\n",
+        1,
+    );
+    fs::write(
+        &toml,
+        format!("{text}[hub]\nsubmission = \"{SUBMISSION}\"\n"),
+    )
+    .unwrap();
+    let server = hub(204, None).await;
+    let mut finalized = serde_json::from_str::<Value>(include_str!(
+        "../contract/cli_v1.openapi.json"
+    ))
+    .unwrap()["components"]["schemas"]["SubmissionStatusV1"]["examples"][0]
+        .clone();
+    finalized["status"] = "finalized".into();
+    Mock::given(method("GET"))
+        .and(path(format!("/api/cli/v1/submissions/{SUBMISSION}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(finalized))
+        .mount(&server)
+        .await;
+
+    let out = dry_run(&dir, &server, true);
+
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["plan"]["action"], "already_finalized", "{body}");
+    assert_eq!(
+        body["review_choice"],
+        json!({ "choice": "neither", "source": "valency_toml", "applies": false,
+                "message": "This run sends no answers, so review_choice = \"neither\" isn't sent either." })
+    );
+}
+
+#[tokio::test]
+async fn the_review_choice_flag_is_planned_with_its_source_and_the_file_stays_as_it_is() {
+    let dir = folder();
+    let toml = dir.path().join("valency.toml");
+    let text = fs::read_to_string(&toml).unwrap().replacen(
+        "schema_version = 1\n",
+        "schema_version = 1\nreview_choice = \"review_and_doi\"\n",
+        1,
+    );
+    fs::write(&toml, &text).unwrap();
+    let server = hub(204, None).await;
+
+    let out = dry_run_with(&dir, &server, &["--review-choice", "neither", "--json"]);
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let message = "Before finalizing, would save --review-choice neither on the upload: no \
+                   Valency review and no DOI preference. Hub decides what it can grant; a dry \
+                   run doesn't ask it.";
+    assert_eq!(
+        body["review_choice"],
+        json!({ "choice": "neither", "source": "flag", "applies": true, "message": message })
+    );
+    assert_eq!(fs::read_to_string(&toml).unwrap(), text);
 }

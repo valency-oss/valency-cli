@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use toml_edit::{DocumentMut, Item, Table, Value};
 
-use crate::answers::{Answers, Author, HubPointer};
+use crate::answers::{Answers, Author, HubPointer, ReviewChoice};
 
 const HEADER: &str = "# valency.toml: written by `valency init`; edit freely\n";
 const HUB_COMMENT: &str = " # written by `valency submit`; delete it to submit as a new paper";
@@ -52,6 +52,14 @@ pub fn read_paper(path: &Path) -> Result<(Option<String>, Option<String>), FileE
         tex: Option<String>,
     }
     parse::<OnlyPaper>(path).map(|file| (file.pdf, file.tex))
+}
+
+pub fn read_review_choice(path: &Path) -> Result<Option<ReviewChoice>, FileError> {
+    #[derive(serde::Deserialize)]
+    struct OnlyChoice {
+        review_choice: Option<ReviewChoice>,
+    }
+    parse::<OnlyChoice>(path).map(|file| file.review_choice)
 }
 
 pub fn read_hub(path: &Path) -> Result<Option<HubPointer>, FileError> {
@@ -173,10 +181,31 @@ fn inline_affiliations(doc: &mut DocumentMut) {
 /// the table removed when both are absent. Everything else in the file, and
 /// the comments on keys it rewrites, stays byte-identical.
 pub fn set_hub(path: &Path, hub: &HubPointer) -> io::Result<()> {
+    edit(path, |doc| set_hub_in(doc, hub))
+}
+
+/// Sets the top-level `review_choice`, keeping the rest of the file byte-identical.
+pub fn set_review_choice(path: &Path, choice: ReviewChoice) -> io::Result<()> {
+    edit(path, |doc| {
+        set_keeping_decor(doc.as_table_mut(), "review_choice", choice.key());
+        Ok(())
+    })
+}
+
+fn edit(path: &Path, change: impl FnOnce(&mut DocumentMut) -> io::Result<()>) -> io::Result<()> {
     let original = fs::read_to_string(path)?;
     let mut doc: DocumentMut = original
         .parse()
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+    change(&mut doc)?;
+    let mut text = doc.to_string();
+    if uses_crlf(&original) {
+        text = text.replace("\r\n", "\n").replace('\n', "\r\n");
+    }
+    write_atomic(path, text.as_bytes())
+}
+
+fn set_hub_in(doc: &mut DocumentMut, hub: &HubPointer) -> io::Result<()> {
     let entries = [
         ("submission", hub.submission.map(|id| id.to_string())),
         ("work", hub.work.map(|id| id.to_string())),
@@ -204,11 +233,7 @@ pub fn set_hub(path: &Path, hub: &HubPointer) -> io::Result<()> {
             }
         }
     }
-    let mut text = doc.to_string();
-    if uses_crlf(&original) {
-        text = text.replace("\r\n", "\n").replace('\n', "\r\n");
-    }
-    write_atomic(path, text.as_bytes())
+    Ok(())
 }
 
 /// toml_edit writes `\n` throughout, so a file written on Windows would

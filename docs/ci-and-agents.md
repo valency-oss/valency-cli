@@ -10,6 +10,7 @@
 2. Add it to your repository secrets as `VALENCY_TOKEN`.
 3. Commit `valency.toml` with all required fields, including `attested = true` and every co-author's email.
    - Setting up an unattended job is your confirmation of the attestation.
+   - To have each upload ask for a Valency review and a DOI, add `review_choice = "review_and_doi"` (or `"review_only"`, or `"neither"`). Without it, the job asks for neither and leaves the upload's choice on Hub as it is. `--review-choice` sets it for one run instead. v0.1.0 refuses the key, so pin a later release.
    - If you generate answers during the job instead of committing `valency.toml`, run `valency init --answers - --yes --json < answers.json` and keep `answers.json` outside the paper folder so it is not uploaded.
 
 ### 2. Link repeated runs to the same work
@@ -23,7 +24,7 @@ To give each new version its own notes without editing `valency.toml`, pass `--v
 
 ### 3. Add the workflow
 
-Stage only `valency.toml` and the files Hub needs in a clean directory so build logs or checkout files are not uploaded. Pin `VALENCY_VERSION` to a specific release tag and retry on exit code `75`.
+Stage only `valency.toml` and the files Hub needs in a clean directory so build logs or checkout files are not uploaded. Pin `VALENCY_VERSION` to a specific release tag and retry on exit code `75`. A rerun after `75` continues the same upload, including when Hub didn't confirm the review choice (`review_choice_unconfirmed`).
 
 ```yaml
 name: Submit paper to Valency Hub
@@ -38,7 +39,7 @@ jobs:
   submit:
     runs-on: ubuntu-latest
     env:
-      VALENCY_VERSION: v0.1.0
+      VALENCY_VERSION: v0.1.0 # a valency.toml with review_choice needs a later release
     steps:
       - uses: actions/checkout@v4
       - name: Build paper
@@ -97,6 +98,10 @@ jobs:
           STAGED: ${{ runner.temp }}/papers
 ```
 
+### Handle the weekly review limit in CI
+
+If Hub has taken its weekly allowance of Valency reviews, `valency submit` exits `1` with `code: "review_limit_reached"` before it finalizes. The upload stays open on Hub, and the error has `next_review_at` and `review_url`. Only the `valency.toml` that run wrote names that upload. A later job from a fresh checkout doesn't continue it, and Hub refuses the same files while it is open. Finish the upload on Hub at `review_url`, where you can ask for the review again after `next_review_at`, or discard it there, then run the job again. To finalize without a review from CI instead, rerun with `--review-choice neither` before the staged copy is gone.
+
 ### Handle Hub duplicate prompts in CI
 
 If Hub detects a possible duplicate before finalizing, `valency submit` exits `2` with `code: "confirmation_needed"` and `reason: "integrity_response_required"`. `--yes` never answers this prompt.
@@ -142,9 +147,9 @@ Run `valency skill install` again after upgrading `valency` so the installed ski
 1. Export `VALENCY_TOKEN` in your shell before starting your agent. The agent runs `valency` commands in your shell and never reads or prints your token.
 2. Ask the agent to submit your paper to Valency Hub.
 3. The agent runs `valency init --questions --json` to read Hub's allowed licenses, fields, topics, AI templates, paper candidates, and author draft.
-4. When you are present (the default), the agent asks you for each decision in conversation, writes a temporary JSON answers file outside the paper folder, runs `valency init --answers <file> --json`, and deletes the temporary file once `valency init` succeeds.
+4. When you are present (the default), the agent asks you for each decision in conversation, including the Valency review and DOI, writes a temporary JSON answers file outside the paper folder, runs `valency init --answers <file> --json`, and deletes the temporary file once `valency init` succeeds.
 5. The agent runs `valency submit --dry-run --json` to show you what will be sent, then runs `valency submit --json --wait 90s`.
-6. When `submit` returns `finalized`, the agent hands you `review_url` to preview and publish on Hub.
+6. When `submit` returns `finalized`, the agent hands you `review_url` to preview and publish on Hub, and says what Hub saved for the review and DOI (`review_choice`).
 
 ### Prepare authors separately for scripts or agents
 
