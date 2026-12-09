@@ -123,6 +123,7 @@ pub enum ReviewSent {
 pub enum ChoiceSource {
     Flag,
     ValencyToml,
+    Prompt,
 }
 
 impl ChoiceSource {
@@ -130,6 +131,7 @@ impl ChoiceSource {
         match self {
             ChoiceSource::Flag => "flag",
             ChoiceSource::ValencyToml => "valency_toml",
+            ChoiceSource::Prompt => "prompt",
         }
     }
 }
@@ -292,6 +294,9 @@ pub struct SubmitOptions {
     pub version_note: Option<String>,
     /// `--review-choice`: the review choice for this run, over valency.toml's.
     pub review_choice: Option<ReviewChoice>,
+    /// The researcher may be asked: no `--yes`, no `--json`, and stdout is a terminal. The
+    /// `Ui` says whether stdin and stderr are.
+    pub ask: bool,
 }
 
 pub(crate) const VERSION_NOTE_FLAG: &str = "--version-note";
@@ -333,6 +338,7 @@ pub async fn submit(
         paper,
         version_note,
         review_choice,
+        ask: _,
     } = options;
     if let Some(duplicate) = &duplicate {
         duplicate.check()?;

@@ -8,7 +8,7 @@ use super::*;
 use crate::archive;
 use crate::hub::fake::{self, Call, FakeHub, SUBMISSION, WORK, created, metadata, status, work};
 use crate::hub::{Disposition, Etag, UploadError};
-use crate::ui::fake::Script;
+use crate::ui::fake::{Reply, Script};
 
 use SubmissionState::*;
 
@@ -3337,6 +3337,233 @@ mod review_choice {
             calls_named(&hub, |c| matches!(c, Call::Finalize(_))).len(),
             2
         );
+    }
+
+    async fn run_asking(hub: &FakeHub, dir: &TempDir, ui: &Script) -> Result<Outcome, CliError> {
+        submit(
+            hub,
+            dir.path(),
+            ui,
+            std::future::pending(),
+            None,
+            SubmitOptions {
+                ask: true,
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    const ASKED: &str = "? Valency review and DOI";
+
+    fn asked_at(ui: &Script) -> Option<usize> {
+        ui.transcript().iter().position(|l| l == ASKED)
+    }
+
+    fn choices_sent(hub: &FakeHub) -> Vec<Call> {
+        calls_named(hub, |c| matches!(c, Call::ReviewChoice { .. }))
+    }
+
+    /// A folder with no review_choice, with a comment and Windows line endings to keep.
+    fn unchosen(hub: &str) -> (TempDir, String) {
+        let dir = folder(hub);
+        let toml = dir.path().join("valency.toml");
+        let text =
+            format!("# my notes\n{}", fs::read_to_string(&toml).unwrap()).replace('\n', "\r\n");
+        fs::write(&toml, &text).unwrap();
+        (dir, text)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn with_no_choice_anywhere_a_new_paper_asks_once_before_the_upload_and_saves_it() {
+        let (dir, before) = unchosen("");
+        let hub = saves(FakeHub::default())
+            .review_choice_replies([Ok(fake::receipt(ReviewChoice::ReviewOnly))])
+            .finalize_replies([Ok(status(Finalized))])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+        let ui = Script::new([(
+            "Valency review and DOI",
+            Reply::Pick("Request a Valency review only"),
+        )]);
+
+        let outcome = run_asking(&hub, &dir, &ui).await.unwrap();
+
+        let lines = ui.transcript();
+        let asked = asked_at(&ui).expect("asked");
+        let uploading = lines
+            .iter()
+            .position(|l| l.starts_with("Uploading"))
+            .unwrap();
+        assert!(asked < uploading, "{lines:#?}");
+        assert_eq!(lines.iter().filter(|l| *l == ASKED).count(), 1);
+        assert!(!lines.contains(&NO_REVIEW_CHOICE.to_owned()), "{lines:#?}");
+        assert_eq!(
+            choices_sent(&hub),
+            [Call::ReviewChoice {
+                id: SUBMISSION,
+                choice: ReviewChoice::ReviewOnly
+            }]
+        );
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Finalized {
+                    review: ReviewSent::Saved {
+                        source: ChoiceSource::Prompt,
+                        ..
+                    },
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
+        assert_eq!(outcome.json()["review_choice"]["source"], "prompt");
+        let after = fs::read_to_string(dir.path().join("valency.toml")).unwrap();
+        let attested = "attested = true                         # \"I am an author of this work and have the right to submit it\"\r\n";
+        let expected = before.replacen(
+            attested,
+            &format!("{attested}review_choice = \"review_only\"\r\n"),
+            1,
+        );
+        assert_eq!(&after[..expected.len()], expected, "{after}");
+        assert_eq!(
+            valency_toml::read(&dir.path().join("valency.toml"))
+                .unwrap()
+                .review_choice,
+            Some(ReviewChoice::ReviewOnly)
+        );
+
+        // The next run, a new version, reads the saved choice and doesn't ask.
+        fs::write(
+            dir.path().join("main.tex"),
+            "\\documentclass{article}\n% v2\n",
+        )
+        .unwrap();
+        let hub = saves(FakeHub::default())
+            .work_replies([Ok(work(None))])
+            .review_choice_replies([Ok(fake::receipt(ReviewChoice::ReviewOnly))])
+            .finalize_replies([Ok(status(Finalized))])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+        let ui = Script::answering([true]);
+
+        let outcome = run_asking(&hub, &dir, &ui).await.unwrap();
+
+        assert_eq!(asked_at(&ui), None);
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Finalized {
+                    review: ReviewSent::Saved {
+                        source: ChoiceSource::ValencyToml,
+                        ..
+                    },
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_resumed_upload_asks_before_the_save() {
+        let (dir, _) = unchosen(&submission_pointer());
+        let hub = FakeHub::default()
+            .metadata_replies([Ok(metadata("Parsed title"))])
+            .save_metadata_replies([Ok(())])
+            .review_choice_replies([Ok(fake::receipt(ReviewChoice::ReviewAndDoi))])
+            .finalize_replies([Ok(status(Finalized))])
+            .submission_replies(states([ReadyToFinalize]));
+        let ui = Script::new([("Valency review and DOI", Reply::Enter)]).with_answers([true]);
+
+        let outcome = run_asking(&hub, &dir, &ui).await.unwrap();
+
+        let lines = ui.transcript();
+        let saved = lines
+            .iter()
+            .position(|l| l == "Saved your answers")
+            .unwrap();
+        assert!(asked_at(&ui).expect("asked") < saved, "{lines:#?}");
+        assert_eq!(
+            choices_sent(&hub),
+            [Call::ReviewChoice {
+                id: SUBMISSION,
+                choice: ReviewChoice::ReviewAndDoi
+            }]
+        );
+        assert!(matches!(outcome, Outcome::Finalized { .. }), "{outcome:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn esc_or_ctrl_c_at_the_prompt_stops_before_anything_is_sent_or_written() {
+        let (dir, before) = unchosen("");
+        let hub = FakeHub::default().check_replies([Ok(())]);
+        let ui = Script::new([("Valency review and DOI", Reply::Cancel)]);
+
+        let outcome = run_asking(&hub, &dir, &ui).await.unwrap();
+
+        assert_eq!(
+            outcome,
+            Outcome::Stopped {
+                review_url: None,
+                why: Stop::Interrupted
+            }
+        );
+        assert_eq!(Exit::from(&outcome), Exit::Incomplete);
+        assert!(calls_named(&hub, |c| matches!(c, Call::Create { .. })).is_empty());
+        assert_eq!(
+            fs::read_to_string(dir.path().join("valency.toml")).unwrap(),
+            before
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_prompt_with_yes_or_json_or_without_a_terminal() {
+        // --yes or --json, or stdout not a terminal: the run isn't asked to ask.
+        let not_asked = (false, Script::default());
+        // stdin or stderr not a terminal.
+        let no_terminal = (true, Script::without_terminal());
+        for (ask, ui) in [not_asked, no_terminal] {
+            let (dir, before) = unchosen("");
+            let hub = finishes(creates(FakeHub::default()))
+                .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+
+            let outcome = submit(
+                &hub,
+                dir.path(),
+                &ui,
+                std::future::pending(),
+                None,
+                SubmitOptions {
+                    ask,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+            assert!(matches!(outcome, Outcome::Finalized { .. }), "{outcome:?}");
+            assert_eq!(asked_at(&ui), None);
+            assert!(ui.transcript().contains(&NO_REVIEW_CHOICE.to_owned()));
+            assert!(choices_sent(&hub).is_empty());
+            let after = fs::read_to_string(dir.path().join("valency.toml")).unwrap();
+            assert!(after.starts_with(&before) && !after.contains("review_choice"));
+        }
+    }
+
+    #[tokio::test]
+    async fn no_prompt_for_a_run_that_finds_it_finalized_or_unchanged() {
+        let (dir, _) = unchosen(&submission_pointer());
+        let hub = FakeHub::default().submission_replies(states([Finalized]));
+        let ui = Script::default();
+        run_asking(&hub, &dir, &ui).await.unwrap();
+        assert_eq!(asked_at(&ui), None);
+
+        let (dir, _) = unchosen(&work_pointer());
+        let hub = FakeHub::default().work_replies([Ok(work(Some(sha(&dir))))]);
+        let ui = Script::default();
+        let outcome = run_asking(&hub, &dir, &ui).await.unwrap();
+        assert!(matches!(outcome, Outcome::Unchanged { .. }), "{outcome:?}");
+        assert_eq!(asked_at(&ui), None);
     }
 
     #[tokio::test]

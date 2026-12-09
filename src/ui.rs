@@ -565,6 +565,12 @@ pub mod fake {
             script
         }
 
+        /// Replies for the prompts, and answers for `confirm`.
+        pub fn with_answers(self, answers: impl IntoIterator<Item = bool>) -> Self {
+            self.answers.borrow_mut().extend(answers);
+            self
+        }
+
         pub fn without_terminal() -> Self {
             let mut script = Script::default();
             script.no_terminal = true;
