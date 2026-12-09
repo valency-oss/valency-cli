@@ -729,7 +729,8 @@ async fn a_saved_review_choice_is_sent_to_hub_before_finalize() {
     assert_eq!(body["status"], "finalized");
     assert_eq!(
         body["review_choice"],
-        json!({ "review_requested": true, "doi_requested": true, "review_request_id": null })
+        json!({ "review_requested": true, "doi_requested": true, "review_request_id": null,
+                "source": "valency_toml" })
     );
     let sent: Vec<String> = server
         .received_requests()
@@ -783,4 +784,63 @@ async fn a_valency_toml_from_0_1_0_submits_without_a_review_choice() {
             .all(|r| !r.url.path().ends_with("/review-choice")),
         "{requests:?}"
     );
+}
+
+#[tokio::test]
+async fn the_review_choice_flag_beats_the_file_for_this_run_and_leaves_the_file_as_it_is() {
+    let server = MockServer::start().await;
+    finalizes_one(&server).await;
+    Mock::given(method("PUT"))
+        .and(path(format!(
+            "/api/cli/v1/submissions/{SUBMISSION}/review-choice"
+        )))
+        .and(body_json(json!({ "review": false, "doi": false })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "review": false, "doi": false, "review_request_id": null,
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let dir = folder_choosing("review_and_doi");
+
+    let out = valency(
+        &server,
+        &dir,
+        &["submit", "--json", "--review-choice", "neither"],
+    )
+    .output()
+    .unwrap();
+
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        body["review_choice"],
+        json!({ "review_requested": false, "doi_requested": false, "review_request_id": null,
+                "source": "flag" })
+    );
+    let toml = fs::read_to_string(dir.path().join("valency.toml")).unwrap();
+    assert!(
+        toml.contains("review_choice = \"review_and_doi\"\n"),
+        "{toml}"
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_review_choice_is_a_usage_error_before_any_request() {
+    let server = MockServer::start().await;
+    let dir = folder_choosing("review_and_doi");
+
+    let out = valency(&server, &dir, &["submit", "--review-choice", "maybe"])
+        .output()
+        .unwrap();
+
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("invalid value 'maybe' for '--review-choice")
+            && stderr.contains("review_and_doi, review_only, neither"),
+        "{stderr}"
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
 }

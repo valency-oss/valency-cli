@@ -3051,7 +3051,7 @@ mod review_choice {
             assert_eq!(
                 outcome.json()["review_choice"],
                 json!({ "review_requested": review, "doi_requested": doi,
-                        "review_request_id": Uuid::from_u128(0x4e7) })
+                        "review_request_id": Uuid::from_u128(0x4e7), "source": "valency_toml" })
             );
             let lines = outcome.lines();
             let expected = match choice {

@@ -723,7 +723,8 @@ async fn a_saved_review_choice_is_planned_and_never_sent() {
                    run doesn't ask it.";
     assert_eq!(
         body["review_choice"],
-        json!({ "choice": "review_only", "applies": true, "message": message })
+        json!({ "choice": "review_only", "source": "valency_toml", "applies": true,
+                "message": message })
     );
     assert!(String::from_utf8(out.stderr).unwrap().contains(message));
     let routes: Vec<_> = server
@@ -747,6 +748,7 @@ async fn an_omitted_choice_applies_to_nothing() {
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(body["review_choice"]["choice"], Value::Null);
     assert_eq!(body["review_choice"]["applies"], false);
+    assert_eq!(body["review_choice"]["source"], Value::Null);
 }
 
 #[tokio::test]
@@ -782,7 +784,33 @@ async fn a_choice_on_a_plan_that_sends_nothing_says_it_isnt_sent() {
     assert_eq!(body["plan"]["action"], "already_finalized", "{body}");
     assert_eq!(
         body["review_choice"],
-        json!({ "choice": "neither", "applies": false,
+        json!({ "choice": "neither", "source": "valency_toml", "applies": false,
                 "message": "This run sends no answers, so review_choice = \"neither\" isn't sent either." })
     );
+}
+
+#[tokio::test]
+async fn the_review_choice_flag_is_planned_with_its_source_and_the_file_stays_as_it_is() {
+    let dir = folder();
+    let toml = dir.path().join("valency.toml");
+    let text = fs::read_to_string(&toml).unwrap().replacen(
+        "schema_version = 1\n",
+        "schema_version = 1\nreview_choice = \"review_and_doi\"\n",
+        1,
+    );
+    fs::write(&toml, &text).unwrap();
+    let server = hub(204, None).await;
+
+    let out = dry_run_with(&dir, &server, &["--review-choice", "neither", "--json"]);
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let message = "Before finalizing, would save --review-choice neither on the upload: no \
+                   Valency review and no DOI preference. Hub decides what it can grant; a dry \
+                   run doesn't ask it.";
+    assert_eq!(
+        body["review_choice"],
+        json!({ "choice": "neither", "source": "flag", "applies": true, "message": message })
+    );
+    assert_eq!(fs::read_to_string(&toml).unwrap(), text);
 }
