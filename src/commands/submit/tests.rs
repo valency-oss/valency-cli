@@ -3099,19 +3099,22 @@ mod review_choice {
         );
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn the_weekly_limit_stops_before_finalize_and_keeps_the_upload() {
-        let dir = choosing(ReviewChoice::ReviewAndDoi, "");
-        let refused = fake::api_error_body(
+    fn limit_reached() -> HubError {
+        fake::api_error_body(
             422,
             json!({ "error": {
                 "code": "review_limit_reached",
                 "message": "The weekly limit on Valency reviews is reached. `next_review_at` says when you can ask again. You can submit without one.",
                 "next_review_at": "2026-12-14T09:30:00Z",
             }}),
-        );
+        )
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_weekly_limit_stops_before_finalize_and_keeps_the_upload() {
+        let dir = choosing(ReviewChoice::ReviewAndDoi, "");
         let hub = saves(FakeHub::default())
-            .review_choice_replies([Err(refused)])
+            .review_choice_replies([Err(limit_reached())])
             .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
 
         let err = run(&hub, &dir, &Script::default()).await.unwrap_err();
@@ -3129,7 +3132,11 @@ mod review_choice {
         );
         let next = json["error"]["next"].as_str().unwrap();
         assert!(next.contains("after next_review_at"), "{next}");
-        assert!(next.contains("review_choice = \"neither\""), "{next}");
+        assert!(
+            next.contains("run it now with --review-choice neither"),
+            "{next}"
+        );
+        assert!(!next.contains("valency.toml and run"), "{next}");
         let text = err.to_string();
         assert!(
             text.contains("next_review_at: 2026-12-14T09:30:00Z"),
@@ -3564,6 +3571,88 @@ mod review_choice {
         let outcome = run_asking(&hub, &dir, &ui).await.unwrap();
         assert!(matches!(outcome, Outcome::Unchanged { .. }), "{outcome:?}");
         assert_eq!(asked_at(&ui), None);
+    }
+
+    const FINALIZE_ANYWAY: &str = "Finalize now without a Valency review?";
+
+    #[tokio::test(start_paused = true)]
+    async fn at_the_weekly_limit_yes_finalizes_without_a_second_choice() {
+        let dir = choosing(ReviewChoice::ReviewAndDoi, "");
+        let before = fs::read_to_string(dir.path().join("valency.toml")).unwrap();
+        let hub = saves(FakeHub::default())
+            .review_choice_replies([Err(limit_reached())])
+            .finalize_replies([Ok(status(Finalized))])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+        let ui = Script::new([(FINALIZE_ANYWAY, Reply::Yes)]);
+
+        let outcome = run_asking(&hub, &dir, &ui).await.unwrap();
+
+        assert_eq!(sent(&hub), saved_then(ReviewChoice::ReviewAndDoi, true));
+        let lines = ui.transcript();
+        let refusal = lines
+            .iter()
+            .position(|l| l.contains("next_review_at: 2026-12-14T09:30:00Z"))
+            .unwrap_or_else(|| panic!("{lines:#?}"));
+        let question = lines
+            .iter()
+            .position(|l| *l == format!("? {FINALIZE_ANYWAY}"))
+            .unwrap();
+        assert!(refusal < question, "{lines:#?}");
+        assert!(matches!(
+            outcome,
+            Outcome::Finalized {
+                by: FinalizedBy::ThisRun,
+                ..
+            }
+        ));
+        assert_eq!(Exit::from(&outcome), Exit::Ok);
+        assert!(
+            outcome.lines()[1..]
+                .iter()
+                .any(|l| l.starts_with("Finalized without a Valency review: Hub's weekly limit")),
+            "{:?}",
+            outcome.lines()
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("valency.toml"))
+                .unwrap()
+                .replace(&work_pointer(), ""),
+            before
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn at_the_weekly_limit_no_stops_as_before() {
+        let dir = choosing(ReviewChoice::ReviewOnly, "");
+        let hub = saves(FakeHub::default())
+            .review_choice_replies([Err(limit_reached())])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+        let ui = Script::new([(FINALIZE_ANYWAY, Reply::No)]);
+
+        let err = run_asking(&hub, &dir, &ui).await.unwrap_err();
+
+        assert_eq!(err.code(), "review_limit_reached");
+        assert_eq!(Exit::from(&err), Exit::Error);
+        assert!(calls_named(&hub, |c| matches!(c, Call::Finalize(_))).is_empty());
+        assert_eq!(pointer(&dir).submission, Some(SUBMISSION.0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn at_the_weekly_limit_without_a_terminal_it_stops_and_names_the_flag() {
+        let dir = choosing(ReviewChoice::ReviewAndDoi, "");
+        let hub = saves(FakeHub::default())
+            .review_choice_replies([Err(limit_reached())])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
+
+        let err = run_asking(&hub, &dir, &Script::without_terminal())
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.code(), "review_limit_reached");
+        assert_eq!(Exit::from(&err), Exit::Error);
+        let next = err.json()["error"]["next"].as_str().unwrap().to_owned();
+        assert!(next.contains("--review-choice neither"), "{next}");
+        assert!(calls_named(&hub, |c| matches!(c, Call::Finalize(_))).is_empty());
     }
 
     #[tokio::test]
