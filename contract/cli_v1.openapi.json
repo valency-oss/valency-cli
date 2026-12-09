@@ -4226,7 +4226,7 @@
     },
     "/api/cli/v1/submissions/{submission_id}/review-choice": {
       "put": {
-        "description": "Saves the researcher's answers on Valency's review and a DOI, before\nfinalize, as the web asks after an upload. Finalize carries them to the\nversion. Asking again is a no-op. The review starts once Hub has read the\npaper in full. 422 `review_limit_reached` carries `next_review_at`. 404 for\na discarded or finalized submission, or anyone else's.",
+        "description": "Saves the researcher's answers on Valency's review and a DOI, before\nfinalize, as the web asks after an upload. Finalize carries them to the\nversion. Asking again is a no-op unless the review asked for failed or was\ncancelled. The review starts once Hub has read the paper in full. 422\n`review_limit_reached` carries `next_review_at`. 404 for a discarded or\nfinalized submission, or anyone else's.",
         "operationId": "put_review_choice_api_cli_v1_submissions__submission_id__review_choice_put",
         "parameters": [
           {
