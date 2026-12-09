@@ -3045,7 +3045,13 @@ mod review_choice {
             };
             assert_eq!(
                 (*review, *by),
-                (ReviewSent::Saved(receipt), FinalizedBy::ThisRun)
+                (
+                    ReviewSent::Saved {
+                        receipt,
+                        source: ChoiceSource::ValencyToml
+                    },
+                    FinalizedBy::ThisRun
+                )
             );
             let (review, doi) = choice.review_and_doi();
             assert_eq!(
@@ -3166,7 +3172,7 @@ mod review_choice {
             matches!(
                 second,
                 Outcome::Finalized {
-                    review: ReviewSent::Saved(_),
+                    review: ReviewSent::Saved { .. },
                     ..
                 }
             ),
@@ -3317,7 +3323,7 @@ mod review_choice {
             matches!(
                 outcome,
                 Outcome::Finalized {
-                    review: ReviewSent::Saved(_),
+                    review: ReviewSent::Saved { .. },
                     ..
                 }
             ),

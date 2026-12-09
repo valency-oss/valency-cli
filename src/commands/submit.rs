@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::answers::{Answers, HubPointer};
+use crate::answers::{Answers, HubPointer, ReviewChoice};
 use crate::archive::{Packed, Sha256};
 use crate::cli::CliError;
 use crate::commands::init::AnswersError;
@@ -111,8 +111,39 @@ pub enum FinalizedBy {
 pub enum ReviewSent {
     #[default]
     NotSent,
-    Saved(ReviewReceipt),
+    Saved {
+        receipt: ReviewReceipt,
+        source: ChoiceSource,
+    },
     FinalizedElsewhere,
+}
+
+/// Where this run's review choice came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChoiceSource {
+    Flag,
+    ValencyToml,
+}
+
+impl ChoiceSource {
+    pub fn key(self) -> &'static str {
+        match self {
+            ChoiceSource::Flag => "flag",
+            ChoiceSource::ValencyToml => "valency_toml",
+        }
+    }
+}
+
+/// The review choice a run sends: `--review-choice` over `valency.toml`'s.
+pub(crate) fn review_choice_of(
+    flag: Option<ReviewChoice>,
+    answers: &Answers,
+) -> Option<(ReviewChoice, ChoiceSource)> {
+    flag.map(|c| (c, ChoiceSource::Flag)).or_else(|| {
+        answers
+            .review_choice
+            .map(|c| (c, ChoiceSource::ValencyToml))
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,6 +290,8 @@ pub struct SubmitOptions {
     /// `--pdf` or `--tex`: which file is the paper, over valency.toml's choice.
     pub paper: Option<Choice>,
     pub version_note: Option<String>,
+    /// `--review-choice`: the review choice for this run, over valency.toml's.
+    pub review_choice: Option<ReviewChoice>,
 }
 
 pub(crate) const VERSION_NOTE_FLAG: &str = "--version-note";
@@ -299,6 +332,7 @@ pub async fn submit(
         duplicate,
         paper,
         version_note,
+        review_choice,
     } = options;
     if let Some(duplicate) = &duplicate {
         duplicate.check()?;
@@ -330,6 +364,7 @@ pub async fn submit(
         wait_deadline,
         explicit_work: work,
         duplicate,
+        choice: Cell::new(review_choice_of(review_choice, &answers)),
     };
     ui.activity("Checking submission status...");
     let result = tokio::select! {
@@ -357,6 +392,7 @@ struct Run<'a, H, U> {
     /// `--work`: the researcher named this paper, so Hub's answers about it stand as they are.
     explicit_work: Option<WorkId>,
     duplicate: Option<DuplicateAnswer>,
+    choice: Cell<Option<(ReviewChoice, ChoiceSource)>>,
 }
 
 #[derive(Default)]
@@ -753,7 +789,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
         id: SubmissionId,
         turns: &mut Turns,
     ) -> Result<AfterChoice, CliError> {
-        let Some(choice) = self.answers.review_choice else {
+        let Some((choice, source)) = self.choice.get() else {
             if !turns.no_choice_said {
                 turns.no_choice_said = true;
                 self.ui.say(NO_REVIEW_CHOICE);
@@ -767,7 +803,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
         self.ui.activity("Saving your review and DOI choice...");
         match self.hub.save_review_choice(id, choice).await {
             Ok(receipt) => {
-                turns.review = ReviewSent::Saved(receipt);
+                turns.review = ReviewSent::Saved { receipt, source };
                 Ok(AfterChoice::Finalize)
             }
             Err(HubError::Api(err)) if err.code == "review_limit_reached" => {
@@ -1419,7 +1455,7 @@ impl ReviewSent {
     fn lines(self) -> Vec<String> {
         match self {
             ReviewSent::NotSent => vec![],
-            ReviewSent::Saved(receipt) => vec![
+            ReviewSent::Saved { receipt, .. } => vec![
                 if receipt.review_requested {
                     "Valency review requested on the upload."
                 } else {
@@ -1443,10 +1479,11 @@ impl ReviewSent {
 
     fn json(self) -> Value {
         match self {
-            ReviewSent::Saved(receipt) => json!({
+            ReviewSent::Saved { receipt, source } => json!({
                 "review_requested": receipt.review_requested,
                 "doi_requested": receipt.doi_requested,
                 "review_request_id": receipt.review_request_id,
+                "source": source.key(),
             }),
             ReviewSent::NotSent | ReviewSent::FinalizedElsewhere => Value::Null,
         }

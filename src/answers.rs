@@ -90,8 +90,9 @@ pub struct Answers {
     pub hub: Option<HubPointer>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]
+#[value(rename_all = "snake_case")]
 pub enum ReviewChoice {
     ReviewAndDoi,
     ReviewOnly,

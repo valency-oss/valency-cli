@@ -4,7 +4,10 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::{Gone, NO_REVIEW_CHOICE, Outcome, Pointer, Remote, Step, next_step, read, short};
+use super::{
+    ChoiceSource, Gone, NO_REVIEW_CHOICE, Outcome, Pointer, Remote, Step, next_step, read,
+    review_choice_of, short,
+};
 use crate::answers::ReviewChoice;
 use crate::archive::{self, Limits, Packed};
 use crate::cli::CliError;
@@ -199,6 +202,7 @@ pub async fn dry_run(
     work: Option<WorkId>,
     paper: Option<Choice>,
     version_note: Option<&str>,
+    review_choice: Option<ReviewChoice>,
 ) -> Result<Exit, CliError> {
     let answers = super::with_version_note(
         valency_toml::read(&root.join("valency.toml"))?,
@@ -254,7 +258,7 @@ pub async fn dry_run(
     if version_note.is_some() && plan.sends_answers() {
         errln!("{VERSION_NOTE}");
     }
-    let review_choice = review_choice_json(answers.review_choice, &plan);
+    let review_choice = review_choice_json(review_choice_of(review_choice, &answers), &plan);
     if plan.sends_answers() {
         errln!("{}", review_choice["message"].as_str().expect("a string"));
     }
@@ -277,28 +281,33 @@ pub async fn dry_run(
     Ok(Exit::Ok)
 }
 
-fn review_choice_json(choice: Option<ReviewChoice>, plan: &Plan) -> Value {
+fn review_choice_json(choice: Option<(ReviewChoice, ChoiceSource)>, plan: &Plan) -> Value {
+    let named = |(choice, source): (ReviewChoice, ChoiceSource)| match source {
+        ChoiceSource::Flag => format!("--review-choice {}", choice.key()),
+        _ => format!("review_choice = \"{}\"", choice.key()),
+    };
     let message = match choice {
-        Some(choice) if !plan.sends_answers() => format!(
-            "This run sends no answers, so review_choice = \"{}\" isn't sent either.",
-            choice.key()
+        Some(given) if !plan.sends_answers() => format!(
+            "This run sends no answers, so {} isn't sent either.",
+            named(given)
         ),
-        Some(choice) => {
+        Some(given @ (choice, _)) => {
             let asks = match choice {
                 ReviewChoice::ReviewAndDoi => "a Valency review and a DOI preference",
                 ReviewChoice::ReviewOnly => "a Valency review and no DOI preference",
                 ReviewChoice::Neither => "no Valency review and no DOI preference",
             };
             format!(
-                "Before finalizing, would save review_choice = \"{}\" on the upload: {asks}. \
-                 Hub decides what it can grant; a dry run doesn't ask it.",
-                choice.key()
+                "Before finalizing, would save {} on the upload: {asks}. Hub decides what it can \
+                 grant; a dry run doesn't ask it.",
+                named(given)
             )
         }
         None => NO_REVIEW_CHOICE.to_owned(),
     };
     json!({
-        "choice": choice.map(ReviewChoice::key),
+        "choice": choice.map(|(c, _)| c.key()),
+        "source": choice.map(|(_, s)| s.key()),
         "applies": choice.is_some() && plan.sends_answers(),
         "message": message,
     })
@@ -410,7 +419,7 @@ mod tests {
         let dir = folder(Some(""));
         let hub = FakeHub::default().check_replies([Ok(())]);
 
-        let exit = dry_run(&hub, dir.path(), false, None, None, None)
+        let exit = dry_run(&hub, dir.path(), false, None, None, None, None)
             .await
             .unwrap();
 
@@ -425,7 +434,7 @@ mod tests {
             .work_replies([Ok(work(None))])
             .check_replies([Ok(())]);
 
-        dry_run(&hub, dir.path(), true, None, None, None)
+        dry_run(&hub, dir.path(), true, None, None, None, None)
             .await
             .unwrap();
 
@@ -440,7 +449,7 @@ mod tests {
             .work_replies([Ok(work(None))])
             .check_replies([Ok(())]);
 
-        let exit = dry_run(&hub, dir.path(), true, Some(WORK), None, None)
+        let exit = dry_run(&hub, dir.path(), true, Some(WORK), None, None, None)
             .await
             .unwrap();
 
@@ -467,7 +476,7 @@ mod tests {
             let dir = folder(Some(""));
             let hub = FakeHub::default().work_replies([reply]);
 
-            let err = dry_run(&hub, dir.path(), true, Some(WORK), None, None)
+            let err = dry_run(&hub, dir.path(), true, Some(WORK), None, None, None)
                 .await
                 .unwrap_err();
 
@@ -487,7 +496,7 @@ mod tests {
             .work_replies([Ok(removed)])
             .check_replies([Ok(())]);
 
-        dry_run(&hub, dir.path(), false, None, None, None)
+        dry_run(&hub, dir.path(), false, None, None, None, None)
             .await
             .unwrap();
 
@@ -542,7 +551,7 @@ mod tests {
             let before = fs::read(&toml).unwrap();
             let hub = hub.check_replies([Ok(())]);
 
-            let exit = dry_run(&hub, dir.path(), true, None, None, None)
+            let exit = dry_run(&hub, dir.path(), true, None, None, None, None)
                 .await
                 .unwrap();
 
@@ -660,7 +669,7 @@ mod tests {
         }});
         let hub = FakeHub::default().check_replies([Err(fake::api_error_body(422, refusal))]);
 
-        let err = dry_run(&hub, dir.path(), false, None, None, None)
+        let err = dry_run(&hub, dir.path(), false, None, None, None, None)
             .await
             .unwrap_err();
 
@@ -686,7 +695,7 @@ mod tests {
             .submission_replies([Err(fake::api_error(404, "not_found"))])
             .check_replies([Err(fake::api_error_body(422, refusal))]);
 
-        let err = dry_run(&hub, dir.path(), false, None, None, None)
+        let err = dry_run(&hub, dir.path(), false, None, None, None, None)
             .await
             .unwrap_err();
 
@@ -702,7 +711,7 @@ mod tests {
         let dir = folder(None);
         let hub = FakeHub::default();
 
-        let err = dry_run(&hub, dir.path(), false, None, None, None)
+        let err = dry_run(&hub, dir.path(), false, None, None, None, None)
             .await
             .unwrap_err();
 
@@ -721,7 +730,7 @@ mod tests {
         .unwrap();
         let hub = FakeHub::default();
 
-        let err = dry_run(&hub, dir.path(), false, None, None, None)
+        let err = dry_run(&hub, dir.path(), false, None, None, None, None)
             .await
             .unwrap_err();
 

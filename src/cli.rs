@@ -6,7 +6,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use uuid::Uuid;
 
-use crate::answers::HubPointer;
+use crate::answers::{HubPointer, ReviewChoice};
 use crate::archive::PackError;
 use crate::authors_book::AuthorsBook;
 use crate::commands;
@@ -311,6 +311,12 @@ pub enum Command {
         /// valency.toml's version_notes for this run, and doesn't write valency.toml
         #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
         version_note: Option<String>,
+
+        /// Ask Hub for a Valency review and a DOI (review_and_doi), a review only (review_only)
+        /// or neither, before it finalizes. Replaces valency.toml's review_choice for this run,
+        /// and doesn't write valency.toml
+        #[arg(long, value_name = "CHOICE", value_enum)]
+        review_choice: Option<ReviewChoice>,
 
         /// The paper's folder; defaults to this one. Runs as if started in DIR
         #[arg(value_name = "DIR")]
@@ -984,6 +990,7 @@ async fn command(mut cli: Cli) -> Exit {
             pdf,
             tex,
             version_note,
+            review_choice,
             ..
         } => {
             let work = work.map(WorkId);
@@ -997,6 +1004,7 @@ async fn command(mut cli: Cli) -> Exit {
                         work,
                         paper,
                         version_note.as_deref(),
+                        review_choice,
                     )
                     .await
                 }
@@ -1018,6 +1026,7 @@ async fn command(mut cli: Cli) -> Exit {
             pdf,
             tex,
             version_note,
+            review_choice,
             ..
         } => {
             let paper = paper_flag(pdf, tex);
@@ -1049,6 +1058,7 @@ async fn command(mut cli: Cli) -> Exit {
                             duplicate,
                             paper,
                             version_note,
+                            review_choice,
                         },
                     )
                     .await
