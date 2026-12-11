@@ -26,9 +26,13 @@ macOS release binaries are ad-hoc signed and not notarized. Browsers attach a qu
 
 Install with the `curl` installer instead. [Installation instructions](../README.md#install)
 
-### `pip install valency` installed an empty package
+### `pip install valency` installed version `0.0.1` with no `valency` command
 
-PyPI is not supported yet. `pip install valency` installs a `0.0.1` placeholder with no CLI binary. Remove it (`pip uninstall valency`) and install `valency` with the `curl` or PowerShell installer.
+`0.0.1` is an old, empty placeholder. pip chose it because no wheel matched your platform, or because your pip predates the wheel format the real releases use. Run `pip install --upgrade pip`, then `pip install --upgrade valency`. If pip still picks `0.0.1` or reports `No matching distribution found`, your platform has no wheel. Install `valency` with the `curl` or PowerShell installer.
+
+### `valency upgrade` says a package manager installed it
+
+`valency upgrade` updates only a copy that the `curl` or PowerShell installer installed. A copy that Homebrew, pip, uv, pipx, or Nix installed is updated by that package manager. Run the command in the message, for example `brew upgrade valency`. [Command reference](commands.md#valency-upgrade)
 
 ### `valency upgrade` says a package manager installed it
 
