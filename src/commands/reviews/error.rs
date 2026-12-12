@@ -96,7 +96,7 @@ pub const NO_TERMINAL: &str = "without a terminal to ask on, every input is a fl
 pub const ONE_RESPONSE: &str = "once --status, --body, --body-file or --response-id is given, \
                                 the rest of the response comes from flags too";
 pub const WITH_YES: &str = "with --yes nothing is asked, so every input is a flag";
-pub const FLAGS_ONLY: &str = "this command takes every input as a flag";
+pub const NO_REVISION: &str = "Hub sent no revision for this response";
 
 const TARGET: Next = agent(
     "Run it in the paper's folder, whose valency.toml has a [hub] table once valency submit has \

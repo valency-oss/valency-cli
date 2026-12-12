@@ -1,6 +1,6 @@
-//! Writing to a target's reviews: responses, their edits and deletes, and the done mark. Every
-//! input is a flag. At a terminal a yes or no confirms the write; elsewhere the target is exact
-//! and nothing is asked.
+//! Writing to a target's reviews: responses, their edits and deletes, and the done mark. At a
+//! terminal, prompts fill in what the flags leave out; elsewhere every input is a flag, the
+//! target is exact, and nothing is asked.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -10,9 +10,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::error::{FLAGS_ONLY, NO_TERMINAL, ONE_RESPONSE, WITH_YES, Write};
-use super::filter::FilterFlags;
-use super::render;
+use super::error::{NO_REVISION, NO_TERMINAL, ONE_RESPONSE, WITH_YES, Write};
+use super::filter::{FilterFlags, FindingFilter, KIND_ORDER, ResponseState, by_severity};
+use super::render::{self, Page};
 use super::report::{self, Hint};
 use super::{ReviewError, Target, TargetFlags};
 use crate::cli::CliError;
@@ -25,7 +25,7 @@ use crate::hub::{
 };
 use crate::next::Who;
 use crate::output::outln;
-use crate::ui::Ui;
+use crate::ui::{PromptError, Ui};
 
 /// The most a batch file may hold.
 const BATCH_MAX_BYTES: u64 = 12 * 1024 * 1024;
@@ -383,7 +383,12 @@ pub async fn respond(
     let terminal = ui.is_terminal()
         && !options.json
         && !options.body.as_ref().is_some_and(BodySource::is_stdin);
-    single_response(hub, ui, &target, options, terminal, &mut ctrl_c).await
+    let single =
+        options.status.is_some() || options.body.is_some() || options.response_id.is_some();
+    if single || !terminal {
+        return single_response(hub, ui, &target, options, terminal, &mut ctrl_c).await;
+    }
+    walk(hub, ui, &target, &options, &mut ctrl_c).await
 }
 
 async fn single_response(
@@ -410,18 +415,13 @@ async fn single_response(
         || filters.needs_response
     {
         return Err(ReviewError::InputInvalid(
-            "--kind, --severity, --min-severity, --response-state and --needs-response don't \
-             apply to one response, which names its finding with --review and --finding"
+            "--kind, --severity, --min-severity, --response-state and --needs-response pick \
+             findings for the walk; one response names its finding with --review and --finding"
                 .into(),
         )
         .into());
     }
-    let single = status.is_some() || body.is_some() || response_id.is_some();
-    let why = match (terminal, single) {
-        (false, _) => NO_TERMINAL,
-        (true, true) => ONE_RESPONSE,
-        (true, false) => FLAGS_ONLY,
-    };
+    let why = if terminal { ONE_RESPONSE } else { NO_TERMINAL };
     missing(
         &[
             ("--review REVIEW_ID", filters.reviews.len() == 1),
@@ -534,6 +534,355 @@ fn preview(ui: &impl Ui, new: &NewResponse, kind: FindingKind) {
     ui.say(&lines.join("\n"));
 }
 
+/// The finding as the walk shows it before asking.
+fn show_finding(ui: &impl Ui, finding: &Finding, state: ResponseState) {
+    let view = super::filter::FindingView { finding, state };
+    ui.say(&render::one_finding(&PLAIN, &view).join("\n"));
+}
+
+/// Prompts and their context go to stderr, unstyled; only `reviews show` styles stdout.
+const PLAIN: Page = Page {
+    colors: false,
+    width: 80,
+};
+
+/// What the walk visits: findings the viewer may answer, that the filters keep.
+fn to_visit<'a>(
+    snapshot: &'a ReviewSnapshot,
+    filters: &FilterFlags,
+) -> Vec<(&'a Review, &'a Finding, ResponseState)> {
+    let any_filter = !FindingFilter::new(filters).is_empty();
+    let mut flags = filters.clone();
+    if !any_filter {
+        flags.needs_response = true;
+    }
+    let filter = FindingFilter::new(&flags);
+    let view = filter.apply(snapshot);
+    let mut out = Vec::new();
+    for review in &view.reviews {
+        if !(review.review.viewer_can_respond && review.review.accepts_responses) {
+            continue;
+        }
+        let mut findings = Vec::new();
+        for (kind, _) in KIND_ORDER {
+            findings.extend(by_severity(&review.findings, kind));
+        }
+        let named = |f: &Finding| filters.findings.iter().any(|id| id == f.id.as_str());
+        findings.retain(|f| f.finding.answerable || named(f.finding));
+        // Needing a response first, each group in display order.
+        findings.sort_by_key(|f| f.state != ResponseState::NeedsResponse);
+        out.extend(
+            findings
+                .into_iter()
+                .map(|f| (review.review, f.finding, f.state)),
+        );
+    }
+    out
+}
+
+enum Choice {
+    Stance(ResponseStance),
+    Edit,
+    Delete,
+    Skip,
+    Stop,
+}
+
+async fn walk(
+    hub: &impl HubApi,
+    ui: &impl Ui,
+    target: &Target,
+    options: &RespondOptions,
+    ctrl_c: &mut CtrlC<'_>,
+) -> Result<Exit, CliError> {
+    let snapshot = ctrl_c.before(load(hub, target)).await?;
+    FindingFilter::new(&options.filters).check(snapshot.reviews().unwrap_or_default())?;
+    // Every write, and the read before the done mark, goes to this one target.
+    let scope = scope_for(&options.target, &snapshot);
+    let state = super::lifecycle::ReviewState::of(&snapshot);
+    ui.say(&render::header(&PLAIN, &snapshot, state.message()).join("\n"));
+    let visits = to_visit(&snapshot, &options.filters);
+    ui.esc_cancels();
+    let mut posted = 0;
+    let mut stopped = false;
+    if visits.is_empty() {
+        ui.say("No finding here needs a response from you.");
+    }
+    for (i, (review, finding, state)) in visits.iter().enumerate() {
+        // A finding's id is only unique within its review.
+        ui.say(&format!(
+            "── {} of {} · review {} ──",
+            i + 1,
+            visits.len(),
+            review.id
+        ));
+        show_finding(ui, finding, *state);
+        match answer(hub, ui, scope, review, finding, ctrl_c).await? {
+            Answered::Posted => posted += 1,
+            Answered::Skipped => {}
+            Answered::Stop => {
+                stopped = true;
+                break;
+            }
+        }
+    }
+    if posted > 0 {
+        ui.say(&format!(
+            "Posted {posted} response{}.",
+            if posted == 1 { "" } else { "s" }
+        ));
+    }
+    if !stopped {
+        offer_done(hub, ui, scope, ctrl_c).await?;
+    }
+    Ok(Exit::Ok)
+}
+
+enum Answered {
+    Posted,
+    Skipped,
+    Stop,
+}
+
+/// One finding: pick a stance (or skip, stop, edit or delete), write, preview, post.
+async fn answer(
+    hub: &impl HubApi,
+    ui: &impl Ui,
+    scope: ReviewScope,
+    review: &Review,
+    finding: &Finding,
+    ctrl_c: &mut CtrlC<'_>,
+) -> Result<Answered, CliError> {
+    let own: Vec<&ReviewResponse> = finding
+        .responses
+        .iter()
+        .filter(|r| r.viewer_can_edit)
+        .collect();
+    loop {
+        let mut choices: Vec<(String, Choice)> = ResponseStance::ALL
+            .iter()
+            .map(|&s| (s.label().to_owned(), Choice::Stance(s)))
+            .collect();
+        if !own.is_empty() {
+            choices.push(("Edit your response".into(), Choice::Edit));
+            choices.push(("Delete your response".into(), Choice::Delete));
+        }
+        choices.push(("Skip".into(), Choice::Skip));
+        choices.push(("Stop".into(), Choice::Stop));
+        let cursor = if finding.kind == FindingKind::Question {
+            2
+        } else {
+            choices.len() - 2
+        };
+        let labels: Vec<String> = choices.iter().map(|(l, _)| l.clone()).collect();
+        let picked = match ui.select(
+            &format!(
+                "How are you responding to {}?",
+                render::line(finding.id.as_str())
+            ),
+            "Replies post at once. Skip leaves it for later; Stop ends here.",
+            &labels,
+            cursor,
+        ) {
+            Ok(i) => i,
+            Err(PromptError::Cancelled) => return Ok(Answered::Stop),
+            Err(err) => return Err(CliError::Prompt(err)),
+        };
+        let stance = match &choices[picked].1 {
+            Choice::Skip => return Ok(Answered::Skipped),
+            Choice::Stop => return Ok(Answered::Stop),
+            Choice::Edit => {
+                let Some(response) = pick_own(ui, &own)? else {
+                    continue;
+                };
+                let change = Change {
+                    scope,
+                    review: review.id,
+                    response,
+                };
+                if edit_one(hub, ui, change, None, None, None, false, ctrl_c)
+                    .await?
+                    .is_none()
+                {
+                    continue;
+                }
+                return Ok(Answered::Skipped);
+            }
+            Choice::Delete => {
+                let Some(response) = pick_own(ui, &own)? else {
+                    continue;
+                };
+                let change = Change {
+                    scope,
+                    review: review.id,
+                    response,
+                };
+                if delete_one(hub, ui, change, None, false, ctrl_c)
+                    .await?
+                    .is_none()
+                {
+                    continue;
+                }
+                return Ok(Answered::Skipped);
+            }
+            Choice::Stance(stance) => *stance,
+        };
+        let Some(body) = write_body(ui, ctrl_c).await? else {
+            continue;
+        };
+        let new = NewResponse {
+            id: ResponseId(Uuid::new_v4()),
+            finding: finding.id.clone(),
+            stance,
+            body,
+        };
+        if !shown_on_web(finding.kind) {
+            ui.say(THREADS_ON_WEB);
+        }
+        preview(ui, &new, finding.kind);
+        if !ctrl_c.before(ui.confirm("Post this reply?")).await? {
+            continue;
+        }
+        let write = post_write(review.id, &new, true);
+        let posted = ctrl_c
+            .send(
+                scope,
+                write,
+                hub.post_review_response(scope, review.id, &new),
+            )
+            .await?;
+        for line in receipt_for_post(scope, review.id, posted).lines() {
+            ui.say(&line);
+        }
+        return Ok(Answered::Posted);
+    }
+}
+
+/// The composer, until it gives a body Hub takes or is cancelled.
+async fn write_body(
+    ui: &impl Ui,
+    ctrl_c: &mut CtrlC<'_>,
+) -> Result<Option<ResponseBody>, CliError> {
+    loop {
+        let composed = ctrl_c
+            .before(async {
+                Ok(ui
+                    .compose(
+                        "Write the reply in Markdown.",
+                        "Enter .send on its own line to preview it, or .cancel to go back. For long unwrapped paragraphs, use --body-file.",
+                    )
+                    .await)
+            })
+            .await?;
+        let text = match composed {
+            Ok(Some(text)) => text,
+            Ok(None) | Err(PromptError::Cancelled) => return Ok(None),
+            Err(err) => return Err(CliError::Prompt(err)),
+        };
+        match ResponseBody::parse(&text) {
+            Ok(body) => return Ok(Some(body)),
+            Err(why) => ui.say(&format!("Hub won't take that: {why}. Write it again.")),
+        }
+    }
+}
+
+/// One of the viewer's responses, as a picker shows it.
+fn response_label(r: &ReviewResponse) -> String {
+    let first = render::line(r.body.lines().next().unwrap_or(""));
+    format!(
+        "{} · {} · {} · {}",
+        render::line(&r.finding_id),
+        r.stance.label(),
+        r.id,
+        console::truncate_str(&first, 40, "…")
+    )
+}
+
+fn pick_own<'a>(
+    ui: &impl Ui,
+    own: &[&'a ReviewResponse],
+) -> Result<Option<&'a ReviewResponse>, CliError> {
+    if own.len() == 1 {
+        return Ok(Some(own[0]));
+    }
+    let labels: Vec<String> = own.iter().map(|r| response_label(r)).collect();
+    match ui.select("Which response?", "", &labels, 0) {
+        Ok(i) => Ok(Some(own[i])),
+        Err(PromptError::Cancelled) => Ok(None),
+        Err(err) => Err(CliError::Prompt(err)),
+    }
+}
+
+fn cancelled(err: PromptError) -> CliError {
+    match err {
+        PromptError::Cancelled => ReviewError::Interrupted.into(),
+        err => CliError::Prompt(err),
+    }
+}
+
+/// At the end of a walk: when the pinned target still waits for the done mark, the viewer may
+/// make it, and every finding that asks for a response has one, read them all again, list
+/// them, and ask.
+async fn offer_done(
+    hub: &impl HubApi,
+    ui: &impl Ui,
+    scope: ReviewScope,
+    ctrl_c: &mut CtrlC<'_>,
+) -> Result<(), CliError> {
+    let read = async {
+        hub.reviews(&selector(scope), ReviewReadView::Full, None)
+            .await
+            .map_err(CliError::from)
+    };
+    let snapshot = ctrl_c.before(read).await?;
+    if snapshot.target.scope() != scope {
+        ui.say(
+            "The upload became a version while you answered, so its reviews weren't marked \
+             done. Run valency reviews done for the version when you're ready.",
+        );
+        return Ok(());
+    }
+    let reviews = snapshot.reviews().unwrap_or_default();
+    let may_mark = reviews
+        .iter()
+        .any(|r| r.viewer_can_respond && r.accepts_responses);
+    let unanswered = reviews
+        .iter()
+        .filter(|r| r.accepts_responses)
+        .flat_map(|r| r.findings.iter())
+        .any(|f| f.answerable && f.responses.is_empty());
+    if !snapshot.author_team || !snapshot.responses_pending || !may_mark || unanswered {
+        return Ok(());
+    }
+    let mut lines = vec!["Every finding that asks for a response has one. The reviews:".to_owned()];
+    lines.extend(reviews.iter().map(|r| format!("  {}", r.id)));
+    ui.say(&lines.join("\n"));
+    if !ctrl_c.before(ui.confirm(DONE_QUESTION)).await? {
+        return Ok(());
+    }
+    let seen = SeenReviews::new(reviews.iter().map(|r| r.id)).expect("not empty");
+    let change = CompletionChange::Acknowledge(seen);
+    let done = ctrl_c
+        .send(
+            scope,
+            Write::Done,
+            hub.set_review_responses_done(scope, &change),
+        )
+        .await?;
+    let receipt = Receipt {
+        status: "marked_done",
+        scope,
+        review: None,
+        response_id: None,
+        response: None,
+        done: Some(done),
+    };
+    for line in receipt.lines() {
+        ui.say(&line);
+    }
+    Ok(())
+}
+
 /// `edit`'s and `delete`'s flags.
 pub struct ChangeOptions {
     pub target: TargetFlags,
@@ -553,36 +902,57 @@ fn revision(raw: Option<&str>) -> Result<Option<ResponseRevision>, CliError> {
     .transpose()
 }
 
+/// The response the flags name, or one picked from the viewer's own.
+fn choose_response<'a>(
+    ui: &impl Ui,
+    snapshot: &'a ReviewSnapshot,
+    review: Option<Uuid>,
+    response: Option<Uuid>,
+) -> Result<(ReviewId, &'a ReviewResponse), CliError> {
+    let own: Vec<(ReviewId, &ReviewResponse)> = snapshot
+        .reviews()
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| review.is_none_or(|id| r.id.0 == id))
+        .flat_map(|r| {
+            r.findings
+                .iter()
+                .flat_map(|f| f.responses.iter())
+                .chain(r.unmatched_responses.iter())
+                .filter(|resp| resp.viewer_can_edit)
+                .map(move |resp| (r.id, resp))
+        })
+        .filter(|(_, resp)| response.is_none_or(|id| resp.id.0 == id))
+        .collect();
+    match own.as_slice() {
+        [] => Err(ReviewError::SelectionInvalid {
+            what: match response {
+                Some(id) => format!("You have no editable response {id} here"),
+                None => "You have no response here you can edit or delete".into(),
+            },
+            visible: vec![],
+        }
+        .into()),
+        [one] => Ok(*one),
+        many => {
+            let labels: Vec<String> = many.iter().map(|(_, r)| response_label(r)).collect();
+            let i = ui
+                .select("Which response?", "", &labels, 0)
+                .map_err(cancelled)?;
+            Ok(many[i])
+        }
+    }
+}
+
 fn change_terminal(ui: &impl Ui, options: &ChangeOptions) -> bool {
     ui.is_terminal() && !options.json && !options.body.as_ref().is_some_and(BodySource::is_stdin)
 }
 
-/// Why a missing flag wasn't asked for.
-fn flags_why(terminal: bool, yes: bool) -> &'static str {
-    match (terminal, yes) {
-        (_, true) => WITH_YES,
-        (true, false) => FLAGS_ONLY,
-        (false, false) => NO_TERMINAL,
-    }
-}
-
-/// Where an edit, delete or done mark goes: the exact target, or at a terminal, the one a read
-/// of the target finds.
-async fn write_scope(
-    hub: &impl HubApi,
-    root: &Path,
-    flags: &TargetFlags,
-    terminal: bool,
-    ctrl_c: &mut CtrlC<'_>,
-) -> Result<ReviewScope, CliError> {
-    if let Some(scope) = exact_scope(flags) {
-        return Ok(scope);
-    }
-    if !terminal {
-        return Err(ReviewError::ExactTargetRequired.into());
-    }
-    let target = flags.resolve(root)?;
-    Ok(ctrl_c.before(load(hub, &target)).await?.target.scope())
+/// The response an edit or delete works on, and where.
+struct Change<'a> {
+    scope: ReviewScope,
+    review: ReviewId,
+    response: &'a ReviewResponse,
 }
 
 pub async fn edit(
@@ -595,41 +965,191 @@ pub async fn edit(
     let mut ctrl_c = CtrlC::new(interrupt);
     let revision = revision(options.revision.as_deref())?;
     let body = options.body.as_ref().map(BodySource::read).transpose()?;
-    let terminal = change_terminal(ui, &options);
-    missing(
-        &[
-            ("--review REVIEW_ID", options.review.is_some()),
-            ("--response RESPONSE_ID", options.response.is_some()),
-            ("--if-revision REVISION", revision.is_some()),
-            (
-                "--status or --body/--body-file",
-                options.status.is_some() || body.is_some(),
-            ),
-        ],
-        if terminal { FLAGS_ONLY } else { NO_TERMINAL },
-    )?;
-    let scope = write_scope(hub, root, &options.target, terminal, &mut ctrl_c).await?;
-    let patch = ResponsePatch::new(options.status, body).expect("checked");
-    let review = ReviewId(options.review.expect("checked"));
-    let response = ResponseId(options.response.expect("checked"));
-    let revision = revision.expect("checked");
+    if !change_terminal(ui, &options) {
+        missing(
+            &[
+                ("--review REVIEW_ID", options.review.is_some()),
+                ("--response RESPONSE_ID", options.response.is_some()),
+                ("--if-revision REVISION", revision.is_some()),
+                (
+                    "--status or --body/--body-file",
+                    options.status.is_some() || body.is_some(),
+                ),
+            ],
+            NO_TERMINAL,
+        )?;
+        let scope = exact(&options.target)?;
+        let patch = ResponsePatch::new(options.status, body).expect("checked");
+        let review = ReviewId(options.review.expect("checked"));
+        let response = ResponseId(options.response.expect("checked"));
+        let revision = revision.expect("checked");
+        let edited = ctrl_c
+            .send(
+                scope,
+                Write::Edit { review, response },
+                hub.edit_review_response(scope, review, response, &revision, &patch),
+            )
+            .await?;
+        Receipt {
+            status: "edited",
+            scope,
+            review: Some(review),
+            response_id: Some(response),
+            response: Some(edited),
+            done: None,
+        }
+        .print(ui, options.json);
+        return Ok(Exit::Ok);
+    }
+    let target = options.target.resolve(root)?;
+    let snapshot = ctrl_c.before(load(hub, &target)).await?;
+    let scope = scope_for(&options.target, &snapshot);
+    ui.esc_cancels();
+    let (review, response) = choose_response(ui, &snapshot, options.review, options.response)?;
+    let change = Change {
+        scope,
+        review,
+        response,
+    };
+    let receipt = edit_one(
+        hub,
+        ui,
+        change,
+        revision,
+        options.status,
+        body,
+        true,
+        &mut ctrl_c,
+    )
+    .await?;
+    if let Some(receipt) = receipt {
+        receipt.print(ui, false);
+    }
+    Ok(Exit::Ok)
+}
+
+/// A response as the edit and delete prompts show it.
+fn show_response(ui: &impl Ui, response: &ReviewResponse) {
+    let mut lines = vec![format!(
+        "{} | {} | Response {}",
+        response.stance.label(),
+        render::line(&response.finding_id),
+        response.id
+    )];
+    lines.extend(
+        render::block(&response.body)
+            .lines()
+            .map(|l| format!("  {l}")),
+    );
+    ui.say(&lines.join("\n"));
+}
+
+/// Shows the response, asks what to keep, previews and sends. None when the edit was dropped.
+#[allow(clippy::too_many_arguments)]
+async fn edit_one(
+    hub: &impl HubApi,
+    ui: &impl Ui,
+    change: Change<'_>,
+    revision: Option<ResponseRevision>,
+    status: Option<ResponseStance>,
+    body: Option<ResponseBody>,
+    standalone: bool,
+    ctrl_c: &mut CtrlC<'_>,
+) -> Result<Option<Receipt>, CliError> {
+    let Change {
+        scope,
+        review,
+        response,
+    } = change;
+    show_response(ui, response);
+    let status = match status {
+        Some(status) => Some(status),
+        None => {
+            let mut labels = vec![format!("Keep: {}", response.stance.label())];
+            labels.extend(ResponseStance::ALL.iter().map(|s| s.label().to_owned()));
+            let i = match ui.select("Which stance?", "", &labels, 0) {
+                Ok(i) => i,
+                Err(PromptError::Cancelled) if !standalone => return Ok(None),
+                Err(err) => return Err(cancelled(err)),
+            };
+            (i > 0).then(|| ResponseStance::ALL[i - 1])
+        }
+    };
+    let body = match body {
+        Some(body) => Some(body),
+        None => {
+            let labels = vec!["Keep the reply".to_owned(), "Write a new reply".to_owned()];
+            let picked = match ui.select("The reply?", "", &labels, 0) {
+                Ok(i) => i,
+                Err(PromptError::Cancelled) if !standalone => return Ok(None),
+                Err(err) => return Err(cancelled(err)),
+            };
+            if picked == 1 {
+                write_body(ui, ctrl_c).await?
+            } else {
+                None
+            }
+        }
+    };
+    let status = status.filter(|s| response.stance.key() != s.key());
+    let Some(patch) = ResponsePatch::new(status, body) else {
+        let receipt = Receipt {
+            status: "unchanged",
+            scope,
+            review: Some(review),
+            response_id: Some(response.id),
+            response: Some(response.clone()),
+            done: None,
+        };
+        return Ok(standalone.then_some(receipt));
+    };
+    let stance = patch
+        .stance()
+        .map_or(response.stance.label(), ResponseStance::label);
+    let mut lines = vec![format!("{stance} | {}", render::line(&response.finding_id))];
+    let text = patch
+        .body()
+        .map_or(response.body.as_str(), ResponseBody::as_str);
+    lines.extend(render::block(text).lines().map(|l| format!("  {l}")));
+    ui.say(&lines.join("\n"));
+    if !ctrl_c.before(ui.confirm("Save this edit?")).await? {
+        if standalone {
+            return Err(ReviewError::Interrupted.into());
+        }
+        return Ok(None);
+    }
+    let Some(revision) = revision.or_else(|| response.revision.clone()) else {
+        return Err(ReviewError::InputRequired {
+            missing: "--if-revision REVISION".into(),
+            why: NO_REVISION,
+        }
+        .into());
+    };
+    let write = Write::Edit {
+        review,
+        response: response.id,
+    };
     let edited = ctrl_c
         .send(
             scope,
-            Write::Edit { review, response },
-            hub.edit_review_response(scope, review, response, &revision, &patch),
+            write,
+            hub.edit_review_response(scope, review, response.id, &revision, &patch),
         )
         .await?;
-    Receipt {
+    let receipt = Receipt {
         status: "edited",
         scope,
         review: Some(review),
-        response_id: Some(response),
+        response_id: Some(response.id),
         response: Some(edited),
         done: None,
+    };
+    if !standalone {
+        for line in receipt.lines() {
+            ui.say(&line);
+        }
     }
-    .print(ui, options.json);
-    Ok(Exit::Ok)
+    Ok(Some(receipt))
 }
 
 pub async fn delete(
@@ -642,29 +1162,52 @@ pub async fn delete(
 ) -> Result<Exit, CliError> {
     let mut ctrl_c = CtrlC::new(interrupt);
     let revision = revision(options.revision.as_deref())?;
-    let terminal = change_terminal(ui, &options) && !yes;
-    missing(
-        &[
-            ("--review REVIEW_ID", options.review.is_some()),
-            ("--response RESPONSE_ID", options.response.is_some()),
-            ("--if-revision REVISION", revision.is_some()),
-        ],
-        flags_why(terminal, yes),
-    )?;
-    let scope = write_scope(hub, root, &options.target, terminal, &mut ctrl_c).await?;
-    let review = ReviewId(options.review.expect("checked"));
-    let response = ResponseId(options.response.expect("checked"));
-    let revision = revision.expect("checked");
-    if !agreed(ui, &mut ctrl_c, DELETE_QUESTION, yes, options.json).await? {
-        return Err(ReviewError::Interrupted.into());
+    if !change_terminal(ui, &options) || yes {
+        missing(
+            &[
+                ("--review REVIEW_ID", options.review.is_some()),
+                ("--response RESPONSE_ID", options.response.is_some()),
+                ("--if-revision REVISION", revision.is_some()),
+            ],
+            if yes { WITH_YES } else { NO_TERMINAL },
+        )?;
+        let scope = exact(&options.target)?;
+        let review = ReviewId(options.review.expect("checked"));
+        let response = ResponseId(options.response.expect("checked"));
+        let revision = revision.expect("checked");
+        if !agreed(ui, &mut ctrl_c, DELETE_QUESTION, yes, options.json).await? {
+            return Err(ReviewError::Interrupted.into());
+        }
+        ctrl_c
+            .send(
+                scope,
+                Write::Delete { review, response },
+                hub.delete_review_response(scope, review, response, &revision),
+            )
+            .await?;
+        deleted(scope, review, response).print(ui, options.json);
+        return Ok(Exit::Ok);
     }
-    ctrl_c
-        .send(
-            scope,
-            Write::Delete { review, response },
-            hub.delete_review_response(scope, review, response, &revision),
-        )
-        .await?;
+    let target = options.target.resolve(root)?;
+    let snapshot = ctrl_c.before(load(hub, &target)).await?;
+    let scope = scope_for(&options.target, &snapshot);
+    ui.esc_cancels();
+    let (review, response) = choose_response(ui, &snapshot, options.review, options.response)?;
+    let change = Change {
+        scope,
+        review,
+        response,
+    };
+    let Some(receipt) = delete_one(hub, ui, change, revision, true, &mut ctrl_c).await? else {
+        return Err(ReviewError::Interrupted.into());
+    };
+    receipt.print(ui, false);
+    Ok(Exit::Ok)
+}
+
+const DELETE_QUESTION: &str = "Delete this response? This cannot be undone.";
+
+fn deleted(scope: ReviewScope, review: ReviewId, response: ResponseId) -> Receipt {
     Receipt {
         status: "deleted",
         scope,
@@ -673,11 +1216,54 @@ pub async fn delete(
         response: None,
         done: None,
     }
-    .print(ui, options.json);
-    Ok(Exit::Ok)
 }
 
-const DELETE_QUESTION: &str = "Delete this response? This cannot be undone.";
+async fn delete_one(
+    hub: &impl HubApi,
+    ui: &impl Ui,
+    change: Change<'_>,
+    revision: Option<ResponseRevision>,
+    standalone: bool,
+    ctrl_c: &mut CtrlC<'_>,
+) -> Result<Option<Receipt>, CliError> {
+    let Change {
+        scope,
+        review,
+        response,
+    } = change;
+    show_response(ui, response);
+    if !ctrl_c.before(ui.confirm(DELETE_QUESTION)).await? {
+        if standalone {
+            return Err(ReviewError::Interrupted.into());
+        }
+        return Ok(None);
+    }
+    let Some(revision) = revision.or_else(|| response.revision.clone()) else {
+        return Err(ReviewError::InputRequired {
+            missing: "--if-revision REVISION".into(),
+            why: NO_REVISION,
+        }
+        .into());
+    };
+    let write = Write::Delete {
+        review,
+        response: response.id,
+    };
+    ctrl_c
+        .send(
+            scope,
+            write,
+            hub.delete_review_response(scope, review, response.id, &revision),
+        )
+        .await?;
+    let receipt = deleted(scope, review, response.id);
+    if !standalone {
+        for line in receipt.lines() {
+            ui.say(&line);
+        }
+    }
+    Ok(Some(receipt))
+}
 
 pub struct DoneOptions {
     pub target: TargetFlags,
@@ -695,32 +1281,75 @@ pub async fn done(
     interrupt: impl Future<Output = ()>,
 ) -> Result<Exit, CliError> {
     let mut ctrl_c = CtrlC::new(interrupt);
-    let terminal = ui.is_terminal() && !options.json && !yes;
-    missing(
-        &[(
-            "--seen-review REVIEW_ID for each review the researcher read",
-            options.undo || !options.seen.is_empty(),
-        )],
-        flags_why(terminal, yes),
-    )?;
-    let scope = write_scope(hub, root, &options.target, terminal, &mut ctrl_c).await?;
-    let (change, question) = if options.undo {
-        (
-            CompletionChange::Clear,
-            "Clear the responses-finished acknowledgment?",
-        )
+    let terminal = ui.is_terminal() && !options.json;
+    if !terminal || yes {
+        missing(
+            &[(
+                "--seen-review REVIEW_ID for each review the researcher read",
+                options.undo || !options.seen.is_empty(),
+            )],
+            if yes { WITH_YES } else { NO_TERMINAL },
+        )?;
+        exact(&options.target)?;
+    }
+    let (scope, change, question) = if options.undo || !options.seen.is_empty() {
+        let scope = match exact_scope(&options.target) {
+            Some(scope) => scope,
+            None => {
+                let target = options.target.resolve(root)?;
+                ctrl_c.before(load(hub, &target)).await?.target.scope()
+            }
+        };
+        if options.undo {
+            (
+                scope,
+                CompletionChange::Clear,
+                "Clear the responses-finished acknowledgment?",
+            )
+        } else {
+            let seen =
+                SeenReviews::new(options.seen.iter().map(|&id| ReviewId(id))).expect("not empty");
+            ui.say(&format!(
+                "Reviews read:\n{}",
+                seen.ids()
+                    .iter()
+                    .map(|id| format!("  {id}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ));
+            (scope, CompletionChange::Acknowledge(seen), DONE_QUESTION)
+        }
     } else {
-        let seen =
-            SeenReviews::new(options.seen.iter().map(|&id| ReviewId(id))).expect("not empty");
-        ui.say(&format!(
-            "Reviews read:\n{}",
-            seen.ids()
-                .iter()
-                .map(|id| format!("  {id}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        ));
-        (CompletionChange::Acknowledge(seen), DONE_QUESTION)
+        // At a terminal: read every review, unfiltered, and name each one before asking.
+        let target = options.target.resolve(root)?;
+        let snapshot = ctrl_c.before(load(hub, &target)).await?;
+        let scope = scope_for(&options.target, &snapshot);
+        let reviews = snapshot.reviews().unwrap_or_default();
+        let Some(seen) = SeenReviews::new(reviews.iter().map(|r| r.id)) else {
+            return Err(crate::hub::error::refusal(
+                409,
+                "review_responses_no_review",
+                "There is no review to mark done yet.",
+            )
+            .into());
+        };
+        let unanswered = reviews
+            .iter()
+            .filter(|r| r.accepts_responses)
+            .flat_map(|r| r.findings.iter())
+            .filter(|f| f.answerable && f.responses.is_empty())
+            .count();
+        let mut lines = vec![format!("{} review(s):", reviews.len())];
+        for review in reviews {
+            lines.push(format!("  {} · received {}", review.id, review.received_at));
+        }
+        if unanswered > 0 {
+            lines.push(format!(
+                "{unanswered} finding(s) that ask for a response have none yet."
+            ));
+        }
+        ui.say(&lines.join("\n"));
+        (scope, CompletionChange::Acknowledge(seen), DONE_QUESTION)
     };
     if !agreed(ui, &mut ctrl_c, question, yes, options.json).await? {
         return Err(ReviewError::Interrupted.into());

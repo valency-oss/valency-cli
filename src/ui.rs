@@ -100,6 +100,29 @@ pub trait Ui {
     /// From now on, Esc at a prompt is `Cancelled` at once, without the interview's stop
     /// question: `submit` asks after `valency.toml` is written, and Esc there leaves the answer.
     fn esc_cancels(&self) {}
+    /// Several lines of text, ended by `.send` on a line of its own (`Some`) or `.cancel`
+    /// (`None`). `..send` and `..cancel` enter those lines with one dot. End of input sends what
+    /// was typed, or cancels when nothing was.
+    async fn compose(&self, message: &str, help: &str) -> Result<Option<String>, PromptError>;
+}
+
+/// The composer's reading, apart from the terminal: lines up to a control line or the end.
+pub fn read_composed(mut input: impl BufRead, prompt: impl Fn()) -> io::Result<Option<String>> {
+    let mut lines: Vec<String> = Vec::new();
+    loop {
+        prompt();
+        let mut line = String::new();
+        if input.read_line(&mut line)? == 0 {
+            return Ok((!lines.is_empty()).then(|| lines.join("\n")));
+        }
+        let bare = line.trim_end_matches(['\n', '\r']);
+        match bare {
+            ".send" => return Ok(Some(lines.join("\n"))),
+            ".cancel" => return Ok(None),
+            "..send" | "..cancel" => lines.push(bare[1..].to_owned()),
+            _ => lines.push(bare.to_owned()),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -455,6 +478,20 @@ impl Ui for Terminal {
         self.esc_cancels.set(true);
     }
 
+    async fn compose(&self, message: &str, help: &str) -> Result<Option<String>, PromptError> {
+        self.question(message, help);
+        // A thread of its own, as for confirm: Ctrl-C can end the command while it reads.
+        let (sender, answer) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            let read = read_composed(std::io::stdin().lock(), || err!("  > "));
+            let _ = sender.send(read);
+        });
+        answer
+            .await
+            .map_err(|_| PromptError::Cancelled)?
+            .map_err(PromptError::Io)
+    }
+
     fn offer(&self, message: &str, help: &str) -> Result<bool, PromptError> {
         self.question(message, help);
         let help = theme::help("", "Y / N · Enter to confirm · Esc to skip");
@@ -523,7 +560,7 @@ pub mod fake {
     //! Answers from a script. `lines` keeps everything shown and asked, so a test reads the
     //! whole interview: question order, wording, help lines and re-asks.
 
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
 
     use super::{PromptError, Ui, count_error};
@@ -539,6 +576,10 @@ pub mod fake {
         Yes,
         No,
         Cancel,
+        /// Composed text, sent with `.send`.
+        Compose(&'static str),
+        /// A composer left with `.cancel`.
+        Discard,
     }
 
     #[derive(Default)]
@@ -549,6 +590,8 @@ pub mod fake {
         answers: RefCell<VecDeque<bool>>,
         replies: RefCell<VecDeque<(&'static str, Reply)>>,
         no_terminal: bool,
+        /// How many prompts had been asked when `esc_cancels` was called.
+        pub esc_cancels_from: Cell<Option<usize>>,
     }
 
     impl Script {
@@ -659,6 +702,16 @@ pub mod fake {
             !self.no_terminal
         }
 
+        fn esc_cancels(&self) {
+            let asked = self
+                .lines
+                .borrow()
+                .iter()
+                .filter(|l| l.starts_with("? "))
+                .count();
+            self.esc_cancels_from.set(Some(asked));
+        }
+
         fn select(
             &self,
             message: &str,
@@ -744,12 +797,41 @@ pub mod fake {
         fn offer(&self, message: &str, help: &str) -> Result<bool, PromptError> {
             self.yes_no(message, help, false)
         }
+
+        async fn compose(&self, message: &str, help: &str) -> Result<Option<String>, PromptError> {
+            match self.next(message, help)? {
+                Reply::Compose(text) => {
+                    for line in text.lines() {
+                        self.log(format!("> {line}"));
+                    }
+                    Ok(Some(text.to_owned()))
+                }
+                Reply::Discard => {
+                    self.log("> .cancel".into());
+                    Ok(None)
+                }
+                other => panic!("{message:?} is a composer, scripted {other:?}"),
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{SPARE_COLUMNS, is_yes, narrowed};
+    use super::{SPARE_COLUMNS, is_yes, narrowed, read_composed};
+
+    #[test]
+    fn the_composer_ends_on_a_control_line_and_escapes_its_double() {
+        let read = |text: &str| read_composed(text.as_bytes(), || {}).unwrap();
+        assert_eq!(
+            read("We will state it.\r\n\n$x^2$\n..send\n...ok\n.send\nafter\n").as_deref(),
+            Some("We will state it.\n\n$x^2$\n.send\n...ok")
+        );
+        assert_eq!(read("draft\n.cancel\n"), None);
+        assert_eq!(read("no end").as_deref(), Some("no end"));
+        assert_eq!(read(""), None);
+        assert_eq!(read(" .send\n.send\n").as_deref(), Some(" .send"));
+    }
 
     #[test]
     fn only_y_or_yes_is_yes() {

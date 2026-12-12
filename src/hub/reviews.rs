@@ -540,6 +540,13 @@ pub enum ResponseStance {
 }
 
 impl ResponseStance {
+    pub const ALL: [ResponseStance; 4] = [
+        ResponseStance::Addressed,
+        ResponseStance::WillAddress,
+        ResponseStance::Clarified,
+        ResponseStance::Disputed,
+    ];
+
     pub fn key(self) -> &'static str {
         match self {
             ResponseStance::Addressed => "addressed",

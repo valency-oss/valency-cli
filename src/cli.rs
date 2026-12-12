@@ -238,10 +238,11 @@ fn reviews_status_help() -> String {
 }
 
 const REVIEWS_WRITE_HELP: &str = "\
-Every input is a flag. Without a terminal, or with --json, nothing is asked, and the target must
-be exact, --version or --submission, so a rerun can't reach another draft
-(review_exact_target_required). A missing flag exits 2 and names it (review_input_required); a
-value Hub won't take exits 2 (review_input_invalid).";
+At a terminal, without --json, it asks for what the flags leave out and shows what it will send
+before sending it. Otherwise nothing is asked: give every input as a flag and an exact target,
+--version or --submission, so a rerun can't reach another draft (review_exact_target_required).
+A missing flag exits 2 and names it (review_input_required); a value Hub won't take exits 2
+(review_input_invalid).";
 
 const REVIEWS_BODY_HELP: &str = "\
 A reply is Markdown with TeX, 1 to 10,000 characters: give it with --body TEXT, or --body-file
@@ -267,9 +268,13 @@ fn reviews_respond_help() -> String {
          (addressed, will_address, clarified or disputed) and a reply. Replies are the \
          researcher's words: they may show with the review once the version is published, except \
          replies to requested changes, which stay with the author team.\n\n\
+         At a terminal with no response flags, it walks the findings that need a response (or \
+         those the filters pick), and for each asks the stance and the reply, ending the reply \
+         with .send on a line of its own (or .cancel; ..send and ..cancel type those lines), \
+         shows it, and posts it once you agree. At the end, when every finding that asks for a \
+         response has one, it offers to mark the responses done.\n\n\
          One response: --review REVIEW_ID --finding FINDING_ID --status STANCE and --body or \
-         --body-file. At a terminal, without --json, it shows the reply and asks before posting \
-         it. --response-id UUID names it; without it, a new one is made and printed. \
+         --body-file. --response-id UUID names it; without it, a new one is made and printed. \
          Sending the same id again replays the post: Hub answers with the response it has, and \
          --json's status is replayed instead of posted. Any finding can be answered; Hub's web \
          page shows replies on weaknesses, questions and requested changes only.\n\n\
@@ -285,8 +290,8 @@ fn reviews_respond_help() -> String {
          limit stops it incomplete (exit 75). Running it again with the same file is safe.\n\n\
          One response, with --json, prints {{\"status\", \"target\", \"review_id\", \
          \"response_id\", \"response\", \"responses_done\", \"next\", \"retry\", \"who\"}}. \
-         The filters other than --review and --finding don't apply to one response; with it they \
-         exit 2.\n\n\
+         The filters other than --review and --finding pick findings for the walk only; with one \
+         response they exit 2.\n\n\
          {REVIEWS_WRITE_HELP}\n\n{REVIEWS_BODY_HELP}\n\n{REVIEWS_WRITE_EXIT}"
     )
 }
@@ -294,9 +299,9 @@ fn reviews_respond_help() -> String {
 fn reviews_edit_help() -> String {
     format!(
         "Sends Hub a change to one of the researcher's responses: its stance, its reply, or both, \
-         if the response is still at --if-revision (its revision in --json). It needs --review, \
-         --response, --if-revision and --status or a body, and without a terminal, --version or \
-         --submission. With --json it \
+         if the response is still at --if-revision (its revision in --json). At a terminal it \
+         picks the response, shows it, and asks what to keep. Without one, it needs --version or \
+         --submission, --review, --response, --if-revision and --status or a body. With --json it \
          prints the response as it now stands, with its new revision, status edited. A revision \
          is 43 characters and may start with -.\n\n\
          {REVIEWS_WRITE_HELP}\n\n{REVIEWS_BODY_HELP}\n\n{REVIEWS_WRITE_EXIT}"
@@ -306,9 +311,9 @@ fn reviews_edit_help() -> String {
 fn reviews_delete_help() -> String {
     format!(
         "Sends Hub the deletion of one of the researcher's responses, if it is still at \
-         --if-revision. Deleting can't be undone. It needs --review, --response and \
-         --if-revision. At a terminal it asks first; without one, or with --json, it also needs \
-         --version or --submission and --yes (confirmation_needed without it).\n\n\
+         --if-revision. Deleting can't be undone. At a terminal it picks the response, shows it \
+         and asks first. Without one, or with --json, it needs --version or --submission, \
+         --review, --response, --if-revision and --yes (confirmation_needed without it).\n\n\
          {REVIEWS_WRITE_HELP}\n\n{REVIEWS_WRITE_EXIT}"
     )
 }
@@ -317,11 +322,12 @@ fn reviews_done_help() -> String {
     format!(
         "Sends Hub the researcher's statement that they read these reviews and finished \
          responding, which publishing waits for; --undo clears it. Only the researcher can say \
-         so. It needs a --seen-review for each review the researcher read (every id in --json's \
-         review_ids): a review that arrived since is refused (review_responses_stale), so a newer \
-         review is never marked read unseen. At a terminal it lists them and asks; otherwise, and \
-         with --yes, it needs an exact target too. --undo --yes clears the mark. Under --json \
-         nothing is asked, so --yes is needed there too.\n\n\
+         so. At a terminal it reads every review, lists them with how many findings still have no \
+         response, and asks. Otherwise, and with --yes, it needs an exact target and a \
+         --seen-review for each review the researcher read (every id in --json's review_ids): a \
+         review that arrived since is refused (review_responses_stale), so a newer review is \
+         never marked read unseen. --undo --yes clears the mark. Under --json nothing is asked, \
+         so --yes is needed there too.\n\n\
          {REVIEWS_WRITE_HELP}\n\n{REVIEWS_WRITE_EXIT}"
     )
 }
@@ -662,7 +668,7 @@ pub enum ReviewsCommand {
         dir: Option<PathBuf>,
     },
 
-    /// Respond to review findings, from flags or a batch file
+    /// Respond to review findings: one at a time at a terminal, or from flags or a batch file
     #[command(after_help = reviews_respond_help())]
     Respond {
         #[command(flatten)]

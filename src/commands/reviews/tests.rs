@@ -1089,6 +1089,17 @@ fn an_untitled_multiline_finding_shows_all_its_text_when_expanded() {
         "{full}"
     );
 
+    let finding = &s.reviews().unwrap()[0].findings[0];
+    let view = filter::FindingView {
+        finding,
+        state: ResponseState::NeedsResponse,
+    };
+    let walk = render::one_finding(&Page::plain(), &view).join("\n");
+    assert!(
+        walk.contains("Two, the half that asks the question"),
+        "{walk}"
+    );
+
     let compact =
         render::show(&Page::plain(), &s, &filter.apply(&s), &filter, false, "").join("\n");
     assert!(
@@ -1184,6 +1195,7 @@ fn the_json_has_every_key_whatever_happened() {
 mod writes {
     use super::*;
     use crate::hub::fake::RESPONSE;
+    use crate::ui::fake::Reply;
 
     fn exact() -> TargetFlags {
         TargetFlags {
@@ -1861,6 +1873,62 @@ mod writes {
         assert!(writes(&early).is_empty());
     }
 
+    /// In the walk too: Ctrl-C after "yes", while the reply is out, isn't "nothing was sent".
+    #[tokio::test(start_paused = true)]
+    async fn ctrl_c_during_the_walks_post_and_done_mark_is_uncertain() {
+        let script = || {
+            Script::new([
+                ("How are you responding", Reply::Pick("Will address")),
+                ("Write the reply", Reply::Compose("We will.")),
+            ])
+            .with_answers([true])
+        };
+        let walk = || RespondOptions {
+            target: exact(),
+            filters: FilterFlags::default(),
+            response_id: None,
+            status: None,
+            body: None,
+            batch: None,
+            json: false,
+        };
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(unanswered())])
+            .post_response_replies([Ok(posted(true))]);
+        let hub = hub.review_delay(Duration::from_secs(10));
+        // The first read answers at 10 s; the post goes out then and is still out at 15 s.
+        let err = respond(
+            &hub,
+            &script(),
+            Path::new("."),
+            walk(),
+            tokio::time::sleep(Duration::from_secs(15)),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "review_write_uncertain", "{err}");
+        assert_eq!(writes(&hub).len(), 1);
+
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(unanswered()), Ok(ready())])
+            .post_response_replies([Ok(posted(true))])
+            .set_done_replies([Ok(ready().responses_done)])
+            .review_delay(Duration::from_secs(10));
+        // Read 10 s, post 20 s, read again 30 s, then the done mark is out at 35 s.
+        let err = respond(
+            &hub,
+            &script().with_answers([true]),
+            Path::new("."),
+            walk(),
+            tokio::time::sleep(Duration::from_secs(35)),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "review_write_uncertain", "{err}");
+        assert_eq!(err.json()["error"]["response_id"], serde_json::Value::Null);
+        assert!(matches!(writes(&hub).last(), Some(Call::SetDone { .. })));
+    }
+
     /// --json never prompts: without --yes, delete and done exit 2 before any write, even at a
     /// terminal.
     #[tokio::test]
@@ -1959,37 +2027,9 @@ mod writes {
         assert!(hub.calls().is_empty());
     }
 
-    /// At a terminal too, every input is a flag: a write without them exits 2 and names them.
+    /// One response names its finding; the walk's filters with it exit 2 before any request.
     #[tokio::test]
-    async fn at_a_terminal_every_input_is_still_a_flag() {
-        let hub = FakeHub::default();
-        let mut bare = one(None, None);
-        bare.json = false;
-        bare.response_id = None;
-        let mut unnamed = change(None, None);
-        unnamed.json = false;
-        unnamed.review = None;
-        let errs = [
-            respond(&hub, &Script::default(), Path::new("."), bare, never())
-                .await
-                .unwrap_err(),
-            edit(&hub, &Script::default(), Path::new("."), unnamed, never())
-                .await
-                .unwrap_err(),
-        ];
-        for err in errs {
-            assert_eq!(err.code(), "review_input_required");
-            let text = err.to_string();
-            assert!(text.contains("every input as a flag"), "{text}");
-            assert!(!text.contains("Without a terminal"), "{text}");
-        }
-        assert!(hub.calls().is_empty());
-    }
-
-    /// One response names its finding; the other finding filters with it exit 2 before any
-    /// request.
-    #[tokio::test]
-    async fn one_response_refuses_the_finding_filters() {
+    async fn one_response_refuses_the_walks_filters() {
         let hub = FakeHub::default();
         for filters in [
             FilterFlags {
@@ -2024,8 +2064,8 @@ mod writes {
         assert!(hub.calls().is_empty());
     }
 
-    /// A reply to a strength or comment is kept but may not show on Hub's web page: one reply
-    /// and a batch both say so.
+    /// A reply to a strength or comment is kept but may not show on Hub's web page: one reply,
+    /// the walk and a batch all say so.
     #[tokio::test]
     async fn replies_to_strengths_say_the_web_may_not_show_them() {
         let mut strength = unanswered();
@@ -2047,6 +2087,32 @@ mod writes {
         )
         .await
         .unwrap();
+        assert!(ui.transcript().join("\n").contains(note));
+
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(strength.clone())])
+            .post_response_replies([Ok(posted(true))]);
+        let ui = Script::new([
+            ("How are you responding", Reply::Pick("Clarified")),
+            ("Write the reply", Reply::Compose("Thanks.")),
+        ])
+        .with_answers([true]);
+        let named = FilterFlags {
+            findings: vec!["weakness-1".into()],
+            ..FilterFlags::default()
+        };
+        let walk = RespondOptions {
+            target: exact(),
+            filters: named,
+            response_id: None,
+            status: None,
+            body: None,
+            batch: None,
+            json: false,
+        };
+        respond(&hub, &ui, Path::new("."), walk, never())
+            .await
+            .unwrap();
         assert!(ui.transcript().join("\n").contains(note));
 
         let dir = TempDir::new().unwrap();
@@ -2206,6 +2272,113 @@ mod writes {
         assert!(!ui.transcript().join("\n").contains("SENTINEL"));
     }
 
+    /// The walk's last read is of the target it wrote to, not the --work it started from, and
+    /// it offers the done mark only when the target still waits for it.
+    #[tokio::test]
+    async fn the_walk_offers_done_only_for_its_own_target_when_it_waits() {
+        let script = || {
+            Script::new([
+                ("How are you responding", Reply::Pick("Will address")),
+                ("Write the reply", Reply::Compose("We will.")),
+            ])
+            .with_answers([true])
+        };
+        let work = || RespondOptions {
+            target: TargetFlags {
+                work: Some(WorkKey::parse("W_7h3pd2qa").unwrap()),
+                ..TargetFlags::default()
+            },
+            filters: FilterFlags::default(),
+            response_id: None,
+            status: None,
+            body: None,
+            batch: None,
+            json: false,
+        };
+        let mut not_pending = ready();
+        not_pending.responses_pending = false;
+        let mut closed = ready();
+        if let ReviewContents::Full(reviews) = &mut closed.contents {
+            let mut other = reviews[0].clone();
+            other.id = ReviewId(Uuid::from_u128(7));
+            other.viewer_can_respond = false;
+            other.findings[0].responses.clear();
+            reviews.push(other);
+        }
+        let mut published = ready();
+        if let ReviewContents::Full(reviews) = &mut published.contents {
+            reviews[0].accepts_responses = false;
+            reviews[0].findings[0].responses.clear();
+        }
+        for again in [not_pending, closed, published] {
+            let hub = FakeHub::default()
+                .reviews_replies([Ok(unanswered()), Ok(again)])
+                .post_response_replies([Ok(posted(true))]);
+            let ui = script();
+            respond(&hub, &ui, Path::new("."), work(), never())
+                .await
+                .unwrap();
+            assert_eq!(*ui.asked.borrow(), ["Post this reply?"], "no done offer");
+            let selectors: Vec<ReviewSelector> = hub
+                .calls()
+                .into_iter()
+                .filter_map(|c| match c {
+                    Call::Reviews { selector, .. } => Some(selector),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                selectors[1],
+                ReviewSelector::Version(VERSION),
+                "the pinned version, not --work"
+            );
+        }
+
+        let moved = upload(unanswered());
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(moved), Ok(ready())])
+            .post_response_replies([Ok(posted(true))]);
+        let ui = script();
+        let mut options = work();
+        options.target = TargetFlags {
+            submission: Some(SUBMISSION.0),
+            ..TargetFlags::default()
+        };
+        respond(&hub, &ui, Path::new("."), options, never())
+            .await
+            .unwrap();
+        assert_eq!(*ui.asked.borrow(), ["Post this reply?"]);
+        assert!(ui.transcript().join("\n").contains("became a version"));
+        assert!(!matches!(writes(&hub).last(), Some(Call::SetDone { .. })));
+    }
+
+    /// Esc in the response picker cancels at once, without the interview's stop question.
+    #[tokio::test]
+    async fn the_response_picker_cancels_on_esc() {
+        let mut two = ready();
+        if let ReviewContents::Full(reviews) = &mut two.contents {
+            let mut second = reviews[0].findings[0].responses[0].clone();
+            second.id = ResponseId(Uuid::from_u128(5));
+            reviews[0].findings[0].responses.push(second);
+        }
+        for deleting in [false, true] {
+            let hub = FakeHub::default().reviews_replies([Ok(two.clone())]);
+            let ui = Script::new([("Which response?", Reply::Cancel)]);
+            let mut options = change(None, None);
+            options.json = false;
+            options.review = None;
+            options.response = None;
+            let err = if deleting {
+                delete(&hub, &ui, Path::new("."), options, false, never()).await
+            } else {
+                edit(&hub, &ui, Path::new("."), options, never()).await
+            }
+            .unwrap_err();
+            assert_eq!(err.code(), "interrupted");
+            assert_eq!(ui.esc_cancels_from.get(), Some(0), "set before the picker");
+        }
+    }
+
     /// The example with its one weakness unanswered.
     fn unanswered() -> ReviewSnapshot {
         let mut s = ready();
@@ -2213,6 +2386,202 @@ mod writes {
             reviews[0].findings[0].responses.clear();
         }
         s
+    }
+
+    #[tokio::test]
+    async fn the_walk_asks_writes_previews_posts_then_offers_done() {
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(unanswered()), Ok(ready())])
+            .post_response_replies([Ok(posted(true))])
+            .set_done_replies([Ok(ready().responses_done)]);
+        let ui = Script::new([
+            (
+                "How are you responding to weakness-1?",
+                Reply::Pick("Will address"),
+            ),
+            ("Write the reply", Reply::Discard),
+            (
+                "How are you responding to weakness-1?",
+                Reply::Pick("Will address"),
+            ),
+            (
+                "Write the reply",
+                Reply::Compose("We will state it\nin Lemma 2."),
+            ),
+        ])
+        .with_answers([true, true]);
+        let options = RespondOptions {
+            target: exact(),
+            filters: FilterFlags::default(),
+            response_id: None,
+            status: None,
+            body: None,
+            batch: None,
+            json: false,
+        };
+
+        let exit = respond(&hub, &ui, Path::new("."), options, never())
+            .await
+            .unwrap();
+
+        assert_eq!(exit, Exit::Ok);
+        let w = writes(&hub);
+        let Call::PostResponse { new, .. } = &w[0] else {
+            panic!("{w:?}")
+        };
+        assert_eq!(new.body.as_str(), "We will state it\nin Lemma 2.");
+        assert_eq!(new.stance, ResponseStance::WillAddress);
+        assert!(matches!(
+            &w[1],
+            Call::SetDone {
+                change: CompletionChange::Acknowledge(_),
+                ..
+            }
+        ));
+        assert_eq!(
+            *ui.asked.borrow(),
+            [
+                "Post this reply?",
+                "Mark these reviews as read and responses finished?"
+            ]
+        );
+        let transcript = ui.transcript().join("\n");
+        assert!(transcript.contains(POSTED_VISIBLE), "{transcript}");
+        assert!(
+            transcript.contains(&format!("── 1 of 1 · review {REVIEW} ──")),
+            "{transcript}"
+        );
+    }
+
+    const POSTED_VISIBLE: &str =
+        "This reply may be visible with the review once the version is published.";
+
+    #[tokio::test]
+    async fn a_question_starts_on_clarified_and_stop_ends_the_walk() {
+        let mut s = unanswered();
+        if let ReviewContents::Full(reviews) = &mut s.contents {
+            reviews[0].findings[0].kind = FindingKind::Question;
+        }
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(s)])
+            .post_response_replies([Ok(posted(true))]);
+        let ui = Script::new([
+            ("How are you responding", Reply::Enter),
+            ("Write the reply", Reply::Compose("Because.")),
+        ])
+        .with_answers([true]);
+        let options = RespondOptions {
+            target: exact(),
+            filters: FilterFlags::default(),
+            response_id: None,
+            status: None,
+            body: None,
+            batch: None,
+            json: false,
+        };
+        respond(&hub, &ui, Path::new("."), options, never())
+            .await
+            .unwrap();
+        let Call::PostResponse { new, .. } = &writes(&hub)[0] else {
+            panic!()
+        };
+        assert_eq!(new.stance, ResponseStance::Clarified);
+    }
+
+    #[tokio::test]
+    async fn an_interactive_edit_that_keeps_both_sends_nothing() {
+        let hub = FakeHub::default().reviews_replies([Ok(ready())]);
+        let ui = Script::new([
+            ("Which stance?", Reply::Pick("Keep")),
+            ("The reply?", Reply::Pick("Keep")),
+        ]);
+        let mut options = change(None, None);
+        options.json = false;
+        options.target = TargetFlags::default();
+        options.target.version = Some(VERSION.0);
+        edit(&hub, &ui, Path::new("."), options, never())
+            .await
+            .unwrap();
+        assert!(writes(&hub).is_empty());
+    }
+
+    #[tokio::test]
+    async fn declining_a_walk_delete_returns_to_the_finding_instead_of_aborting() {
+        let hub = FakeHub::default().reviews_replies([Ok(ready())]);
+        let ui = Script::new([
+            (
+                "How are you responding",
+                Reply::Pick("Delete your response"),
+            ),
+            ("How are you responding", Reply::Pick("Skip")),
+        ])
+        .with_answers([false, false]);
+        let mut options = RespondOptions {
+            target: exact(),
+            filters: FilterFlags::default(),
+            response_id: None,
+            status: None,
+            body: None,
+            batch: None,
+            json: false,
+        };
+        options.filters.kinds = vec![KindFlag::Weakness];
+        let exit = respond(&hub, &ui, Path::new("."), options, never())
+            .await
+            .unwrap();
+        assert_eq!(exit, Exit::Ok);
+        assert!(writes(&hub).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_walk_edit_saves_the_change_and_keeps_going() {
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(ready())])
+            .edit_response_replies([Ok(posted(false).response)]);
+        let ui = Script::new([
+            ("How are you responding", Reply::Pick("Edit your response")),
+            ("Which stance?", Reply::Pick("Addressed")),
+            ("The reply?", Reply::Pick("Keep")),
+        ])
+        .with_answers([true, false]);
+        let mut options = RespondOptions {
+            target: exact(),
+            filters: FilterFlags::default(),
+            response_id: None,
+            status: None,
+            body: None,
+            batch: None,
+            json: false,
+        };
+        options.filters.kinds = vec![KindFlag::Weakness];
+        let exit = respond(&hub, &ui, Path::new("."), options, never())
+            .await
+            .unwrap();
+        assert_eq!(exit, Exit::Ok);
+        assert!(matches!(
+            writes(&hub).as_slice(),
+            [Call::EditResponse { .. }]
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_standalone_interactive_delete_confirms_and_deletes() {
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(ready())])
+            .delete_response_replies([Ok(())]);
+        let ui = Script::default().with_answers([true]);
+        let mut options = change(None, None);
+        options.json = false;
+        options.target = TargetFlags::default();
+        options.target.version = Some(VERSION.0);
+        let exit = delete(&hub, &ui, Path::new("."), options, false, never())
+            .await
+            .unwrap();
+        assert_eq!(exit, Exit::Ok);
+        assert!(matches!(
+            writes(&hub).as_slice(),
+            [Call::DeleteResponse { .. }]
+        ));
     }
 
     #[tokio::test]
