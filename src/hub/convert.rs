@@ -648,6 +648,272 @@ impl From<wire::IntegrityAnsweredV1> for Answered {
     }
 }
 
+/// A snapshot that breaks the contract's shape: a target missing the ids its kind needs, or a
+/// full read whose reviews don't match its ids. Names the field, never the review's text.
+pub(super) fn review_snapshot(w: wire::ReviewSnapshotV1) -> Result<ReviewSnapshot, String> {
+    let target = review_target(&w.target)?;
+    let ids: Vec<ReviewId> = w.review_ids.iter().copied().map(ReviewId).collect();
+    let contents = match w.items {
+        None => ReviewContents::Headers(ids),
+        Some(items) => {
+            let reviews: Vec<Review> = items.into_iter().map(Review::from).collect();
+            if reviews.iter().map(|r| r.id).ne(ids.iter().copied()) {
+                return Err("items don't match review_ids".into());
+            }
+            ReviewContents::Full(reviews)
+        }
+    };
+    Ok(ReviewSnapshot {
+        target,
+        lifecycle: review_lifecycle(w.target.lifecycle),
+        title: w.title,
+        review_url: w.review_url,
+        author_team: w.author_team,
+        pre_request: ReviewPreparation {
+            status: preparation_status(w.pre_request.status),
+            requested_at: w.pre_request.requested_at,
+        },
+        request: w.request.map(ReviewRequest::from),
+        contents,
+        responses_done: w.responses_done.map(ResponsesDone::from),
+        responses_pending: w.responses_pending,
+    })
+}
+
+fn review_target(w: &wire::ReviewTargetV1) -> Result<ReviewTarget, String> {
+    use wire::ReviewTargetKindV1 as K;
+    match w.kind {
+        K::Upload => w
+            .submission_id
+            .map(|s| ReviewTarget::Upload(SubmissionId(s)))
+            .ok_or_else(|| "an upload target has no submission_id".into()),
+        K::Version => match (w.work_id, w.work_version_id) {
+            (Some(work), Some(version)) => Ok(ReviewTarget::Version {
+                work: WorkId(work),
+                version: WorkVersionId(version),
+                number: w.version_number,
+            }),
+            _ => Err("a version target has no work_id or work_version_id".into()),
+        },
+        K::Unknown => Err("the target's kind is one this CLI doesn't know".into()),
+    }
+}
+
+fn review_lifecycle(w: wire::ReviewLifecycleV1) -> ReviewLifecycle {
+    use wire::ReviewLifecycleV1 as L;
+    match w {
+        L::Upload => ReviewLifecycle::Upload,
+        L::Draft => ReviewLifecycle::Draft,
+        L::Published => ReviewLifecycle::Published,
+        L::Retracted => ReviewLifecycle::Retracted,
+        L::Replaced => ReviewLifecycle::Replaced,
+        L::Unknown => ReviewLifecycle::Unknown,
+    }
+}
+
+fn preparation_status(w: wire::ReviewPreparationStatusV1) -> PreparationStatus {
+    use wire::ReviewPreparationStatusV1 as P;
+    match w {
+        P::None => PreparationStatus::None,
+        P::AwaitingUpload => PreparationStatus::AwaitingUpload,
+        P::AwaitingParse => PreparationStatus::AwaitingParse,
+        P::AwaitingRequest => PreparationStatus::AwaitingRequest,
+        P::UploadFailed => PreparationStatus::UploadFailed,
+        P::RequestUnavailable => PreparationStatus::RequestUnavailable,
+        P::NotVisible => PreparationStatus::NotVisible,
+        P::Unknown => PreparationStatus::Unknown,
+    }
+}
+
+impl From<wire::ReviewRequestV1> for ReviewRequest {
+    fn from(w: wire::ReviewRequestV1) -> Self {
+        use wire::ReviewFailureKindV1 as F;
+        use wire::ReviewRequestStatusV1 as S;
+        ReviewRequest {
+            id: ReviewRequestId(w.id),
+            stage: match w.status {
+                S::Requested => RequestStage::Requested,
+                S::Sent => RequestStage::Sent,
+                S::Running => RequestStage::Running,
+                S::Delivering => RequestStage::Delivering,
+                S::Done => RequestStage::Done,
+                S::Failed => RequestStage::Failed,
+                S::Cancelled => RequestStage::Cancelled,
+                S::Unknown => RequestStage::Unknown,
+            },
+            review: w.review_id.map(ReviewId),
+            failure: w.failure_kind.map(|f| match f {
+                F::Budget => FailureKind::Budget,
+                F::Other => FailureKind::Other,
+                F::Unknown => FailureKind::Unknown,
+            }),
+            requested_at: w.requested_at,
+            sent_at: w.sent_at,
+            finished_at: w.finished_at,
+        }
+    }
+}
+
+impl From<wire::ReviewItemV1> for Review {
+    fn from(w: wire::ReviewItemV1) -> Self {
+        Review {
+            id: ReviewId(w.id),
+            received_at: w.received_at,
+            referees: w
+                .referees
+                .into_iter()
+                .map(|r| Referee {
+                    referee_type: r.referee_type,
+                    system: r.system,
+                    system_version: r.system_version,
+                    materials: r.materials,
+                    retrieval_used: r.retrieval_used,
+                })
+                .collect(),
+            work_summary: w.work_summary,
+            work_summary_claims: w.work_summary_claims,
+            opinion: w.author.map(|o| Opinion {
+                opinion_summary: o.opinion_summary,
+                stance: o.stance,
+                recommendation: o.recommendation,
+                revision_requirement: o.revision_requirement,
+                rationale: o.rationale,
+            }),
+            findings: w.findings.into_iter().map(Finding::from).collect(),
+            unmatched_responses: w
+                .unmatched_responses
+                .into_iter()
+                .map(ReviewResponse::from)
+                .collect(),
+            accepts_responses: w.accepts_responses,
+            viewer_can_respond: w.viewer_can_respond,
+        }
+    }
+}
+
+impl From<wire::ReviewFindingV1> for Finding {
+    fn from(w: wire::ReviewFindingV1) -> Self {
+        use wire::ReviewFindingKindV1 as K;
+        Finding {
+            // Hub's ids are never empty; one that is still names the finding as Hub sent it.
+            id: FindingId::parse(&w.id).unwrap_or_else(|_| FindingId::raw(w.id)),
+            kind: match w.kind {
+                K::Strength => FindingKind::Strength,
+                K::Weakness => FindingKind::Weakness,
+                K::Question => FindingKind::Question,
+                K::Change => FindingKind::Change,
+                K::Comment => FindingKind::Comment,
+                K::Unknown => FindingKind::Unknown,
+            },
+            title: w.title,
+            text: w.text,
+            severity: w.severity.as_deref().map(Severity::parse),
+            tags: w.tags,
+            probability: w.probability,
+            evidence: w
+                .evidence
+                .into_iter()
+                .map(|e| Evidence {
+                    quote: e.quote,
+                    text_anchor: e.text_anchor,
+                    section: e.section,
+                    page: e.page,
+                    label: e.label,
+                    figure: e.figure,
+                    table: e.table,
+                    equation: e.equation,
+                })
+                .collect(),
+            addresses: w.addresses,
+            suggested_edits: w
+                .suggested_edits
+                .into_iter()
+                .map(|e| SuggestedEdit {
+                    original: e.original,
+                    replacement: e.replacement,
+                })
+                .collect(),
+            answerable: w.answerable,
+            responses: w.responses.into_iter().map(ReviewResponse::from).collect(),
+        }
+    }
+}
+
+impl From<wire::ReviewResponseV1> for ReviewResponse {
+    fn from(w: wire::ReviewResponseV1) -> Self {
+        use wire::ResponseStanceV1 as S;
+        ReviewResponse {
+            id: ResponseId(w.id),
+            finding_id: w.finding_id,
+            stance: match w.status {
+                S::Addressed => ReplyStance::Known(ResponseStance::Addressed),
+                S::WillAddress => ReplyStance::Known(ResponseStance::WillAddress),
+                S::Clarified => ReplyStance::Known(ResponseStance::Clarified),
+                S::Disputed => ReplyStance::Known(ResponseStance::Disputed),
+                S::Unknown => ReplyStance::Unknown,
+            },
+            body: w.body,
+            author_name: w.author_name,
+            created_at: w.created_at,
+            updated_at: w.updated_at,
+            viewer_can_edit: w.viewer_can_edit,
+            revision: w
+                .revision
+                .filter(|_| w.viewer_can_edit)
+                .and_then(|r| ResponseRevision::parse(&r).ok()),
+        }
+    }
+}
+
+impl From<wire::ReviewResponsesDoneV1> for ResponsesDone {
+    fn from(w: wire::ReviewResponsesDoneV1) -> Self {
+        ResponsesDone {
+            done_at: w.done_at,
+            done_by: w.done_by,
+            covers_latest: w.covers_latest,
+        }
+    }
+}
+
+fn stance_in(stance: ResponseStance) -> wire::ResponseStanceInV1 {
+    use wire::ResponseStanceInV1 as S;
+    match stance {
+        ResponseStance::Addressed => S::Addressed,
+        ResponseStance::WillAddress => S::WillAddress,
+        ResponseStance::Clarified => S::Clarified,
+        ResponseStance::Disputed => S::Disputed,
+    }
+}
+
+pub(super) fn new_response(new: &NewResponse) -> wire::NewReviewResponseV1 {
+    wire::NewReviewResponseV1 {
+        response_id: new.id.0,
+        finding_id: new.finding.as_str().to_owned(),
+        status: stance_in(new.stance),
+        body: new.body.as_str().to_owned(),
+    }
+}
+
+pub(super) fn response_patch(patch: &ResponsePatch) -> wire::EditReviewResponseV1 {
+    wire::EditReviewResponseV1 {
+        status: patch.stance().map(stance_in),
+        body: patch.body().map(|b| b.as_str().to_owned()),
+    }
+}
+
+pub(super) fn completion(change: &CompletionChange) -> wire::MarkReviewResponsesV1 {
+    match change {
+        CompletionChange::Acknowledge(seen) => wire::MarkReviewResponsesV1 {
+            done: true,
+            review_ids: seen.ids().iter().map(|id| id.0).collect(),
+        },
+        CompletionChange::Clear => wire::MarkReviewResponsesV1 {
+            done: false,
+            review_ids: vec![],
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

@@ -58,6 +58,10 @@ pub struct ApiError {
     pub cap: Option<i64>,
     pub retry_after: Option<Duration>,
     pub next_review_at: Option<jiff::Timestamp>,
+    /// `review_target_moved`: the version an upload became, when the caller may read it.
+    pub work_version_id: Option<super::WorkVersionId>,
+    /// `review_finding_not_found`: the finding id the review doesn't have.
+    pub review_finding_id: Option<String>,
     pub body: Value,
     /// `token_permission`: VALENCY_TOKEN's hint, so the researcher can find it in Hub.
     pub token_hint: Option<String>,
@@ -407,6 +411,8 @@ impl ApiError {
             cap: wire.cap,
             retry_after: None,
             next_review_at: wire.next_review_at,
+            work_version_id: wire.work_version_id.map(super::WorkVersionId),
+            review_finding_id: wire.review_finding_id,
             body,
             token_hint: None,
         }

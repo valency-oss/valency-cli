@@ -862,6 +862,42 @@
         "title": "DraftV1",
         "type": "object"
       },
+      "EditReviewResponseV1": {
+        "additionalProperties": false,
+        "description": "A new status, a new reply, or both. A field left out or null stays as it is.",
+        "examples": [
+          {
+            "status": "addressed"
+          }
+        ],
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResponseStanceInV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "EditReviewResponseV1",
+        "type": "object"
+      },
       "ErrorBodyV1": {
         "additionalProperties": true,
         "description": "`code` is stable and is what a client branches on. Codes are added over\ntime, so a client treats one it doesn't know as a plain failure and shows\n`message`. Some codes carry one of the other fields.",
@@ -1062,6 +1098,18 @@
             "description": "`archive_unsafe` and `finalize_refused`: why, as a stable code.",
             "title": "Reason"
           },
+          "review_finding_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`review_finding_not_found`: the finding id the review doesn't have.",
+            "title": "Review Finding Id"
+          },
           "submission_status": {
             "anyOf": [
               {
@@ -1072,6 +1120,19 @@
               }
             ],
             "description": "`wrong_status`: the submission's status now."
+          },
+          "work_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`review_target_moved`: the version the upload became, when the caller may read it.",
+            "title": "Work Version Id"
           }
         },
         "required": [
@@ -1764,6 +1825,39 @@
         "title": "ManifestEntryV1",
         "type": "object"
       },
+      "MarkReviewResponsesV1": {
+        "additionalProperties": false,
+        "description": "Mark the responses done (`done: true`), naming every review the caller read, or\nclear the mark (`done: false`, with no review ids).",
+        "examples": [
+          {
+            "done": true,
+            "review_ids": [
+              "53097077-186c-4952-8902-18d94b741c3b"
+            ]
+          }
+        ],
+        "properties": {
+          "done": {
+            "title": "Done",
+            "type": "boolean"
+          },
+          "review_ids": {
+            "description": "With `done: true`, every id in the snapshot's `review_ids`, each once. A review that\narrived since is 409 `review_responses_stale`.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Review Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "done",
+          "review_ids"
+        ],
+        "title": "MarkReviewResponsesV1",
+        "type": "object"
+      },
       "MatchedSubmissionV1": {
         "examples": [
           {
@@ -2139,6 +2233,49 @@
           "title"
         ],
         "title": "MetadataV1",
+        "type": "object"
+      },
+      "NewReviewResponseV1": {
+        "additionalProperties": false,
+        "description": "A response to one finding. `response_id` is chosen by the client, so sending the\nsame request again is safe: Hub answers 200 with the stored response.",
+        "examples": [
+          {
+            "body": "We will state the variance assumption next to the bound.",
+            "finding_id": "weakness-1",
+            "response_id": "8d7c6b5a-4f3e-4d2c-9b1a-0e9f8d7c6b5a",
+            "status": "will_address"
+          }
+        ],
+        "properties": {
+          "body": {
+            "description": "Markdown, which may contain TeX: 1 to 10,000 characters, not only spaces.",
+            "maxLength": 10000,
+            "minLength": 1,
+            "title": "Body",
+            "type": "string"
+          },
+          "finding_id": {
+            "minLength": 1,
+            "title": "Finding Id",
+            "type": "string"
+          },
+          "response_id": {
+            "description": "A new random UUID for each new response.",
+            "format": "uuid",
+            "title": "Response Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ResponseStanceInV1"
+          }
+        },
+        "required": [
+          "response_id",
+          "finding_id",
+          "status",
+          "body"
+        ],
+        "title": "NewReviewResponseV1",
         "type": "object"
       },
       "NoAiV1": {
@@ -2633,6 +2770,28 @@
         "title": "RelatedV1",
         "type": "object"
       },
+      "ResponseStanceInV1": {
+        "description": "The stance a new or edited response takes: `addressed`, `will_address`,\n`clarified` or `disputed`.",
+        "enum": [
+          "addressed",
+          "will_address",
+          "clarified",
+          "disputed"
+        ],
+        "title": "ResponseStanceInV1",
+        "type": "string"
+      },
+      "ResponseStanceV1": {
+        "description": "The stance a response takes on its finding.",
+        "enum": [
+          "addressed",
+          "will_address",
+          "clarified",
+          "disputed"
+        ],
+        "title": "ResponseStanceV1",
+        "type": "string"
+      },
       "ReviewChoiceSavedV1": {
         "description": "What the submission now holds.",
         "examples": [
@@ -2699,6 +2858,1187 @@
           "doi"
         ],
         "title": "ReviewChoiceV1",
+        "type": "object"
+      },
+      "ReviewEvidenceV1": {
+        "description": "A place in the paper a finding points at. `quote` and `text_anchor` are None when\nthe version's license keeps its full text from being shown.",
+        "examples": [
+          {
+            "equation": "(7)",
+            "page": 4,
+            "quote": "the bound holds for every training distribution",
+            "section": "3.2",
+            "text_anchor": "the bound holds for every training distribution"
+          }
+        ],
+        "properties": {
+          "equation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equation"
+          },
+          "figure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Figure"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "table": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table"
+          },
+          "text_anchor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text Anchor"
+          }
+        },
+        "title": "ReviewEvidenceV1",
+        "type": "object"
+      },
+      "ReviewFailureKindV1": {
+        "description": "Why a request ended without a review: it reached its `budget`, or any `other`\nreason.",
+        "enum": [
+          "budget",
+          "other"
+        ],
+        "title": "ReviewFailureKindV1",
+        "type": "string"
+      },
+      "ReviewFindingKindV1": {
+        "description": "A finding's kind. A `change` is a requested change.",
+        "enum": [
+          "strength",
+          "weakness",
+          "question",
+          "change",
+          "comment"
+        ],
+        "title": "ReviewFindingKindV1",
+        "type": "string"
+      },
+      "ReviewFindingV1": {
+        "description": "One point a review makes.",
+        "examples": [
+          {
+            "addresses": [],
+            "answerable": true,
+            "evidence": [
+              {
+                "equation": "(7)",
+                "page": 4,
+                "quote": "the bound holds for every training distribution",
+                "section": "3.2",
+                "text_anchor": "the bound holds for every training distribution"
+              }
+            ],
+            "id": "weakness-1",
+            "kind": "weakness",
+            "probability": 0.82,
+            "responses": [
+              {
+                "author_name": "Ada Lovelace",
+                "body": "We will state the variance assumption next to the bound.",
+                "created_at": "2026-12-12T10:00:00Z",
+                "finding_id": "weakness-1",
+                "id": "8d7c6b5a-4f3e-4d2c-9b1a-0e9f8d7c6b5a",
+                "revision": "q8v1nYbKXJ9m3FQx2c0wT7dLr5uHeZ4aPjS6gNoBi1k",
+                "status": "will_address",
+                "viewer_can_edit": true
+              }
+            ],
+            "severity": "major",
+            "suggested_edits": [],
+            "tags": [
+              "math_error"
+            ],
+            "text": "The proof of Theorem 2 uses $\\operatorname{Var}(X) < \\infty$ without stating it.",
+            "title": "The bound needs a variance assumption"
+          }
+        ],
+        "properties": {
+          "addresses": {
+            "description": "For a requested change: the ids of the findings it addresses.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Addresses",
+            "type": "array"
+          },
+          "answerable": {
+            "description": "Whether authors are asked to respond to this kind of finding: a weakness, a\nquestion or a requested change. Any finding can be answered.",
+            "title": "Answerable",
+            "type": "boolean"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewEvidenceV1"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "id": {
+            "description": "Unique within its review.",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ReviewFindingKindV1"
+          },
+          "probability": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The reviewer's probability that the finding holds, when it gives one.",
+            "title": "Probability"
+          },
+          "responses": {
+            "description": "Oldest first. The latest one's status is the finding's.",
+            "items": {
+              "$ref": "#/components/schemas/ReviewResponseV1"
+            },
+            "title": "Responses",
+            "type": "array"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`critical`, `major`, `minor`, `trivial` or `info` when the reviewer gives one. Keep a\nvalue you don't know as it is.",
+            "title": "Severity"
+          },
+          "suggested_edits": {
+            "description": "For a requested change: the rewrites it proposes.",
+            "items": {
+              "$ref": "#/components/schemas/ReviewSuggestedEditV1"
+            },
+            "title": "Suggested Edits",
+            "type": "array"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "text": {
+            "description": "Markdown, which may contain TeX.",
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "text",
+          "tags",
+          "evidence",
+          "addresses",
+          "suggested_edits",
+          "answerable",
+          "responses"
+        ],
+        "title": "ReviewFindingV1",
+        "type": "object"
+      },
+      "ReviewItemV1": {
+        "description": "One review, as the caller may see it.",
+        "examples": [
+          {
+            "accepts_responses": true,
+            "author": {
+              "opinion_summary": "A useful bound that needs one assumption made explicit.",
+              "rationale": "The result holds once the variance assumption is stated.",
+              "recommendation": "minor_revision",
+              "revision_requirement": "required",
+              "stance": "positive"
+            },
+            "findings": [
+              {
+                "addresses": [],
+                "answerable": true,
+                "evidence": [
+                  {
+                    "equation": "(7)",
+                    "page": 4,
+                    "quote": "the bound holds for every training distribution",
+                    "section": "3.2",
+                    "text_anchor": "the bound holds for every training distribution"
+                  }
+                ],
+                "id": "weakness-1",
+                "kind": "weakness",
+                "probability": 0.82,
+                "responses": [
+                  {
+                    "author_name": "Ada Lovelace",
+                    "body": "We will state the variance assumption next to the bound.",
+                    "created_at": "2026-12-12T10:00:00Z",
+                    "finding_id": "weakness-1",
+                    "id": "8d7c6b5a-4f3e-4d2c-9b1a-0e9f8d7c6b5a",
+                    "revision": "q8v1nYbKXJ9m3FQx2c0wT7dLr5uHeZ4aPjS6gNoBi1k",
+                    "status": "will_address",
+                    "viewer_can_edit": true
+                  }
+                ],
+                "severity": "major",
+                "suggested_edits": [],
+                "tags": [
+                  "math_error"
+                ],
+                "text": "The proof of Theorem 2 uses $\\operatorname{Var}(X) < \\infty$ without stating it.",
+                "title": "The bound needs a variance assumption"
+              }
+            ],
+            "id": "53097077-186c-4952-8902-18d94b741c3b",
+            "received_at": "2026-12-12T09:04:00Z",
+            "referees": [
+              {
+                "materials": [
+                  "pdf"
+                ],
+                "referee_type": "ai",
+                "retrieval_used": false,
+                "system": "pat",
+                "system_version": "2.1"
+              }
+            ],
+            "unmatched_responses": [],
+            "viewer_can_respond": true,
+            "work_summary": "The paper bounds prediction error for a sparse kernel.",
+            "work_summary_claims": [
+              "The bound is uniform over the training distribution."
+            ]
+          }
+        ],
+        "properties": {
+          "accepts_responses": {
+            "description": "Whether the target still takes responses: an upload or a current draft.",
+            "title": "Accepts Responses",
+            "type": "boolean"
+          },
+          "author": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewOpinionV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "findings": {
+            "description": "Strengths, weaknesses, questions, requested changes, then comments, each in the\nreview's own order. Requested changes are shown to the work's authors only.",
+            "items": {
+              "$ref": "#/components/schemas/ReviewFindingV1"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "received_at": {
+            "format": "date-time",
+            "title": "Received At",
+            "type": "string"
+          },
+          "referees": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewRefereeV1"
+            },
+            "title": "Referees",
+            "type": "array"
+          },
+          "unmatched_responses": {
+            "description": "Responses to a finding the review no longer has, so none is lost. Authors only.",
+            "items": {
+              "$ref": "#/components/schemas/ReviewResponseV1"
+            },
+            "title": "Unmatched Responses",
+            "type": "array"
+          },
+          "viewer_can_respond": {
+            "description": "Whether the caller may post a response now. Only the submitting author may.",
+            "title": "Viewer Can Respond",
+            "type": "boolean"
+          },
+          "work_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Work Summary"
+          },
+          "work_summary_claims": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Work Summary Claims",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "received_at",
+          "referees",
+          "work_summary_claims",
+          "findings",
+          "unmatched_responses",
+          "accepts_responses",
+          "viewer_can_respond"
+        ],
+        "title": "ReviewItemV1",
+        "type": "object"
+      },
+      "ReviewLifecycleV1": {
+        "description": "Where the target is in its life. Only an `upload` and a `draft` take responses: a\n`published` or `retracted` version's reviews are read-only, as are those of a `replaced`\ndraft, one a newer upload of the work replaced.",
+        "enum": [
+          "upload",
+          "draft",
+          "published",
+          "retracted",
+          "replaced"
+        ],
+        "title": "ReviewLifecycleV1",
+        "type": "string"
+      },
+      "ReviewOpinionV1": {
+        "description": "The reviewer's overall opinion.",
+        "examples": [
+          {
+            "opinion_summary": "A useful bound that needs one assumption made explicit.",
+            "rationale": "The result holds once the variance assumption is stated.",
+            "recommendation": "minor_revision",
+            "revision_requirement": "required",
+            "stance": "positive"
+          }
+        ],
+        "properties": {
+          "opinion_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opinion Summary"
+          },
+          "rationale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rationale"
+          },
+          "recommendation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommendation"
+          },
+          "revision_requirement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Requirement"
+          },
+          "stance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stance"
+          }
+        },
+        "title": "ReviewOpinionV1",
+        "type": "object"
+      },
+      "ReviewPreparationStatusV1": {
+        "description": "Where an ask for the Valency review stands before Hub has made its request.\n`none`: nothing is being prepared; `request` says where the review is, if one was\nasked for. `awaiting_upload`, `awaiting_parse` and `awaiting_request`: Hub is waiting\nfor the upload, for its reading of the paper, or to make the request. `upload_failed`:\nthe upload failed before the review could start. `request_unavailable`: this version\ncannot receive the review asked for on its upload. `not_visible`: the caller may not\nsee the target's review request.",
+        "enum": [
+          "none",
+          "awaiting_upload",
+          "awaiting_parse",
+          "awaiting_request",
+          "upload_failed",
+          "request_unavailable",
+          "not_visible"
+        ],
+        "title": "ReviewPreparationStatusV1",
+        "type": "string"
+      },
+      "ReviewPreparationV1": {
+        "examples": [
+          {
+            "requested_at": "2026-12-12T09:00:00Z",
+            "status": "awaiting_parse"
+          }
+        ],
+        "properties": {
+          "requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the review was asked for; None for `none` and `not_visible`.",
+            "title": "Requested At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ReviewPreparationStatusV1"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ReviewPreparationV1",
+        "type": "object"
+      },
+      "ReviewRefereeV1": {
+        "description": "Who reviewed.",
+        "examples": [
+          {
+            "materials": [
+              "pdf"
+            ],
+            "referee_type": "ai",
+            "retrieval_used": false,
+            "system": "pat",
+            "system_version": "2.1"
+          }
+        ],
+        "properties": {
+          "materials": {
+            "description": "What the AI read, such as `pdf` or `code_repo`.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Materials",
+            "type": "array"
+          },
+          "referee_type": {
+            "description": "`human`, `ai` or `hybrid`.",
+            "title": "Referee Type",
+            "type": "string"
+          },
+          "retrieval_used": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the AI searched beyond the paper; None when the review doesn't say.",
+            "title": "Retrieval Used"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The AI reviewer's name; None for a human.",
+            "title": "System"
+          },
+          "system_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System Version"
+          }
+        },
+        "required": [
+          "referee_type",
+          "materials"
+        ],
+        "title": "ReviewRefereeV1",
+        "type": "object"
+      },
+      "ReviewRequestStatusV1": {
+        "description": "Where a review request stands. `requested`, `sent`, `running` and `delivering` are\non the way; `done` means the review reached Hub; `failed` and `cancelled` ended\nwithout one.",
+        "enum": [
+          "requested",
+          "sent",
+          "running",
+          "delivering",
+          "done",
+          "failed",
+          "cancelled"
+        ],
+        "title": "ReviewRequestStatusV1",
+        "type": "string"
+      },
+      "ReviewRequestV1": {
+        "description": "The Valency review request this snapshot tracks.",
+        "examples": [
+          {
+            "finished_at": "2026-12-12T09:03:40Z",
+            "id": "2f1e0d9c-8b7a-4654-9321-0fedcba98765",
+            "requested_at": "2026-12-12T09:01:00Z",
+            "review_id": "53097077-186c-4952-8902-18d94b741c3b",
+            "sent_at": "2026-12-12T09:01:20Z",
+            "status": "done"
+          }
+        ],
+        "properties": {
+          "failure_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewFailureKindV1"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a `failed` or `cancelled` request."
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "review_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The review it delivered, once Hub shows it. The review is ready when this id is\nin the snapshot's `review_ids`.",
+            "title": "Review Id"
+          },
+          "sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ReviewRequestStatusV1"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "requested_at"
+        ],
+        "title": "ReviewRequestV1",
+        "type": "object"
+      },
+      "ReviewResponseV1": {
+        "description": "An author's response to one finding.",
+        "examples": [
+          {
+            "author_name": "Ada Lovelace",
+            "body": "We will state the variance assumption next to the bound.",
+            "created_at": "2026-12-12T10:00:00Z",
+            "finding_id": "weakness-1",
+            "id": "8d7c6b5a-4f3e-4d2c-9b1a-0e9f8d7c6b5a",
+            "revision": "q8v1nYbKXJ9m3FQx2c0wT7dLr5uHeZ4aPjS6gNoBi1k",
+            "status": "will_address",
+            "viewer_can_edit": true
+          }
+        ],
+        "properties": {
+          "author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The author's name on the byline; None when it has none for them.",
+            "title": "Author Name"
+          },
+          "body": {
+            "description": "Markdown, which may contain TeX.",
+            "title": "Body",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "finding_id": {
+            "description": "The finding it answers.",
+            "title": "Finding Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The response's current revision, when the caller may edit it. Send it quoted as\n`If-Match` to edit or delete it.",
+            "title": "Revision"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ResponseStanceV1"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it was last edited; None if never.",
+            "title": "Updated At"
+          },
+          "viewer_can_edit": {
+            "description": "Whether the caller may edit or delete it: they posted it and the target still takes\nresponses.",
+            "title": "Viewer Can Edit",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "finding_id",
+          "status",
+          "body",
+          "created_at",
+          "viewer_can_edit"
+        ],
+        "title": "ReviewResponseV1",
+        "type": "object"
+      },
+      "ReviewResponsesDoneResultV1": {
+        "examples": [
+          {
+            "responses_done": {
+              "covers_latest": true,
+              "done_at": "2026-12-12T11:00:00Z",
+              "done_by": "Ada Lovelace"
+            }
+          }
+        ],
+        "properties": {
+          "responses_done": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewResponsesDoneV1"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None once cleared."
+          }
+        },
+        "title": "ReviewResponsesDoneResultV1",
+        "type": "object"
+      },
+      "ReviewResponsesDoneV1": {
+        "description": "The author's statement that they read the reviews and finished their responses.",
+        "examples": [
+          {
+            "covers_latest": true,
+            "done_at": "2026-12-12T11:00:00Z",
+            "done_by": "Ada Lovelace"
+          }
+        ],
+        "properties": {
+          "covers_latest": {
+            "description": "False when a review arrived after it: responses are pending again.",
+            "title": "Covers Latest",
+            "type": "boolean"
+          },
+          "done_at": {
+            "format": "date-time",
+            "title": "Done At",
+            "type": "string"
+          },
+          "done_by": {
+            "title": "Done By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "done_at",
+          "done_by",
+          "covers_latest"
+        ],
+        "title": "ReviewResponsesDoneV1",
+        "type": "object"
+      },
+      "ReviewSnapshotV1": {
+        "description": "A target's reviews at one moment: the exact target, the Valency review request it\ntracks, every review the caller can see, and whether the author's responses are done.\n`items` is None when read with `view=status`.",
+        "examples": [
+          {
+            "author_team": true,
+            "items": [
+              {
+                "accepts_responses": true,
+                "author": {
+                  "opinion_summary": "A useful bound that needs one assumption made explicit.",
+                  "rationale": "The result holds once the variance assumption is stated.",
+                  "recommendation": "minor_revision",
+                  "revision_requirement": "required",
+                  "stance": "positive"
+                },
+                "findings": [
+                  {
+                    "addresses": [],
+                    "answerable": true,
+                    "evidence": [
+                      {
+                        "equation": "(7)",
+                        "page": 4,
+                        "quote": "the bound holds for every training distribution",
+                        "section": "3.2",
+                        "text_anchor": "the bound holds for every training distribution"
+                      }
+                    ],
+                    "id": "weakness-1",
+                    "kind": "weakness",
+                    "probability": 0.82,
+                    "responses": [
+                      {
+                        "author_name": "Ada Lovelace",
+                        "body": "We will state the variance assumption next to the bound.",
+                        "created_at": "2026-12-12T10:00:00Z",
+                        "finding_id": "weakness-1",
+                        "id": "8d7c6b5a-4f3e-4d2c-9b1a-0e9f8d7c6b5a",
+                        "revision": "q8v1nYbKXJ9m3FQx2c0wT7dLr5uHeZ4aPjS6gNoBi1k",
+                        "status": "will_address",
+                        "viewer_can_edit": true
+                      }
+                    ],
+                    "severity": "major",
+                    "suggested_edits": [],
+                    "tags": [
+                      "math_error"
+                    ],
+                    "text": "The proof of Theorem 2 uses $\\operatorname{Var}(X) < \\infty$ without stating it.",
+                    "title": "The bound needs a variance assumption"
+                  }
+                ],
+                "id": "53097077-186c-4952-8902-18d94b741c3b",
+                "received_at": "2026-12-12T09:04:00Z",
+                "referees": [
+                  {
+                    "materials": [
+                      "pdf"
+                    ],
+                    "referee_type": "ai",
+                    "retrieval_used": false,
+                    "system": "pat",
+                    "system_version": "2.1"
+                  }
+                ],
+                "unmatched_responses": [],
+                "viewer_can_respond": true,
+                "work_summary": "The paper bounds prediction error for a sparse kernel.",
+                "work_summary_claims": [
+                  "The bound is uniform over the training distribution."
+                ]
+              }
+            ],
+            "pre_request": {
+              "status": "none"
+            },
+            "request": {
+              "finished_at": "2026-12-12T09:03:40Z",
+              "id": "2f1e0d9c-8b7a-4654-9321-0fedcba98765",
+              "requested_at": "2026-12-12T09:01:00Z",
+              "review_id": "53097077-186c-4952-8902-18d94b741c3b",
+              "sent_at": "2026-12-12T09:01:20Z",
+              "status": "done"
+            },
+            "responses_pending": true,
+            "review_ids": [
+              "53097077-186c-4952-8902-18d94b741c3b"
+            ],
+            "review_url": "https://hub.valency.io/works/0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d/manage",
+            "target": {
+              "kind": "version",
+              "lifecycle": "draft",
+              "work_id": "0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d",
+              "work_version_id": "64cc46fe-4739-47ed-9918-38a08c649407"
+            },
+            "title": "Sparse Kernel Estimation"
+          }
+        ],
+        "properties": {
+          "author_team": {
+            "description": "Whether the caller is on the work's author team. Anyone else sees a published\nversion's public reviews only.",
+            "title": "Author Team",
+            "type": "boolean"
+          },
+          "items": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ReviewItemV1"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The reviews named in `review_ids`, in the same order; None with `view=status`.",
+            "title": "Items"
+          },
+          "pre_request": {
+            "$ref": "#/components/schemas/ReviewPreparationV1"
+          },
+          "request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewRequestV1"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None when no Valency review was requested, while `pre_request` says Hub is still\npreparing it, or for anyone off the author team."
+          },
+          "responses_done": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewResponsesDoneV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "responses_pending": {
+            "description": "Whether a review still waits for the author's statement that responses are done.\nPublishing waits for it.",
+            "title": "Responses Pending",
+            "type": "boolean"
+          },
+          "review_ids": {
+            "description": "Every review the caller can see, oldest first, whether or not `request` delivered\nit.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Review Ids",
+            "type": "array"
+          },
+          "review_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where to read these reviews on Hub.",
+            "title": "Review Url"
+          },
+          "target": {
+            "$ref": "#/components/schemas/ReviewTargetV1"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "target",
+          "author_team",
+          "pre_request",
+          "review_ids",
+          "responses_pending"
+        ],
+        "title": "ReviewSnapshotV1",
+        "type": "object"
+      },
+      "ReviewSuggestedEditV1": {
+        "description": "A rewrite a requested change proposes.",
+        "examples": [
+          {
+            "original": "for every distribution",
+            "replacement": "for distributions with bounded variance"
+          }
+        ],
+        "properties": {
+          "original": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The text to replace, when the reviewer states it and the version's text may be shown.",
+            "title": "Original"
+          },
+          "replacement": {
+            "title": "Replacement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "replacement"
+        ],
+        "title": "ReviewSuggestedEditV1",
+        "type": "object"
+      },
+      "ReviewTargetKindV1": {
+        "description": "What the reviews belong to: an open upload before it is finalized, or a work\nversion.",
+        "enum": [
+          "upload",
+          "version"
+        ],
+        "title": "ReviewTargetKindV1",
+        "type": "string"
+      },
+      "ReviewTargetV1": {
+        "description": "The exact upload or version a snapshot describes. An upload has `submission_id` and\nnothing else; a version has `work_id` and `work_version_id`, and `version_number` once\nit is published.",
+        "examples": [
+          {
+            "kind": "version",
+            "lifecycle": "draft",
+            "work_id": "0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d",
+            "work_version_id": "64cc46fe-4739-47ed-9918-38a08c649407"
+          }
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ReviewTargetKindV1"
+          },
+          "lifecycle": {
+            "$ref": "#/components/schemas/ReviewLifecycleV1"
+          },
+          "submission_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submission Id"
+          },
+          "version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None for a draft.",
+            "title": "Version Number"
+          },
+          "work_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Work Id"
+          },
+          "work_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Work Version Id"
+          }
+        },
+        "required": [
+          "kind",
+          "lifecycle"
+        ],
+        "title": "ReviewTargetV1",
         "type": "object"
       },
       "SubmissionStateV1": {
@@ -4338,6 +5678,758 @@
         ]
       }
     },
+    "/api/cli/v1/submissions/{submission_id}/review-responses-done": {
+      "put": {
+        "description": "Marks the responses done (`done: true`), naming every review in the last read,\nor clears the mark. Marking again a mark that covers every review keeps who made it and when.\n409 `review_responses_stale` when a review arrived that `review_ids` leaves out; 409\n`review_responses_no_review` before any review; 409 `review_responses_closed` once the\nversion takes no responses; 403 `review_response_forbidden` for anyone but the submitting\nauthor.",
+        "operationId": "put_upload_responses_done_api_cli_v1_submissions__submission_id__review_responses_done_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkReviewResponsesV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewResponsesDoneResultV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`, `review_response_forbidden`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`review_responses_closed`, `review_responses_no_review`, `review_responses_stale`, `review_target_moved`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Put Upload Responses Done",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/submissions/{submission_id}/reviews": {
+      "get": {
+        "description": "The reviews of the caller's submission: the upload's before finalize, then those of\nthe exact version it became, as that version shows them to the caller. 404 for a\ndiscarded submission, anyone else's, or a version the caller can no longer read.",
+        "operationId": "get_submission_reviews_api_cli_v1_submissions__submission_id__reviews_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "enum": [
+                "full",
+                "status"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "request_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Request Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewSnapshotV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Get Submission Reviews",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/submissions/{submission_id}/reviews/{review_id}/responses": {
+      "post": {
+        "description": "Responds to one finding of the review. Only the submitting author may (the\nuploader, before finalize): anyone else who sees the review gets 403\n`review_response_forbidden`. `response_id` makes the request safe to repeat: the same id,\nfinding and content answers 200 with the stored response; anything else already holding the\nid is 409 `review_response_id_conflict`, and your own deleted response with that id is 409\n`review_response_deleted`. 409 `review_responses_closed` once the version takes no\nresponses, 409 `review_target_moved` once the upload is finalized, 422\n`review_finding_not_found` for a finding the review lacks.",
+        "operationId": "post_upload_response_api_cli_v1_submissions__submission_id__reviews__review_id__responses_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "review_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Review Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewReviewResponseV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewResponseV1"
+                }
+              }
+            },
+            "description": "A repeat of an earlier request with the same `response_id`, finding and content: the stored response.",
+            "headers": {
+              "ETag": {
+                "description": "The response's revision, quoted, when the caller may edit it.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewResponseV1"
+                }
+              }
+            },
+            "description": "Created.",
+            "headers": {
+              "ETag": {
+                "description": "The response's revision, quoted, when the caller may edit it.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`, `review_response_forbidden`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`review_response_deleted`, `review_response_id_conflict`, `review_responses_closed`, `review_target_moved`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`, `review_finding_not_found`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Post Upload Response",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/submissions/{submission_id}/reviews/{review_id}/responses/{response_id}": {
+      "delete": {
+        "description": "Deletes a response you posted, if it is still at the revision in\n`If-Match`: 409 `review_response_changed` otherwise. Deleting it again answers 204. 404 for\na response that isn't yours.",
+        "operationId": "delete_upload_response_api_cli_v1_submissions__submission_id__reviews__review_id__responses__response_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "review_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Review Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "response_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Response Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The response's current `revision`, in double quotes. Without it the answer is 428 `review_revision_required`.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The response's current `revision`, in double quotes. Without it the answer is 428 `review_revision_required`.",
+              "title": "If-Match"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`, `review_response_forbidden`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`review_response_changed`, `review_responses_closed`, `review_target_moved`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`review_revision_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Delete Upload Response",
+        "tags": [
+          "cli"
+        ]
+      },
+      "patch": {
+        "description": "Changes the status or reply of a response you posted, if it is still at the\nrevision in `If-Match`: 409 `review_response_changed` otherwise. An edit that changes\nnothing leaves the response as it was. 404 for a response that isn't yours.",
+        "operationId": "patch_upload_response_api_cli_v1_submissions__submission_id__reviews__review_id__responses__response_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "review_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Review Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "response_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Response Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The response's current `revision`, in double quotes. Without it the answer is 428 `review_revision_required`.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The response's current `revision`, in double quotes. Without it the answer is 428 `review_revision_required`.",
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditReviewResponseV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewResponseV1"
+                }
+              }
+            },
+            "description": "The response as it now stands.",
+            "headers": {
+              "ETag": {
+                "description": "The response's revision, quoted, when the caller may edit it.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`, `review_response_forbidden`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`review_response_changed`, `review_responses_closed`, `review_target_moved`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`review_revision_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Patch Upload Response",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
     "/api/cli/v1/whoami": {
       "get": {
         "description": "The token's owner and what the token may do. `init` calls it first, as\nits connection check.",
@@ -4425,6 +6517,758 @@
           }
         },
         "summary": "Whoami",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/work-versions/{work_version_id}/review-responses-done": {
+      "put": {
+        "description": "Marks the responses done (`done: true`), naming every review in the last read,\nor clears the mark. Marking again a mark that covers every review keeps who made it and when.\n409 `review_responses_stale` when a review arrived that `review_ids` leaves out; 409\n`review_responses_no_review` before any review; 409 `review_responses_closed` once the\nversion takes no responses; 403 `review_response_forbidden` for anyone but the submitting\nauthor.",
+        "operationId": "put_version_responses_done_api_cli_v1_work_versions__work_version_id__review_responses_done_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "work_version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Work Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkReviewResponsesV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewResponsesDoneResultV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`, `review_response_forbidden`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`review_responses_closed`, `review_responses_no_review`, `review_responses_stale`, `review_target_moved`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Put Version Responses Done",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/work-versions/{work_version_id}/reviews": {
+      "get": {
+        "description": "The reviews of one exact version: all of them for the work's authors, including a\ndraft a newer upload replaced, and a published version's public reviews for anyone\nelse. 404 for a version or request the caller can't see.",
+        "operationId": "get_version_reviews_api_cli_v1_work_versions__work_version_id__reviews_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "work_version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Work Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "enum": [
+                "full",
+                "status"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "request_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Request Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewSnapshotV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Get Version Reviews",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/work-versions/{work_version_id}/reviews/{review_id}/responses": {
+      "post": {
+        "description": "Responds to one finding of the review. Only the submitting author may (the\nuploader, before finalize): anyone else who sees the review gets 403\n`review_response_forbidden`. `response_id` makes the request safe to repeat: the same id,\nfinding and content answers 200 with the stored response; anything else already holding the\nid is 409 `review_response_id_conflict`, and your own deleted response with that id is 409\n`review_response_deleted`. 409 `review_responses_closed` once the version takes no\nresponses, 409 `review_target_moved` once the upload is finalized, 422\n`review_finding_not_found` for a finding the review lacks.",
+        "operationId": "post_version_response_api_cli_v1_work_versions__work_version_id__reviews__review_id__responses_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "work_version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Work Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "review_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Review Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewReviewResponseV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewResponseV1"
+                }
+              }
+            },
+            "description": "A repeat of an earlier request with the same `response_id`, finding and content: the stored response.",
+            "headers": {
+              "ETag": {
+                "description": "The response's revision, quoted, when the caller may edit it.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewResponseV1"
+                }
+              }
+            },
+            "description": "Created.",
+            "headers": {
+              "ETag": {
+                "description": "The response's revision, quoted, when the caller may edit it.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`, `review_response_forbidden`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`review_response_deleted`, `review_response_id_conflict`, `review_responses_closed`, `review_target_moved`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`, `review_finding_not_found`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Post Version Response",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/work-versions/{work_version_id}/reviews/{review_id}/responses/{response_id}": {
+      "delete": {
+        "description": "Deletes a response you posted, if it is still at the revision in\n`If-Match`: 409 `review_response_changed` otherwise. Deleting it again answers 204. 404 for\na response that isn't yours.",
+        "operationId": "delete_version_response_api_cli_v1_work_versions__work_version_id__reviews__review_id__responses__response_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "work_version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Work Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "review_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Review Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "response_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Response Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The response's current `revision`, in double quotes. Without it the answer is 428 `review_revision_required`.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The response's current `revision`, in double quotes. Without it the answer is 428 `review_revision_required`.",
+              "title": "If-Match"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`, `review_response_forbidden`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`review_response_changed`, `review_responses_closed`, `review_target_moved`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`review_revision_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Delete Version Response",
+        "tags": [
+          "cli"
+        ]
+      },
+      "patch": {
+        "description": "Changes the status or reply of a response you posted, if it is still at the\nrevision in `If-Match`: 409 `review_response_changed` otherwise. An edit that changes\nnothing leaves the response as it was. 404 for a response that isn't yours.",
+        "operationId": "patch_version_response_api_cli_v1_work_versions__work_version_id__reviews__review_id__responses__response_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "work_version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Work Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "review_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Review Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "response_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Response Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The response's current `revision`, in double quotes. Without it the answer is 428 `review_revision_required`.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The response's current `revision`, in double quotes. Without it the answer is 428 `review_revision_required`.",
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditReviewResponseV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewResponseV1"
+                }
+              }
+            },
+            "description": "The response as it now stands.",
+            "headers": {
+              "ETag": {
+                "description": "The response's revision, quoted, when the caller may edit it.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`, `review_response_forbidden`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`review_response_changed`, `review_responses_closed`, `review_target_moved`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`review_revision_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Patch Version Response",
         "tags": [
           "cli"
         ]
@@ -4529,6 +7373,140 @@
           }
         },
         "summary": "Get Work",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/works/{work_key}/reviews": {
+      "get": {
+        "description": "The reviews of the version a work key names: a work UUID or `W_…` identifier picks\nthe current draft before the published version, and `W_…_vN` picks version N. The\nsnapshot's `target` names the exact version, to read or write it from then on.\n`view=status` leaves out the reviews' content. `request_id` tracks that Valency review\nrequest instead of the newest. 404 for a work or request the caller can't see.",
+        "operationId": "get_work_reviews_api_cli_v1_works__work_key__reviews_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "work_key",
+            "required": true,
+            "schema": {
+              "title": "Work Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "enum": [
+                "full",
+                "status"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "request_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Request Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewSnapshotV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Get Work Reviews",
         "tags": [
           "cli"
         ]
