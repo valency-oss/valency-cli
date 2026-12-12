@@ -2504,4 +2504,124 @@ mod writes {
             .unwrap();
         assert!(writes(&hub).is_empty());
     }
+
+    #[tokio::test]
+    async fn declining_a_walk_delete_returns_to_the_finding_instead_of_aborting() {
+        let hub = FakeHub::default().reviews_replies([Ok(ready())]);
+        let ui = Script::new([
+            (
+                "How are you responding",
+                Reply::Pick("Delete your response"),
+            ),
+            ("How are you responding", Reply::Pick("Skip")),
+        ])
+        .with_answers([false, false]);
+        let mut options = RespondOptions {
+            target: exact(),
+            filters: FilterFlags::default(),
+            response_id: None,
+            status: None,
+            body: None,
+            batch: None,
+            json: false,
+        };
+        options.filters.kinds = vec![KindFlag::Weakness];
+        let exit = respond(&hub, &ui, Path::new("."), options, never())
+            .await
+            .unwrap();
+        assert_eq!(exit, Exit::Ok);
+        assert!(writes(&hub).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_walk_edit_saves_the_change_and_keeps_going() {
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(ready())])
+            .edit_response_replies([Ok(posted(false).response)]);
+        let ui = Script::new([
+            ("How are you responding", Reply::Pick("Edit your response")),
+            ("Which stance?", Reply::Pick("Addressed")),
+            ("The reply?", Reply::Pick("Keep")),
+        ])
+        .with_answers([true, false]);
+        let mut options = RespondOptions {
+            target: exact(),
+            filters: FilterFlags::default(),
+            response_id: None,
+            status: None,
+            body: None,
+            batch: None,
+            json: false,
+        };
+        options.filters.kinds = vec![KindFlag::Weakness];
+        let exit = respond(&hub, &ui, Path::new("."), options, never())
+            .await
+            .unwrap();
+        assert_eq!(exit, Exit::Ok);
+        assert!(matches!(
+            writes(&hub).as_slice(),
+            [Call::EditResponse { .. }]
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_standalone_interactive_delete_confirms_and_deletes() {
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(ready())])
+            .delete_response_replies([Ok(())]);
+        let ui = Script::default().with_answers([true]);
+        let mut options = change(None, None);
+        options.json = false;
+        options.target = TargetFlags::default();
+        options.target.version = Some(VERSION.0);
+        let exit = delete(&hub, &ui, Path::new("."), options, false, never())
+            .await
+            .unwrap();
+        assert_eq!(exit, Exit::Ok);
+        assert!(matches!(
+            writes(&hub).as_slice(),
+            [Call::DeleteResponse { .. }]
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_no_wait_read_surfaces_network_errors_instead_of_hiding_the_cause() {
+        let hub = FakeHub::default()
+            .reviews_replies([Err(HubError::Network("dns lookup failed".into()))]);
+        let err = super::read(
+            &hub,
+            &Script::default(),
+            Path::new("."),
+            ReadOptions {
+                target: exact(),
+                request: None,
+                wait: waiting(None),
+                show: None,
+                json: true,
+            },
+            never(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "hub_unreachable");
+        assert!(err.to_string().contains("dns lookup failed"));
+    }
+
+    #[tokio::test]
+    async fn a_non_envelope_4xx_write_refusal_is_not_treated_as_uncertain() {
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(ready())])
+            .post_response_replies([Err(HubError::unexpected(403, "<html>blocked</html>"))]);
+        let err = respond(
+            &hub,
+            &Script::without_terminal(),
+            Path::new("."),
+            one(Some(ResponseStance::Clarified), Some("See section 2.")),
+            never(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "hub_response_invalid");
+        assert_eq!(Exit::from(&err), Exit::Error);
+    }
 }

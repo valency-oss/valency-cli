@@ -363,6 +363,13 @@ pub async fn observe(
         let snapshot = match answer {
             Ok(snapshot) => snapshot,
             Err(err) => {
+                if wait.wait.is_none() && matches!(err, HubError::Network(_)) {
+                    let first = seen.snapshot.is_none();
+                    return Err(ReadError {
+                        err: err.into(),
+                        first,
+                    });
+                }
                 let Some((reason, retry_after)) = transient(&err) else {
                     let first = seen.snapshot.is_none();
                     return Err(ReadError {

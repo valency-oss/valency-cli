@@ -860,7 +860,7 @@ impl From<wire::ReviewResponseV1> for ReviewResponse {
             revision: w
                 .revision
                 .filter(|_| w.viewer_can_edit)
-                .and_then(|r| ResponseRevision::parse(&r).ok()),
+                .and_then(|r| ResponseRevision::from_wire(&r)),
         }
     }
 }

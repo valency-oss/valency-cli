@@ -209,7 +209,8 @@ impl Receipt {
 /// A failed write: Hub's answer may be lost, or Hub refused it.
 fn write_failed(err: HubError, scope: ReviewScope, write: Write) -> CliError {
     let lost = match &err {
-        HubError::Network(_) | HubError::Unexpected { .. } => true,
+        HubError::Network(_) => true,
+        HubError::Unexpected { status, .. } => !(400..500).contains(status),
         HubError::Api(api) => api.status >= 500,
         _ => false,
     };
@@ -691,23 +692,37 @@ async fn answer(
             Choice::Skip => return Ok(Answered::Skipped),
             Choice::Stop => return Ok(Answered::Stop),
             Choice::Edit => {
-                let response = pick_own(ui, &own)?;
+                let Some(response) = pick_own(ui, &own)? else {
+                    continue;
+                };
                 let change = Change {
                     scope,
                     review: review.id,
                     response,
                 };
-                edit_one(hub, ui, change, None, None, None, false, ctrl_c).await?;
+                if edit_one(hub, ui, change, None, None, None, false, ctrl_c)
+                    .await?
+                    .is_none()
+                {
+                    continue;
+                }
                 return Ok(Answered::Skipped);
             }
             Choice::Delete => {
-                let response = pick_own(ui, &own)?;
+                let Some(response) = pick_own(ui, &own)? else {
+                    continue;
+                };
                 let change = Change {
                     scope,
                     review: review.id,
                     response,
                 };
-                delete_one(hub, ui, change, None, false, ctrl_c).await?;
+                if delete_one(hub, ui, change, None, false, ctrl_c)
+                    .await?
+                    .is_none()
+                {
+                    continue;
+                }
                 return Ok(Answered::Skipped);
             }
             Choice::Stance(stance) => *stance,
@@ -754,7 +769,7 @@ async fn write_body(
                 Ok(ui
                     .compose(
                         "Write the reply in Markdown.",
-                        "Enter .send on its own line to preview it, or .cancel to go back.",
+                        "Enter .send on its own line to preview it, or .cancel to go back. For long unwrapped paragraphs, use --body-file.",
                     )
                     .await)
             })
@@ -783,14 +798,19 @@ fn response_label(r: &ReviewResponse) -> String {
     )
 }
 
-fn pick_own<'a>(ui: &impl Ui, own: &[&'a ReviewResponse]) -> Result<&'a ReviewResponse, CliError> {
+fn pick_own<'a>(
+    ui: &impl Ui,
+    own: &[&'a ReviewResponse],
+) -> Result<Option<&'a ReviewResponse>, CliError> {
     if own.len() == 1 {
-        return Ok(own[0]);
+        return Ok(Some(own[0]));
     }
     let labels: Vec<String> = own.iter().map(|r| response_label(r)).collect();
-    ui.select("Which response?", "", &labels, 0)
-        .map(|i| own[i])
-        .map_err(cancelled)
+    match ui.select("Which response?", "", &labels, 0) {
+        Ok(i) => Ok(Some(own[i])),
+        Err(PromptError::Cancelled) => Ok(None),
+        Err(err) => Err(CliError::Prompt(err)),
+    }
 }
 
 fn cancelled(err: PromptError) -> CliError {
@@ -1047,9 +1067,11 @@ async fn edit_one(
         None => {
             let mut labels = vec![format!("Keep: {}", response.stance.label())];
             labels.extend(ResponseStance::ALL.iter().map(|s| s.label().to_owned()));
-            let i = ui
-                .select("Which stance?", "", &labels, 0)
-                .map_err(cancelled)?;
+            let i = match ui.select("Which stance?", "", &labels, 0) {
+                Ok(i) => i,
+                Err(PromptError::Cancelled) if !standalone => return Ok(None),
+                Err(err) => return Err(cancelled(err)),
+            };
             (i > 0).then(|| ResponseStance::ALL[i - 1])
         }
     };
@@ -1057,7 +1079,12 @@ async fn edit_one(
         Some(body) => Some(body),
         None => {
             let labels = vec!["Keep the reply".to_owned(), "Write a new reply".to_owned()];
-            if ui.select("The reply?", "", &labels, 0).map_err(cancelled)? == 1 {
+            let picked = match ui.select("The reply?", "", &labels, 0) {
+                Ok(i) => i,
+                Err(PromptError::Cancelled) if !standalone => return Ok(None),
+                Err(err) => return Err(cancelled(err)),
+            };
+            if picked == 1 {
                 write_body(ui, ctrl_c).await?
             } else {
                 None
@@ -1171,7 +1198,9 @@ pub async fn delete(
         review,
         response,
     };
-    let receipt = delete_one(hub, ui, change, revision, true, &mut ctrl_c).await?;
+    let Some(receipt) = delete_one(hub, ui, change, revision, true, &mut ctrl_c).await? else {
+        return Err(ReviewError::Interrupted.into());
+    };
     receipt.print(ui, false);
     Ok(Exit::Ok)
 }
@@ -1196,7 +1225,7 @@ async fn delete_one(
     revision: Option<ResponseRevision>,
     standalone: bool,
     ctrl_c: &mut CtrlC<'_>,
-) -> Result<Receipt, CliError> {
+) -> Result<Option<Receipt>, CliError> {
     let Change {
         scope,
         review,
@@ -1204,7 +1233,10 @@ async fn delete_one(
     } = change;
     show_response(ui, response);
     if !ctrl_c.before(ui.confirm(DELETE_QUESTION)).await? {
-        return Err(ReviewError::Interrupted.into());
+        if standalone {
+            return Err(ReviewError::Interrupted.into());
+        }
+        return Ok(None);
     }
     let Some(revision) = revision.or_else(|| response.revision.clone()) else {
         return Err(ReviewError::InputRequired {
@@ -1230,7 +1262,7 @@ async fn delete_one(
             ui.say(&line);
         }
     }
-    Ok(receipt)
+    Ok(Some(receipt))
 }
 
 pub struct DoneOptions {

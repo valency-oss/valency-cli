@@ -77,6 +77,25 @@ impl ResponseRevision {
         Ok(ResponseRevision(bare.to_owned()))
     }
 
+    /// A revision Hub sent in JSON or an `ETag` header: any non-empty strong opaque tag (visible
+    /// ASCII without `"`, `,` or `\`, not `*` or a weak tag), so newer Hub formats still pass
+    /// through without silently turning into `None`.
+    pub fn from_wire(raw: &str) -> Option<ResponseRevision> {
+        let raw = raw.trim();
+        if raw.starts_with("W/") || raw.starts_with("w/") {
+            return None;
+        }
+        let bare = raw
+            .strip_prefix('"')
+            .and_then(|r| r.strip_suffix('"'))
+            .unwrap_or(raw);
+        let safe = |b: u8| (0x21..=0x7e).contains(&b) && !matches!(b, b'"' | b',' | b'\\');
+        if bare.is_empty() || bare == "*" || !bare.bytes().all(safe) {
+            return None;
+        }
+        Some(ResponseRevision(bare.to_owned()))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -696,6 +715,18 @@ mod tests {
             &doubled,
         ] {
             assert!(ResponseRevision::parse(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            ResponseRevision::from_wire("\"v2-opaque-tag\"")
+                .unwrap()
+                .as_str(),
+            "v2-opaque-tag"
+        );
+        for bad_wire in ["", "\"\"", "*", "W/\"tag\"", "\"a\",\"b\"", "has space"] {
+            assert!(
+                ResponseRevision::from_wire(bad_wire).is_none(),
+                "{bad_wire:?}"
+            );
         }
     }
 

@@ -506,7 +506,7 @@ fn receipt_invalid(status: u16, why: &str) -> HubError {
 /// The body's revision, or else the `ETag` header's, for a response the caller may edit.
 fn with_etag(mut response: ReviewResponse, etag: Option<String>) -> ReviewResponse {
     if response.viewer_can_edit && response.revision.is_none() {
-        response.revision = etag.and_then(|tag| ResponseRevision::parse(&tag).ok());
+        response.revision = etag.and_then(|tag| ResponseRevision::from_wire(&tag));
     }
     response
 }
