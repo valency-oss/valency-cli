@@ -52,6 +52,28 @@ pub enum Call {
         view: ReviewReadView,
         request: Option<ReviewRequestId>,
     },
+    PostResponse {
+        scope: ReviewScope,
+        review: ReviewId,
+        new: NewResponse,
+    },
+    EditResponse {
+        scope: ReviewScope,
+        review: ReviewId,
+        response: ResponseId,
+        revision: ResponseRevision,
+        patch: ResponsePatch,
+    },
+    DeleteResponse {
+        scope: ReviewScope,
+        review: ReviewId,
+        response: ResponseId,
+        revision: ResponseRevision,
+    },
+    SetDone {
+        scope: ReviewScope,
+        change: CompletionChange,
+    },
 }
 
 type Queue<T, E = HubError> = VecDeque<Result<T, E>>;
@@ -92,6 +114,10 @@ routes! {
     work / work_replies: Work;
     upload / upload_replies: (), UploadError;
     reviews / reviews_replies: ReviewSnapshot;
+    post_response / post_response_replies: PostedResponse;
+    edit_response / edit_response_replies: ReviewResponse;
+    delete_response / delete_response_replies: ();
+    set_done / set_done_replies: Option<ResponsesDone>;
 }
 
 #[derive(Default)]
@@ -99,13 +125,13 @@ pub struct FakeHub {
     replies: RefCell<Replies>,
     calls: RefCell<Vec<Call>>,
     created: RefCell<Vec<Value>>,
-    /// How long a review read takes to answer once Hub has it.
+    /// How long a review read or write takes to answer once Hub has it.
     review_delay: Cell<Duration>,
 }
 
 impl FakeHub {
-    /// Review reads answer only after `delay`, as a slow Hub would; the call is recorded when
-    /// it is sent.
+    /// Review reads and writes answer only after `delay`, as a slow Hub would; the call is
+    /// recorded when it is sent.
     pub fn review_delay(self, delay: Duration) -> Self {
         self.review_delay.set(delay);
         self
@@ -268,6 +294,67 @@ impl HubApi for FakeHub {
             },
         })
     }
+
+    async fn post_review_response(
+        &self,
+        scope: ReviewScope,
+        review: ReviewId,
+        new: &NewResponse,
+    ) -> Result<PostedResponse, HubError> {
+        let call = Call::PostResponse {
+            scope,
+            review,
+            new: new.clone(),
+        };
+        self.slow(self.answer(call, |r| &mut r.post_response)).await
+    }
+
+    async fn edit_review_response(
+        &self,
+        scope: ReviewScope,
+        review: ReviewId,
+        response: ResponseId,
+        revision: &ResponseRevision,
+        patch: &ResponsePatch,
+    ) -> Result<ReviewResponse, HubError> {
+        let call = Call::EditResponse {
+            scope,
+            review,
+            response,
+            revision: revision.clone(),
+            patch: patch.clone(),
+        };
+        self.slow(self.answer(call, |r| &mut r.edit_response)).await
+    }
+
+    async fn delete_review_response(
+        &self,
+        scope: ReviewScope,
+        review: ReviewId,
+        response: ResponseId,
+        revision: &ResponseRevision,
+    ) -> Result<(), HubError> {
+        let call = Call::DeleteResponse {
+            scope,
+            review,
+            response,
+            revision: revision.clone(),
+        };
+        self.slow(self.answer(call, |r| &mut r.delete_response))
+            .await
+    }
+
+    async fn set_review_responses_done(
+        &self,
+        scope: ReviewScope,
+        change: &CompletionChange,
+    ) -> Result<Option<ResponsesDone>, HubError> {
+        let call = Call::SetDone {
+            scope,
+            change: change.clone(),
+        };
+        self.slow(self.answer(call, |r| &mut r.set_done)).await
+    }
 }
 
 /// The contract's review snapshot: one draft version, one ready review with one answered
@@ -284,6 +371,8 @@ pub const REVIEW: ReviewId = ReviewId(Uuid::from_u128(0x53097077_186c_4952_8902_
 pub const REQUEST: ReviewRequestId =
     ReviewRequestId(Uuid::from_u128(0x2f1e0d9c_8b7a_4654_9321_0fedcba98765));
 pub const EXAMPLE_WORK: WorkId = WorkId(Uuid::from_u128(0x0b6f3c2d_1e4f_4a5b_9c8d_7e6f5a4b3c2d));
+pub const RESPONSE: ResponseId =
+    ResponseId(Uuid::from_u128(0x8d7c6b5a_4f3e_4d2c_9b1a_0e9f8d7c6b5a));
 
 /// The contract's response: the author's own, editable, on `weakness-1`.
 pub fn review_response() -> ReviewResponse {
