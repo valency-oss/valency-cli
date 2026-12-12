@@ -1,6 +1,6 @@
 ---
 name: valency
-description: Valency Hub submission of the paper in this folder with the valency CLI. Use to submit a new paper, send a new version of one already on Hub, or only prepare its details (license, authors, AI use).
+description: Valency Hub submission of the paper in this folder with the valency CLI. Use to submit a new paper, send a new version of one already on Hub, or only prepare its details (license, authors, AI use). Also waits for Valency's review of the paper, reads it, and posts the researcher's responses.
 license: MIT
 metadata:
   cli_version: "{{CLI_VERSION}}"
@@ -145,6 +145,7 @@ When `submit` reports `finalized`, give the researcher `review_url` and what Hub
 `review_choice`: they open the link, choose **Preview how it reads**, then **Publish this
 version**. A PDF preview can take a few more minutes.
 Unattended, report that the draft is waiting for their approval, with `review_url`.
+For Valency's review (waiting, reading, responding, marking done), read `references/reviews.md`.
 
 - **`finalized_by` is `wizard`**: the submission was finished in Hub's web form before these
   answers were saved. Ask the researcher to check every answer on Hub before they publish.

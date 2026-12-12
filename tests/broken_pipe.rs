@@ -101,6 +101,71 @@ async fn stderr_closed_early_ends_quietly_with_141() {
     assert!(stdout.is_empty());
 }
 
+/// A review whose printout is far larger than a pipe's buffer.
+async fn hub_with_a_long_review() -> MockServer {
+    let contract: Value =
+        serde_json::from_str(include_str!("../contract/cli_v1.openapi.json")).unwrap();
+    let mut body = contract["components"]["schemas"]["ReviewSnapshotV1"]["examples"][0].clone();
+    let finding = body["items"][0]["findings"][0].clone();
+    body["items"][0]["findings"] = (0..5_000)
+        .map(|i| {
+            let mut f = finding.clone();
+            f["id"] = format!("weakness-{i}").into();
+            f
+        })
+        .collect();
+    let server = MockServer::start().await;
+    Mock::given(path(
+        "/api/cli/v1/work-versions/64cc46fe-4739-47ed-9918-38a08c649407/reviews",
+    ))
+    .respond_with(ResponseTemplate::new(200).set_body_json(body))
+    .mount(&server)
+    .await;
+    server
+}
+
+#[tokio::test]
+async fn reviews_show_to_a_closed_reader_ends_quietly_with_141() {
+    let server = hub_with_a_long_review().await;
+    let dir = TempDir::new().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_valency"))
+        .args([
+            "reviews",
+            "show",
+            "--full",
+            "--version",
+            "64cc46fe-4739-47ed-9918-38a08c649407",
+        ])
+        .current_dir(dir.path())
+        .env("HOME", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path())
+        .env("APPDATA", dir.path())
+        .env("VALENCY_HUB_URL", server.uri())
+        .env("VALENCY_TOKEN", "tok_good")
+        .env("VALENCY_NO_UPDATE_CHECK", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut first = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut first)
+        .unwrap();
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    let status = child.wait().unwrap();
+
+    assert_eq!(first, "Sparse Kernel Estimation · draft\n");
+    assert_eq!(status.code(), Some(CLOSED_EARLY), "stderr: {stderr}");
+    assert_eq!(stderr, "");
+}
+
 /// clap's own output is shorter than a pipe's buffer, so the reader closes before the CLI starts.
 fn with_closed(stream: &str, args: &[&str]) -> Option<i32> {
     let (reader, writer) = std::io::pipe().unwrap();

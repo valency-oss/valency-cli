@@ -2130,7 +2130,31 @@ mod tests {
                 source: io(),
             },
         ];
-        for err in errors {
+        use commands::reviews::ReviewError;
+        let reviews = [
+            ReviewError::TargetMissing,
+            ReviewError::PointerGone {
+                submission: crate::hub::SubmissionId(uuid::Uuid::nil()),
+                work: None,
+            },
+            ReviewError::ExactTargetRequired,
+            ReviewError::InputRequired("--x".into()),
+            ReviewError::InputInvalid("x".into()),
+            ReviewError::SelectionInvalid {
+                what: "x".into(),
+                visible: vec![],
+            },
+            ReviewError::Interrupted,
+            ReviewError::Uncertain {
+                err: HubError::Network("x".into()),
+                scope: crate::hub::ReviewScope::Version(crate::hub::WorkVersionId(
+                    uuid::Uuid::nil(),
+                )),
+                response: None,
+            },
+        ]
+        .map(CliError::Review);
+        for err in errors.into_iter().chain(reviews) {
             assert_ne!(err.next(), next::UNKNOWN, "{}", err.code());
         }
         let changed = CliError::Pack(PackError::ChangedWhilePacked { path: "x".into() }).json();
