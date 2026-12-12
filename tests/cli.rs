@@ -66,6 +66,10 @@ fn each_command_says_what_it_writes() {
         ),
         (&["skill"], "Writes nothing"),
         (&["skill", "install"], "Writes .agents/skills/valency"),
+        (
+            &["reviews", "status"],
+            "Writes nothing. Reads the target's reviews from Hub, with GETs only",
+        ),
     ] {
         let help = help(args);
         assert!(help.contains(writes), "{args:?}:\n{help}");
@@ -74,7 +78,12 @@ fn each_command_says_what_it_writes() {
 
 #[test]
 fn commands_that_reach_hub_say_what_exit_75_means() {
-    for args in [&["init"][..], &["submit"], &["status"]] {
+    for args in [
+        &["init"][..],
+        &["submit"],
+        &["status"],
+        &["reviews", "status"],
+    ] {
         let help = help(args);
         assert!(
             help.contains("Exit 75") && help.to_lowercase().contains("run the same command again"),
@@ -87,7 +96,12 @@ fn commands_that_reach_hub_say_what_exit_75_means() {
 fn yes_belongs_only_to_commands_that_can_replace_data() {
     assert!(help(&["init"]).contains("Replace an existing valency.toml"));
     assert!(help(&["submit"]).contains("Answer yes to submit's question"));
-    for args in [&["skill"][..], &["upgrade"], &["status"]] {
+    for args in [
+        &["skill"][..],
+        &["upgrade"],
+        &["status"],
+        &["reviews", "status"],
+    ] {
         assert!(!help(args).contains("--yes"), "{args:?}");
         valency().args(args).arg("--yes").assert().code(2);
     }

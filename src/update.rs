@@ -48,6 +48,7 @@ impl UpdateCheck {
                         | crate::cli::AuthorsCommand::Import { .. }
                 }
                 | Command::Upgrade
+                | Command::Reviews { .. }
                 | Command::Init {
                     answers: Some(_),
                     ..
