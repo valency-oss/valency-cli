@@ -285,6 +285,14 @@ pub const REQUEST: ReviewRequestId =
     ReviewRequestId(Uuid::from_u128(0x2f1e0d9c_8b7a_4654_9321_0fedcba98765));
 pub const EXAMPLE_WORK: WorkId = WorkId(Uuid::from_u128(0x0b6f3c2d_1e4f_4a5b_9c8d_7e6f5a4b3c2d));
 
+/// The contract's response: the author's own, editable, on `weakness-1`.
+pub fn review_response() -> ReviewResponse {
+    let w: super::wire::ReviewResponseV1 =
+        serde_json::from_value(super::tests::example("ReviewResponseV1"))
+            .expect("the example parses");
+    w.into()
+}
+
 pub fn api_error(status: u16, code: &str) -> HubError {
     api_error_body(
         status,

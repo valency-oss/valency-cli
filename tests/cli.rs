@@ -70,6 +70,10 @@ fn each_command_says_what_it_writes() {
             &["reviews", "status"],
             "Writes nothing. Reads the target's reviews from Hub, with GETs only",
         ),
+        (
+            &["reviews", "show"],
+            "Writes nothing. Reads the target's reviews from Hub, with GETs only",
+        ),
     ] {
         let help = help(args);
         assert!(help.contains(writes), "{args:?}:\n{help}");
@@ -83,6 +87,7 @@ fn commands_that_reach_hub_say_what_exit_75_means() {
         &["submit"],
         &["status"],
         &["reviews", "status"],
+        &["reviews", "show"],
     ] {
         let help = help(args);
         assert!(
@@ -101,6 +106,7 @@ fn yes_belongs_only_to_commands_that_can_replace_data() {
         &["upgrade"],
         &["status"],
         &["reviews", "status"],
+        &["reviews", "show"],
     ] {
         assert!(!help(args).contains("--yes"), "{args:?}");
         valency().args(args).arg("--yes").assert().code(2);

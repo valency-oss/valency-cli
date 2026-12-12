@@ -154,7 +154,129 @@ async fn status_prints_one_object_with_every_key() {
     assert_eq!(body["target"]["work_version_id"], VERSION);
     assert_eq!(
         text(&out.stderr),
-        "The review is ready.\nRead the findings on Hub, at review_url.\n"
+        "The review is ready.\nRun valency reviews show for this target to read the findings.\n"
+    );
+}
+
+#[tokio::test]
+async fn show_filters_and_expands_on_stdout_for_a_reader() {
+    let server = ready_hub().await;
+    let dir = TempDir::new().unwrap();
+
+    let compact = valency(&server, &dir, &["reviews", "show", "--version", VERSION])
+        .output()
+        .unwrap();
+    let needs = valency(
+        &server,
+        &dir,
+        &[
+            "reviews",
+            "show",
+            "--version",
+            VERSION,
+            "--needs-response",
+            "--json",
+        ],
+    )
+    .output()
+    .unwrap();
+    let one = valency(
+        &server,
+        &dir,
+        &[
+            "reviews",
+            "show",
+            "--version",
+            VERSION,
+            "--finding",
+            "change-1",
+        ],
+    )
+    .output()
+    .unwrap();
+
+    assert_eq!(compact.status.code(), Some(0));
+    let compact = text(&compact.stdout);
+    assert!(!compact.contains('\u{1b}'));
+    assert!(
+        compact
+            .contains("  weakness-1  [MAJOR]  WILL ADDRESS  The bound needs a variance assumption"),
+        "{compact}"
+    );
+    assert!(
+        compact.contains("question-1  NEEDS RESPONSE  What about a singular kernel?"),
+        "{compact}"
+    );
+    assert!(!compact.contains("Probability"), "{compact}");
+    let needs = one_object(&needs);
+    let ids: Vec<&str> = needs["items"][0]["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["question-1", "change-1"]);
+    assert_eq!(needs["counts"]["findings_total"], 3);
+    assert_eq!(
+        needs["filters"]["response_state"],
+        json!(["needs_response"])
+    );
+    let one = text(&one.stdout);
+    assert!(
+        one.contains("        - For every sequence.\n        + For bounded ones."),
+        "{one}"
+    );
+    assert!(!one.contains("weakness-1"), "{one}");
+}
+
+#[tokio::test]
+async fn an_unknown_filter_value_or_id_is_a_usage_error() {
+    let server = ready_hub().await;
+    let dir = TempDir::new().unwrap();
+    let bad_kind = valency(
+        &server,
+        &dir,
+        &["reviews", "show", "--version", VERSION, "--kind", "praise"],
+    )
+    .output()
+    .unwrap();
+    let both = valency(
+        &server,
+        &dir,
+        &[
+            "reviews",
+            "show",
+            "--version",
+            VERSION,
+            "--severity",
+            "major",
+            "--min-severity",
+            "minor",
+        ],
+    )
+    .output()
+    .unwrap();
+    let unknown = valency(
+        &server,
+        &dir,
+        &[
+            "reviews",
+            "show",
+            "--version",
+            VERSION,
+            "--review",
+            SUBMISSION,
+            "--json",
+        ],
+    )
+    .output()
+    .unwrap();
+    assert_eq!(bad_kind.status.code(), Some(2));
+    assert_eq!(both.status.code(), Some(2));
+    assert_eq!(unknown.status.code(), Some(2));
+    assert_eq!(
+        one_object(&unknown)["error"]["code"],
+        "review_selection_invalid"
     );
 }
 
@@ -249,7 +371,7 @@ async fn a_rate_limited_read_exits_75_with_hubs_wait() {
     let out = valency(
         &server,
         &dir,
-        &["reviews", "status", "--version", VERSION, "--json"],
+        &["reviews", "show", "--version", VERSION, "--json"],
     )
     .output()
     .unwrap();
@@ -272,13 +394,16 @@ async fn a_review_that_wont_arrive_exits_1_when_waiting() {
     let mut failed = running();
     failed["request"]["status"] = "failed".into();
     failed["request"]["failure_kind"] = "budget".into();
-    reads(&server, "status", failed).await;
+    reads(&server, "status", failed.clone()).await;
+    let mut full = failed;
+    full["items"] = json!([]);
+    reads(&server, "full", full).await;
     let dir = TempDir::new().unwrap();
     for (args, code) in [
         (
             &[
                 "reviews",
-                "status",
+                "show",
                 "--version",
                 VERSION,
                 "--json",

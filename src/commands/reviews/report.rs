@@ -3,8 +3,12 @@
 
 use serde_json::{Map, Value, json};
 
+use super::filter::{FindingFilter, View};
 use super::lifecycle::{Observation, ReviewState, StopReason};
-use crate::hub::{ResponsesDone, ReviewPreparation, ReviewRequest, ReviewSnapshot, ReviewTarget};
+use crate::hub::{
+    Evidence, Finding, Opinion, Referee, ResponsesDone, Review, ReviewPreparation, ReviewRequest,
+    ReviewResponse, ReviewSnapshot, ReviewTarget,
+};
 use crate::next::Who;
 
 /// A next step whose text can name this target.
@@ -73,8 +77,98 @@ pub fn responses_done(done: Option<&ResponsesDone>) -> Value {
     })
 }
 
-/// The one object `reviews status` prints: every key, always.
-pub fn snapshot_json(seen: &Observation, message: &str, hint: &Hint) -> Value {
+pub fn response(response: &ReviewResponse) -> Value {
+    json!({
+        "id": response.id.to_string(),
+        "finding_id": response.finding_id,
+        "status": response.stance.key(),
+        "body": response.body,
+        "author_name": response.author_name,
+        "created_at": response.created_at,
+        "updated_at": response.updated_at,
+        "viewer_can_edit": response.viewer_can_edit,
+        "revision": response.revision.as_ref().map(|r| r.as_str()),
+    })
+}
+
+fn evidence(e: &Evidence) -> Value {
+    json!({
+        "quote": e.quote, "text_anchor": e.text_anchor, "section": e.section, "page": e.page,
+        "label": e.label, "figure": e.figure, "table": e.table, "equation": e.equation,
+    })
+}
+
+fn finding(finding: &Finding, state: &str) -> Value {
+    json!({
+        "id": finding.id.as_str(),
+        "kind": finding.kind.key(),
+        "title": finding.title,
+        "text": finding.text,
+        "severity": finding.severity.as_ref().map(|s| s.key()),
+        "tags": finding.tags,
+        "probability": finding.probability,
+        "evidence": finding.evidence.iter().map(evidence).collect::<Vec<_>>(),
+        "addresses": finding.addresses,
+        "suggested_edits": finding.suggested_edits.iter()
+            .map(|e| json!({ "original": e.original, "replacement": e.replacement }))
+            .collect::<Vec<_>>(),
+        "answerable": finding.answerable,
+        "response_state": state,
+        "responses": finding.responses.iter().map(response).collect::<Vec<_>>(),
+    })
+}
+
+fn referee(r: &Referee) -> Value {
+    json!({
+        "referee_type": r.referee_type, "system": r.system, "system_version": r.system_version,
+        "materials": r.materials, "retrieval_used": r.retrieval_used,
+    })
+}
+
+fn opinion(o: &Opinion) -> Value {
+    json!({
+        "opinion_summary": o.opinion_summary, "stance": o.stance,
+        "recommendation": o.recommendation, "revision_requirement": o.revision_requirement,
+        "rationale": o.rationale,
+    })
+}
+
+fn item(review: &Review, findings: Vec<Value>, unmatched: &[ReviewResponse]) -> Value {
+    json!({
+        "id": review.id.to_string(),
+        "received_at": review.received_at,
+        "referees": review.referees.iter().map(referee).collect::<Vec<_>>(),
+        "work_summary": review.work_summary,
+        "work_summary_claims": review.work_summary_claims,
+        "author": review.opinion.as_ref().map(opinion),
+        "findings": findings,
+        "unmatched_responses": unmatched.iter().map(response).collect::<Vec<_>>(),
+        "accepts_responses": review.accepts_responses,
+        "viewer_can_respond": review.viewer_can_respond,
+    })
+}
+
+pub fn items(view: &View<'_>) -> Value {
+    view.reviews
+        .iter()
+        .map(|r| {
+            let findings = r
+                .findings
+                .iter()
+                .map(|f| finding(f.finding, f.state.key()))
+                .collect();
+            item(r.review, findings, r.unmatched)
+        })
+        .collect()
+}
+
+/// The one object `reviews status` and `reviews show` print: every key, always.
+pub fn snapshot_json(
+    seen: &Observation,
+    shown: Option<(&View<'_>, &FindingFilter)>,
+    message: &str,
+    hint: &Hint,
+) -> Value {
     let snapshot = seen.snapshot.as_ref();
     let status = match (seen.stop, seen.state()) {
         (Some(_), _) => "incomplete",
@@ -127,9 +221,13 @@ pub fn snapshot_json(seen: &Observation, message: &str, hint: &Hint) -> Value {
         "responses_pending".into(),
         json!(snapshot.is_some_and(|s| s.responses_pending)),
     );
-    out.insert("items".into(), Value::Null);
-    out.insert("counts".into(), Value::Null);
-    out.insert("filters".into(), Value::Null);
+    let (items, counts, filters) = match shown {
+        Some((view, filter)) => (items(view), view.counts.json(), filter.json()),
+        None => (Value::Null, Value::Null, Value::Null),
+    };
+    out.insert("items".into(), items);
+    out.insert("counts".into(), counts);
+    out.insert("filters".into(), filters);
     out.insert(
         "stop".into(),
         seen.stop.map_or(Value::Null, |stop| {

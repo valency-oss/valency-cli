@@ -356,6 +356,15 @@ pub struct Finding {
     pub responses: Vec<ReviewResponse>,
 }
 
+impl Finding {
+    /// The newest response by creation, ties broken by id; an edit doesn't move a response.
+    pub fn latest_response(&self) -> Option<&ReviewResponse> {
+        self.responses
+            .iter()
+            .max_by(|a, b| (a.created_at, a.id).cmp(&(b.created_at, b.id)))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum FindingKind {
     Strength,
@@ -364,6 +373,19 @@ pub enum FindingKind {
     Change,
     Comment,
     Unknown,
+}
+
+impl FindingKind {
+    pub fn key(self) -> &'static str {
+        match self {
+            FindingKind::Strength => "strength",
+            FindingKind::Weakness => "weakness",
+            FindingKind::Question => "question",
+            FindingKind::Change => "change",
+            FindingKind::Comment => "comment",
+            FindingKind::Unknown => "unknown",
+        }
+    }
 }
 
 /// A reviewer's severity. Hub passes a value it doesn't know through, and so does this.
@@ -386,6 +408,29 @@ impl Severity {
             "trivial" => Severity::Trivial,
             "info" => Severity::Info,
             other => Severity::Other(other.to_owned()),
+        }
+    }
+
+    pub fn key(&self) -> &str {
+        match self {
+            Severity::Critical => "critical",
+            Severity::Major => "major",
+            Severity::Minor => "minor",
+            Severity::Trivial => "trivial",
+            Severity::Info => "info",
+            Severity::Other(raw) => raw,
+        }
+    }
+
+    /// 4 for critical down to 0 for info; None for a value this CLI doesn't know.
+    pub fn rank(&self) -> Option<u8> {
+        match self {
+            Severity::Critical => Some(4),
+            Severity::Major => Some(3),
+            Severity::Minor => Some(2),
+            Severity::Trivial => Some(1),
+            Severity::Info => Some(0),
+            Severity::Other(_) => None,
         }
     }
 }
@@ -417,11 +462,48 @@ pub enum ResponseStance {
     Disputed,
 }
 
+impl ResponseStance {
+    pub fn key(self) -> &'static str {
+        match self {
+            ResponseStance::Addressed => "addressed",
+            ResponseStance::WillAddress => "will_address",
+            ResponseStance::Clarified => "clarified",
+            ResponseStance::Disputed => "disputed",
+        }
+    }
+
+    /// As Hub's web page names it.
+    pub fn label(self) -> &'static str {
+        match self {
+            ResponseStance::Addressed => "Addressed",
+            ResponseStance::WillAddress => "Will address",
+            ResponseStance::Clarified => "Clarified",
+            ResponseStance::Disputed => "Disputed",
+        }
+    }
+}
+
 /// A stance as Hub reports it, which may be one newer than this CLI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplyStance {
     Known(ResponseStance),
     Unknown,
+}
+
+impl ReplyStance {
+    pub fn key(self) -> &'static str {
+        match self {
+            ReplyStance::Known(s) => s.key(),
+            ReplyStance::Unknown => "unknown",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ReplyStance::Known(s) => s.label(),
+            ReplyStance::Unknown => "Responded",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -485,5 +567,39 @@ mod tests {
         for bad in ["", "W/../x", "W_a?b", "W a", "W_%2F"] {
             assert!(WorkKey::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_latest_response_is_by_creation_not_edit() {
+        let response = |n: u128, created: &str, updated: Option<&str>| ReviewResponse {
+            id: ResponseId(Uuid::from_u128(n)),
+            finding_id: "w".into(),
+            stance: ReplyStance::Known(ResponseStance::Addressed),
+            body: "b".into(),
+            author_name: None,
+            created_at: created.parse().unwrap(),
+            updated_at: updated.map(|u| u.parse().unwrap()),
+            viewer_can_edit: false,
+            revision: None,
+        };
+        let finding = Finding {
+            id: FindingId::parse("w").unwrap(),
+            kind: FindingKind::Weakness,
+            title: None,
+            text: "t".into(),
+            severity: None,
+            tags: vec![],
+            probability: None,
+            evidence: vec![],
+            addresses: vec![],
+            suggested_edits: vec![],
+            answerable: true,
+            responses: vec![
+                response(2, "2026-12-12T10:00:00Z", None),
+                response(1, "2026-12-12T09:00:00Z", Some("2026-12-12T11:00:00Z")),
+                response(3, "2026-12-12T10:00:00Z", None),
+            ],
+        };
+        assert_eq!(finding.latest_response().unwrap().id.0, Uuid::from_u128(3));
     }
 }
