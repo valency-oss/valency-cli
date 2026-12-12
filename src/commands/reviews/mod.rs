@@ -1,10 +1,9 @@
-//! `valency reviews`: wait for a target's review, and read and filter it.
-
 mod error;
 mod filter;
 mod lifecycle;
 mod render;
 mod report;
+mod respond;
 #[cfg(test)]
 mod tests;
 
@@ -13,8 +12,13 @@ use std::path::Path;
 use uuid::Uuid;
 
 pub use error::ReviewError;
+#[cfg(test)]
+pub use error::{UncertainCause, Write};
 pub use filter::{FilterFlags, KindFlag, Level, SeverityFlag, StateFlag};
 pub use lifecycle::{Wait, jitter};
+pub use respond::{
+    BodySource, ChangeOptions, DoneOptions, RespondOptions, delete, done, edit, respond,
+};
 
 use crate::cli::CliError;
 use crate::exit::Exit;
@@ -77,6 +81,10 @@ impl TargetFlags {
             }),
             (None, None) => Err(ReviewError::TargetMissing.into()),
         }
+    }
+
+    pub fn is_exact(&self) -> bool {
+        self.version.is_some() || self.submission.is_some()
     }
 }
 

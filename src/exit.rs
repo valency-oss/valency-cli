@@ -4,7 +4,7 @@ use crate::cli::CliError;
 use crate::commands::submit::Outcome;
 use crate::hub::HubError;
 
-/// The process exit code. Only `Incomplete` means "run the same command again"; every other
+/// The process exit code. Only `Incomplete` can mean "run the same command again"; every other
 /// failure exits `Error` and names its reason in the error code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -15,7 +15,9 @@ pub enum Exit {
     Error = 1,
     /// Bad flags, or no terminal and no `--answers`.
     Usage = 2,
-    /// EX_TEMPFAIL: stopped before the submission was finalized, or to update valency first.
+    /// EX_TEMPFAIL: the command stopped before it finished, or can't tell whether its write
+    /// landed. Rerun it unchanged only when the error's `retry` is true; when `retry` is false, as
+    /// on `review_write_uncertain`, follow `next` instead.
     Incomplete = 75,
 }
 

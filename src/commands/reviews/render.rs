@@ -187,7 +187,8 @@ pub fn header(page: &Page, snapshot: &ReviewSnapshot, message: &str) -> Vec<Stri
                 when(done.done_at)
             )),
             Some(_) => out.push(
-                "A newer review needs acknowledgment: read and acknowledge it on Hub.".into(),
+                "A newer review needs acknowledgment: read it, then run valency reviews done."
+                    .into(),
             ),
             None if snapshot.responses_pending => {
                 out.push("Responses still need acknowledgment before Publish/DOI.".into())

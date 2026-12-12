@@ -48,6 +48,13 @@ impl fmt::Display for FindingId {
 pub struct ResponseRevision(String);
 
 impl ResponseRevision {
+    /// A revision typed after `--if-revision`, held to the same rule as one Hub sent.
+    pub fn parse(raw: &str) -> Result<ResponseRevision, String> {
+        ResponseRevision::from_wire(raw).ok_or_else(|| {
+            format!("{raw:?} isn't a response revision: give the revision --json shows")
+        })
+    }
+
     pub fn from_wire(raw: &str) -> Option<ResponseRevision> {
         let raw = raw.trim();
         let raw = raw.strip_prefix("W/").unwrap_or(raw);
@@ -65,11 +72,42 @@ impl ResponseRevision {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    pub fn if_match(&self) -> String {
+        format!("\"{}\"", self.0)
+    }
 }
 
 impl fmt::Display for ResponseRevision {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+pub const MAX_BODY_CHARS: usize = 10_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResponseBody(String);
+
+impl ResponseBody {
+    pub fn parse(text: &str) -> Result<ResponseBody, String> {
+        if text.trim().is_empty() {
+            return Err("the reply is empty".into());
+        }
+        if text.contains('\0') {
+            return Err("the reply holds a NUL character, which Hub doesn't take".into());
+        }
+        let chars = text.chars().count();
+        if chars > MAX_BODY_CHARS {
+            return Err(format!(
+                "the reply is {chars} characters, over Hub's limit of {MAX_BODY_CHARS}"
+            ));
+        }
+        Ok(ResponseBody(text.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
@@ -107,6 +145,21 @@ impl fmt::Display for WorkKey {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewScope {
+    Version(WorkVersionId),
+    Submission(SubmissionId),
+}
+
+impl ReviewScope {
+    pub(super) fn path(self) -> String {
+        match self {
+            ReviewScope::Version(v) => format!("work-versions/{v}"),
+            ReviewScope::Submission(s) => format!("submissions/{s}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewReadView {
     Full,
     Status,
@@ -129,6 +182,15 @@ pub enum ReviewTarget {
         version: WorkVersionId,
         number: Option<i64>,
     },
+}
+
+impl ReviewTarget {
+    pub fn scope(self) -> ReviewScope {
+        match self {
+            ReviewTarget::Upload(s) => ReviewScope::Submission(s),
+            ReviewTarget::Version { version, .. } => ReviewScope::Version(version),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -420,7 +482,8 @@ pub struct SuggestedEdit {
     pub replacement: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, clap::ValueEnum)]
+#[value(rename_all = "snake_case")]
 pub enum ResponseStance {
     Addressed,
     WillAddress,
@@ -490,20 +553,94 @@ pub struct ResponsesDone {
     pub covers_latest: bool,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewResponse {
+    pub id: ResponseId,
+    pub finding: FindingId,
+    pub stance: ResponseStance,
+    pub body: ResponseBody,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResponsePatch {
+    stance: Option<ResponseStance>,
+    body: Option<ResponseBody>,
+}
+
+impl ResponsePatch {
+    pub fn new(stance: Option<ResponseStance>, body: Option<ResponseBody>) -> Option<Self> {
+        (stance.is_some() || body.is_some()).then_some(ResponsePatch { stance, body })
+    }
+
+    pub fn stance(&self) -> Option<ResponseStance> {
+        self.stance
+    }
+
+    pub fn body(&self) -> Option<&ResponseBody> {
+        self.body.as_ref()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompletionChange {
+    Acknowledge(SeenReviews),
+    Clear,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeenReviews(Vec<ReviewId>);
+
+impl SeenReviews {
+    pub fn new(ids: impl IntoIterator<Item = ReviewId>) -> Option<SeenReviews> {
+        let mut seen = Vec::new();
+        for id in ids {
+            if !seen.contains(&id) {
+                seen.push(id);
+            }
+        }
+        (!seen.is_empty()).then_some(SeenReviews(seen))
+    }
+
+    pub fn ids(&self) -> &[ReviewId] {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PostedResponse {
+    pub response: ReviewResponse,
+    pub created: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_wire_revision_is_one_opaque_tag() {
-        for wire in ["\"v2-opaque-tag\"", "W/\"v2-opaque-tag\""] {
+    fn a_revision_is_one_opaque_tag_bare_quoted_or_weak() {
+        const REV: &str = "-8v1nYbKXJ9m3FQx2c0wT7dLr5uHeZ4aPjS6gNoBi1k";
+        for given in [
+            REV.to_owned(),
+            format!(" \"{REV}\" "),
+            format!("W/\"{REV}\""),
+        ] {
+            assert_eq!(ResponseRevision::parse(&given).unwrap().as_str(), REV);
+            assert_eq!(ResponseRevision::from_wire(&given).unwrap().as_str(), REV);
+        }
+        assert_eq!(
+            ResponseRevision::parse(REV).unwrap().if_match(),
+            format!("\"{REV}\"")
+        );
+        for opaque in ["v2-opaque-tag", "\"v2-opaque-tag\"", "W/\"v2-opaque-tag\""] {
             assert_eq!(
-                ResponseRevision::from_wire(wire).unwrap().as_str(),
+                ResponseRevision::parse(opaque).unwrap().as_str(),
                 "v2-opaque-tag",
-                "{wire:?}"
+                "{opaque:?}"
             );
         }
-        for bad_wire in [
+        let list = format!("\"{REV}\",\"{REV}\"");
+        let doubled = format!("\"\"{REV}\"\"");
+        for bad in [
             "",
             "\"\"",
             "*",
@@ -513,17 +650,29 @@ mod tests {
             "\"a\",\"b\"",
             "has space",
             "\"tab\there\"",
+            "back\\slash",
+            &list,
+            &doubled,
         ] {
-            assert!(
-                ResponseRevision::from_wire(bad_wire).is_none(),
-                "{bad_wire:?}"
-            );
+            assert!(ResponseRevision::parse(bad).is_err(), "{bad:?}");
+            assert!(ResponseRevision::from_wire(bad).is_none(), "{bad:?}");
         }
     }
 
     #[test]
-    fn a_nul_character_is_refused_in_a_finding_id() {
+    fn a_nul_character_is_refused_in_a_finding_id_and_a_body_without_echoing_it() {
         assert!(FindingId::parse("weakness\0-1").is_err());
+        let err = ResponseBody::parse("private words\0more").unwrap_err();
+        assert!(!err.contains("private"), "{err}");
+    }
+
+    #[test]
+    fn a_body_is_one_to_ten_thousand_characters_of_text() {
+        assert!(ResponseBody::parse("  \n\t").is_err());
+        assert!(ResponseBody::parse("ok").is_ok());
+        assert!(ResponseBody::parse(&"é".repeat(MAX_BODY_CHARS)).is_ok());
+        let long = ResponseBody::parse(&"a".repeat(MAX_BODY_CHARS + 1)).unwrap_err();
+        assert!(long.contains("10001 characters"), "{long}");
     }
 
     #[test]
@@ -538,6 +687,14 @@ mod tests {
         for bad in ["", "W/../x", "W_a?b", "W a", "W_%2F"] {
             assert!(WorkKey::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn seen_reviews_are_at_least_one_each_once() {
+        let a = ReviewId(Uuid::from_u128(1));
+        assert_eq!(SeenReviews::new([]), None);
+        assert_eq!(SeenReviews::new([a, a]).unwrap().ids(), [a]);
+        assert_eq!(ResponsePatch::new(None, None), None);
     }
 
     #[test]
