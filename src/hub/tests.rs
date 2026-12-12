@@ -30,19 +30,20 @@ fn parsers() -> BTreeMap<String, Parse> {
         AffiliationV1,
         AiContributorsV1,
         AllowedAnswerV1,
-        AncillaryItemV1,
         AncillaryItemsV1,
+        AncillaryItemV1,
         AnswersV1,
         AuthorAttestationV1,
         CheckV1,
         ComponentV1,
-        CreateSubmissionV1,
         CreatedV1,
+        CreateSubmissionV1,
         CreditRoleV1,
         DomainV1,
         DraftAuthorV1,
         DraftRequestV1,
         DraftV1,
+        EditReviewResponseV1,
         ErrorBodyV1,
         ErrorV1,
         FailureV1,
@@ -52,18 +53,20 @@ fn parsers() -> BTreeMap<String, Parse> {
         FieldsWithoutPrimaryV1,
         FileV1,
         FinalizeV1,
-        IntegrityAnswerV1,
         IntegrityAnsweredV1,
+        IntegrityAnswerV1,
         IntegrityMatchV1,
         LicenseV1,
         MachineContributorV1,
         MachineTemplateV1,
         ManifestEntryV1,
+        MarkReviewResponsesV1,
         MatchedSubmissionV1,
         MatchedWorkV1,
         MetadataPatchV1,
         MetadataReadV1,
         MetadataV1,
+        NewReviewResponseV1,
         NoAiV1,
         NoAncillaryV1,
         OrganizationAttestationV1,
@@ -75,6 +78,19 @@ fn parsers() -> BTreeMap<String, Parse> {
         RelatedV1,
         ReviewChoiceSavedV1,
         ReviewChoiceV1,
+        ReviewEvidenceV1,
+        ReviewFindingV1,
+        ReviewItemV1,
+        ReviewOpinionV1,
+        ReviewPreparationV1,
+        ReviewRefereeV1,
+        ReviewRequestV1,
+        ReviewResponsesDoneResultV1,
+        ReviewResponsesDoneV1,
+        ReviewResponseV1,
+        ReviewSnapshotV1,
+        ReviewSuggestedEditV1,
+        ReviewTargetV1,
         SubmissionStatusV1,
         TexHeadV1,
         TopicV1,
@@ -149,7 +165,7 @@ fn a_value_hub_adds_to_a_response_enum_still_parses() {
     assert!(!open.is_empty(), "no response carries an enum");
 
     let mut varied = BTreeSet::new();
-    for (name, example) in with_examples(&doc) {
+    for (name, example) in with_examples(&doc).into_iter().chain(failed_request()) {
         if !reachable.contains(&name) {
             continue;
         }
@@ -168,6 +184,15 @@ fn a_value_hub_adds_to_a_response_enum_still_parses() {
         varied, open,
         "every open enum needs an example that carries it"
     );
+}
+
+/// The contract's request example is a finished one, so `failure_kind` is varied on a failed
+/// request made from it.
+fn failed_request() -> Option<(String, Value)> {
+    let mut request = example("ReviewRequestV1");
+    request["status"] = "failed".into();
+    request["failure_kind"] = "budget".into();
+    Some(("ReviewRequestV1".into(), request))
 }
 
 fn reachable_from_responses(doc: &Value) -> BTreeSet<String> {

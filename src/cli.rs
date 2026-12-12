@@ -13,7 +13,7 @@ use crate::commands;
 use crate::commands::init::{AnswersError, AnswersSource};
 use crate::exit::Exit;
 use crate::hub::error::{ApiError, DuplicateMatch, MatchRelationship, NoticeStatus, coded};
-use crate::hub::{Hub, HubError, UploadError, WorkId};
+use crate::hub::{Hub, HubError, UploadError, WorkId, WorkKey};
 use crate::next::{self, Next};
 use crate::output::{errln, outln};
 use crate::paper::{Choice, PaperError};
@@ -198,6 +198,43 @@ fn status_help() -> String {
 
 const SKILL_HELP: &str = "Writes nothing. Sends nothing to Hub.";
 
+const REVIEWS_HELP: &str = "\
+Reads Valency's review of a paper on Hub: status says where the review stands.
+
+The target is valency.toml's [hub] table in this folder or DIR: its open upload, or else its
+paper. --work WORK_KEY reads a paper by its UUID or Hub identifier (W_7h3pd2qa, or W_7h3pd2qa_v2
+for version 2), --version WORK_VERSION_ID one exact version, and --submission SUBMISSION_ID an
+upload, followed into the version it became once finalized. Each JSON result's target names the
+exact version; pass it as --version to keep reading the same one.";
+
+const REVIEWS_EXIT_75: &str = "\
+Exit 75: stopped before the answer was settled, at the --wait limit, on Ctrl-C, or because Hub
+is rate limiting requests or unavailable. Run the same command again. Once --json's
+target.work_version_id names a version, use it as --version to keep reading that one, and add
+--request with request.id when it names one; until then, keep the same target flags, or
+--submission for an upload.";
+
+fn reviews_status_help() -> String {
+    format!(
+        "Writes nothing. Reads the target's reviews from Hub, with GETs only: where its Valency review \
+         request stands, and each visible review's id. Without --wait it reads once and exits 0 \
+         whatever the state. With --wait DURATION it keeps checking, every 5 seconds for the first 5 \
+         minutes and every 30 seconds after, and exits 0 once the review is ready, or 1 when it \
+         won't be: not_requested, failed, cancelled, unavailable or unknown. --wait 0 checks once. \
+         The review usually takes a few minutes; 20m is a good wait. --request REQUEST_ID tracks \
+         that request, as submit's review_request_id or --json's request.id names it.\n\n\
+         With --json, prints one object: status (not_requested, awaiting_upload, awaiting_parse, \
+         awaiting_request, requested, sent, running, delivering, ready, failed, cancelled, \
+         unavailable, unknown, or incomplete when it stopped short), message, target, title, \
+         review_url, author_team, pre_request, request, review_ids, responses_done, \
+         responses_pending, items (null here), counts, filters, stop, next, retry and who. \
+         stop is {{\"reason\", \"last_status\", \"retry_after_seconds\"}} when status is \
+         incomplete; reason is wait_expired, interrupted, rate_limited or hub_unavailable.\n\n\
+         Exit 2: no target to read (review_target_missing), or DIR isn't a folder (dir_invalid).\n\
+         {REVIEWS_EXIT_75}"
+    )
+}
+
 const SKILL_INSTALL_HELP: &str = "\
 Writes .agents/skills/valency and .claude/skills/valency in this folder, or in your home folder
 with --global. Sends nothing to Hub.";
@@ -362,6 +399,75 @@ pub enum Command {
     /// Update valency to the latest release, with the installer that installed it
     #[command(after_help = UPGRADE_HELP)]
     Upgrade,
+
+    /// Wait for Valency's review, or say where it stands
+    #[command(after_help = REVIEWS_HELP)]
+    Reviews {
+        #[command(subcommand)]
+        command: ReviewsCommand,
+    },
+}
+
+fn work_key(raw: &str) -> Result<WorkKey, String> {
+    WorkKey::parse(raw)
+}
+
+/// Which target's reviews: with none of these, valency.toml's `[hub]` table.
+#[derive(Debug, Clone, clap::Args)]
+pub struct TargetArgs {
+    /// The paper with this UUID or Hub identifier, such as W_7h3pd2qa (its newest draft you can
+    /// see) or W_7h3pd2qa_v2 (version 2)
+    #[arg(long, value_name = "WORK_KEY", value_parser = work_key, conflicts_with_all = ["version", "submission"])]
+    pub work: Option<WorkKey>,
+
+    /// This exact version, as --json's target.work_version_id names it
+    #[arg(long, value_name = "WORK_VERSION_ID", conflicts_with = "submission")]
+    pub version: Option<Uuid>,
+
+    /// This upload, followed into the version it became once finalized
+    #[arg(long, value_name = "SUBMISSION_ID")]
+    pub submission: Option<Uuid>,
+}
+
+impl From<TargetArgs> for commands::reviews::TargetFlags {
+    fn from(args: TargetArgs) -> Self {
+        commands::reviews::TargetFlags {
+            work: args.work,
+            version: args.version,
+            submission: args.submission,
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ReviewsCommand {
+    /// Say where the target's Valency review stands, or wait until it is ready
+    #[command(after_help = reviews_status_help())]
+    Status {
+        #[command(flatten)]
+        target: TargetArgs,
+
+        /// Track this review request, as submit's review_request_id or --json's request.id names it
+        #[arg(long, value_name = "REQUEST_ID")]
+        request: Option<Uuid>,
+
+        /// Keep checking until the review is ready, for up to this long, such as 20m; exit 75 if it
+        /// isn't ready by then
+        #[arg(long, value_name = "DURATION", value_parser = crate::duration::parse)]
+        wait: Option<Duration>,
+
+        /// The paper's folder; defaults to this one. Runs as if started in DIR
+        #[arg(value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
+}
+
+impl ReviewsCommand {
+    fn dir(&self) -> Option<&Path> {
+        match self {
+            Self::Status { dir, .. } => dir.as_deref(),
+        }
+    }
 }
 
 impl Command {
@@ -371,6 +477,7 @@ impl Command {
             | Command::Submit { dir, .. }
             | Command::Status { dir, .. } => dir.as_deref(),
             Command::Authors { command } => command.dir(),
+            Command::Reviews { command } => command.dir(),
             Command::Skill { .. } | Command::Upgrade => None,
         }
     }
@@ -631,6 +738,13 @@ pub enum CliError {
     MainFileUnsupported {
         tex: String,
     },
+    Review(commands::reviews::ReviewError),
+}
+
+impl From<commands::reviews::ReviewError> for CliError {
+    fn from(err: commands::reviews::ReviewError) -> Self {
+        CliError::Review(err)
+    }
 }
 
 impl From<PromptError> for CliError {
@@ -702,6 +816,7 @@ impl CliError {
             CliError::Paper(_) => "paper_file_invalid",
             CliError::ArchiveEmpty { .. } => "archive_empty",
             CliError::MainFileUnsupported { .. } => "main_file_unsupported",
+            CliError::Review(err) => err.code(),
         }
     }
 
@@ -724,6 +839,7 @@ impl CliError {
                 crate::paper::By::ValencyToml => next::PAPER_TOML,
                 crate::paper::By::Answers => next::PAPER_ANSWERS,
             },
+            CliError::Review(err) => err.next(),
             _ => next::for_code(self.code(), None),
         }
     }
@@ -772,6 +888,14 @@ impl CliError {
                 return serde_json::json!({ "error": error });
             }
             CliError::ConfirmationNeeded(question) => question.clone(),
+            CliError::Review(err) => {
+                let mut error = serde_json::Map::new();
+                error.insert("code".into(), self.code().into());
+                error.insert("message".into(), self.to_string().into());
+                err.extra(&mut error);
+                self.next().add_to(&mut error);
+                return serde_json::json!({ "error": error });
+            }
             _ => self.to_string(),
         };
         let mut error = serde_json::Map::new();
@@ -934,6 +1058,7 @@ impl fmt::Display for CliError {
                 "This Hub can't take {tex} as the LaTeX main file (main_file_unsupported), so \
                  nothing was sent. It would pick the main file itself."
             ),
+            CliError::Review(err) => err.fmt(f),
         }
     }
 }
@@ -1097,6 +1222,10 @@ async fn command(mut cli: Cli) -> Exit {
         }
         Command::Upgrade => commands::upgrade::upgrade(cli.json).await,
         Command::Authors { command } => commands::author_tools::run(command, cli.json).await,
+        Command::Reviews { command } => match reviews(command, cli.json).await {
+            Ok(exit) => return exit,
+            Err(err) => Err(err),
+        },
         Command::Status { work, dir } => {
             let work = work.map(WorkId);
             let status = commands::submit::status::status(
@@ -1116,6 +1245,40 @@ async fn command(mut cli: Cli) -> Exit {
     match result {
         Ok(()) => Exit::Ok,
         Err(err) => report(&err, cli.json, yes).await,
+    }
+}
+
+/// Ctrl-C, for the commands that stop on it and say so.
+async fn ctrl_c() {
+    if tokio::signal::ctrl_c().await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+async fn reviews(command: ReviewsCommand, json: bool) -> Result<Exit, CliError> {
+    use commands::reviews::{ReadOptions, Wait, jitter};
+    let hub = Hub::from_env()?;
+    let ui = Terminal::new(false);
+    let root = Path::new(".");
+    let wait = |wait| Wait {
+        wait,
+        jitter: Box::new(jitter),
+    };
+    match command {
+        ReviewsCommand::Status {
+            target,
+            request,
+            wait: duration,
+            ..
+        } => {
+            let options = ReadOptions {
+                target: target.into(),
+                request,
+                wait: wait(duration),
+                json,
+            };
+            commands::reviews::read(&hub, &ui, root, options, ctrl_c()).await
+        }
     }
 }
 
@@ -1462,10 +1625,7 @@ mod tests {
             CliError::Hub(HubError::Network("x".into())),
             CliError::Hub(HubError::Untrusted("x".into())),
             CliError::Hub(HubError::RateLimited { retry_after: None }),
-            CliError::Hub(HubError::Unexpected {
-                status: 200,
-                detail: "x".into(),
-            }),
+            CliError::Hub(HubError::unexpected(200, "x")),
             CliError::Hub(HubError::Unsendable(vec![])),
             CliError::ValencyTomlMissing,
             CliError::ValencyToml(FileError::Io {
@@ -1515,7 +1675,17 @@ mod tests {
                 source: io(),
             },
         ];
-        for err in errors {
+        use commands::reviews::ReviewError;
+        let reviews = [
+            ReviewError::TargetMissing,
+            ReviewError::PointerGone {
+                submission: crate::hub::SubmissionId(uuid::Uuid::nil()),
+                work: None,
+            },
+            ReviewError::InputInvalid("x".into()),
+        ]
+        .map(CliError::Review);
+        for err in errors.into_iter().chain(reviews) {
             assert_ne!(err.next(), next::UNKNOWN, "{}", err.code());
         }
         let changed = CliError::Pack(PackError::ChangedWhilePacked { path: "x".into() }).json();

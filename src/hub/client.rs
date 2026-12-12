@@ -163,14 +163,31 @@ impl Hub {
         Err(err)
     }
 
+    /// A review read's answer. Its error names where the JSON broke, never the text around it:
+    /// the body holds the researcher's reviews and replies.
+    async fn read_review<T: DeserializeOwned>(response: Response) -> Result<(T, u16), HubError> {
+        let status = response.status().as_u16();
+        let body = response.bytes().await.map_err(|e| no_answer(&e))?;
+        let parsed = serde_json::from_slice(&body).map_err(|e| {
+            HubError::unexpected(
+                status,
+                format!(
+                    "the reviews' JSON doesn't match this CLI ({:?} error at line {}, column {})",
+                    e.classify(),
+                    e.line(),
+                    e.column()
+                ),
+            )
+        })?;
+        Ok((parsed, status))
+    }
+
     async fn read<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T, HubError> {
         let response = self.send(request).await?;
         let status = response.status().as_u16();
         let body = response.bytes().await.map_err(|e| no_answer(&e))?;
-        serde_json::from_slice(&body).map_err(|e| HubError::Unexpected {
-            status,
-            detail: format!("{e}, in {}", snippet(&body)),
-        })
+        serde_json::from_slice(&body)
+            .map_err(|e| HubError::unexpected(status, format!("{e}, in {}", snippet(&body))))
     }
 }
 
@@ -252,10 +269,7 @@ impl HubApi for Hub {
     async fn metadata(&self, id: SubmissionId) -> Result<(Metadata, Etag), HubError> {
         let request = self.request(Method::GET, &format!("submissions/{id}/metadata"));
         let read: serde_json::Value = self.read(request).await?;
-        Metadata::from_read(read).map_err(|e| HubError::Unexpected {
-            status: 200,
-            detail: e.to_string(),
-        })
+        Metadata::from_read(read).map_err(|e| HubError::unexpected(200, e.to_string()))
     }
 
     async fn save_metadata(
@@ -318,10 +332,7 @@ impl HubApi for Hub {
         let w: wire::WorkV1 = self
             .read(self.request(Method::GET, &format!("works/{id}")))
             .await?;
-        Work::try_from(w).map_err(|detail| HubError::Unexpected {
-            status: 200,
-            detail,
-        })
+        Work::try_from(w).map_err(|detail| HubError::unexpected(200, detail))
     }
 
     async fn upload(&self, to: &PresignedPost, archive: &Packed) -> Result<(), UploadError> {
@@ -355,6 +366,35 @@ impl HubApi for Hub {
             status: status.as_u16(),
             detail: snippet(&body),
         })
+    }
+
+    async fn reviews(
+        &self,
+        selector: &ReviewSelector,
+        view: ReviewReadView,
+        request: Option<ReviewRequestId>,
+    ) -> Result<ReviewSnapshot, HubError> {
+        let path = match selector {
+            ReviewSelector::Work(key) => format!("works/{key}/reviews"),
+            ReviewSelector::Version(v) => format!("work-versions/{v}/reviews"),
+            ReviewSelector::Submission(s) => format!("submissions/{s}/reviews"),
+        };
+        // Every part is a checked key or a UUID, so none needs escaping.
+        let mut path = format!("{path}?view={}", view.key());
+        if let Some(request) = request {
+            path += &format!("&request_id={request}");
+        }
+        let response = self.send_once(self.request(Method::GET, &path)).await?;
+        let (w, status): (wire::ReviewSnapshotV1, _) = Self::read_review(response).await?;
+        let snapshot =
+            convert::review_snapshot(w).map_err(|detail| HubError::unexpected(status, detail))?;
+        match (view, &snapshot.contents) {
+            (ReviewReadView::Full, ReviewContents::Headers(_)) => Err(HubError::unexpected(
+                status,
+                "a full read came back without items",
+            )),
+            _ => Ok(snapshot),
+        }
     }
 }
 
@@ -1176,6 +1216,174 @@ mod tests {
             format!("{:?}", Token::parse(Some("tok_ab".into())).unwrap()),
             "Token(…)"
         );
+    }
+
+    mod reviews {
+        use super::*;
+        use crate::hub::fake::{REQUEST, REVIEW, VERSION};
+        use wiremock::matchers::query_param;
+
+        #[tokio::test]
+        async fn each_selector_reads_its_route_with_the_view_and_request() {
+            let server = MockServer::start().await;
+            let mut status = example("ReviewSnapshotV1");
+            status["items"] = Value::Null;
+            for (route, view) in [
+                ("works/W_7h3pd2qa_v2/reviews", "full"),
+                (&*format!("work-versions/{VERSION}/reviews"), "status"),
+                (&*format!("submissions/{SUBMISSION}/reviews"), "status"),
+            ] {
+                let body = if view == "full" {
+                    example("ReviewSnapshotV1")
+                } else {
+                    status.clone()
+                };
+                Mock::given(method("GET"))
+                    .and(path(format!("/api/cli/v1/{route}")))
+                    .and(query_param("view", view))
+                    .and(header("authorization", format!("Bearer {TOKEN}")))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                    .expect(1)
+                    .mount(&server)
+                    .await;
+            }
+            let hub = hub(&server);
+
+            let full = hub
+                .reviews(
+                    &ReviewSelector::Work(WorkKey::parse("W_7h3pd2qa_v2").unwrap()),
+                    ReviewReadView::Full,
+                    None,
+                )
+                .await
+                .unwrap();
+            let by_version = hub
+                .reviews(
+                    &ReviewSelector::Version(VERSION),
+                    ReviewReadView::Status,
+                    None,
+                )
+                .await
+                .unwrap();
+            hub.reviews(
+                &ReviewSelector::Submission(SUBMISSION),
+                ReviewReadView::Status,
+                None,
+            )
+            .await
+            .unwrap();
+
+            let reviews = full.reviews().unwrap();
+            assert_eq!(reviews[0].id, REVIEW);
+            assert_eq!(reviews[0].findings[0].id.as_str(), "weakness-1");
+            assert_eq!(
+                reviews[0].findings[0].severity,
+                Some(crate::hub::Severity::Major)
+            );
+            assert_eq!(
+                full.target,
+                ReviewTarget::Version {
+                    work: crate::hub::fake::EXAMPLE_WORK,
+                    version: VERSION,
+                    number: None
+                }
+            );
+            assert_eq!(full.lifecycle, ReviewLifecycle::Draft);
+            assert_eq!(full.request.as_ref().unwrap().id, REQUEST);
+            assert_eq!(by_version.contents, ReviewContents::Headers(vec![REVIEW]));
+        }
+
+        #[tokio::test]
+        async fn a_request_id_goes_in_the_query() {
+            let server = MockServer::start().await;
+            Mock::given(path(format!("/api/cli/v1/work-versions/{VERSION}/reviews")))
+                .and(query_param("view", "full"))
+                .and(query_param("request_id", REQUEST.to_string()))
+                .respond_with(ResponseTemplate::new(200).set_body_json(example("ReviewSnapshotV1")))
+                .expect(1)
+                .mount(&server)
+                .await;
+
+            hub(&server)
+                .reviews(
+                    &ReviewSelector::Version(VERSION),
+                    ReviewReadView::Full,
+                    Some(REQUEST),
+                )
+                .await
+                .unwrap();
+        }
+
+        #[tokio::test]
+        async fn a_review_read_is_sent_once_even_when_rate_limited() {
+            let server = MockServer::start().await;
+            Mock::given(path(format!("/api/cli/v1/work-versions/{VERSION}/reviews")))
+                .respond_with(limited(Some("7")))
+                .expect(1)
+                .mount(&server)
+                .await;
+
+            let err = hub(&server)
+                .reviews(
+                    &ReviewSelector::Version(VERSION),
+                    ReviewReadView::Status,
+                    None,
+                )
+                .await
+                .unwrap_err();
+
+            assert!(
+                matches!(err, HubError::RateLimited { retry_after: Some(d) } if d == Duration::from_secs(7)),
+                "{err:?}"
+            );
+        }
+
+        #[tokio::test]
+        async fn an_unreadable_snapshot_names_no_review_text() {
+            let server = MockServer::start().await;
+            let mut body = example("ReviewSnapshotV1");
+            body["items"][0]["findings"][0]["kind"] = json!({ "secret": "unpublished words" });
+            body["items"][0]["id"] = json!("not a uuid, unpublished words");
+            Mock::given(path(format!("/api/cli/v1/work-versions/{VERSION}/reviews")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&server)
+                .await;
+            let mut mismatched = example("ReviewSnapshotV1");
+            mismatched["review_ids"] = json!([]);
+            Mock::given(path(format!(
+                "/api/cli/v1/submissions/{SUBMISSION}/reviews"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(mismatched))
+            .mount(&server)
+            .await;
+            let hub = hub(&server);
+
+            let garbled = hub
+                .reviews(
+                    &ReviewSelector::Version(VERSION),
+                    ReviewReadView::Full,
+                    None,
+                )
+                .await
+                .unwrap_err();
+            let mismatched = hub
+                .reviews(
+                    &ReviewSelector::Submission(SUBMISSION),
+                    ReviewReadView::Full,
+                    None,
+                )
+                .await
+                .unwrap_err();
+
+            assert_eq!(garbled.code(), "hub_response_invalid");
+            assert!(!garbled.to_string().contains("unpublished"), "{garbled}");
+            assert!(
+                mismatched
+                    .to_string()
+                    .contains("items don't match review_ids"),
+                "{mismatched}"
+            );
+        }
     }
 
     #[test]

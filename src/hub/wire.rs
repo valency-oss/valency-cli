@@ -731,6 +731,15 @@ pub struct DraftV1 {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub main_file: ::std::option::Option<::std::string::String>,
 }
+///A new status, a new reply, or both. A field left out or null stays as it is.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct EditReviewResponseV1 {
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub body: ::std::option::Option<::std::string::String>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub status: ::std::option::Option<ResponseStanceInV1>,
+}
 /**`code` is stable and is what a client branches on. Codes are added over
 time, so a client treats one it doesn't know as a plain failure and shows
 `message`. Some codes carry one of the other fields.*/
@@ -788,9 +797,15 @@ pub struct ErrorBodyV1 {
     ///`archive_unsafe` and `finalize_refused`: why, as a stable code.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub reason: ::std::option::Option<::std::string::String>,
+    ///`review_finding_not_found`: the finding id the review doesn't have.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub review_finding_id: ::std::option::Option<::std::string::String>,
     ///`wrong_status`: the submission's status now.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub submission_status: ::std::option::Option<SubmissionStateV1>,
+    ///`review_target_moved`: the version the upload became, when the caller may read it.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub work_version_id: ::std::option::Option<::uuid::Uuid>,
 }
 ///`ErrorBodyV1NoticeStatus`
 #[derive(
@@ -1342,6 +1357,16 @@ pub struct ManifestEntryV1 {
     pub sha256: ::std::string::String,
     pub size: u64,
 }
+/**Mark the responses done (`done: true`), naming every review the caller read, or
+clear the mark (`done: false`, with no review ids).*/
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct MarkReviewResponsesV1 {
+    pub done: bool,
+    /**With `done: true`, every id in the snapshot's `review_ids`, each once. A review that
+    arrived since is 409 `review_responses_stale`.*/
+    pub review_ids: ::std::vec::Vec<::uuid::Uuid>,
+}
 ///`MatchedSubmissionV1`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct MatchedSubmissionV1 {
@@ -1488,6 +1513,18 @@ impl ::std::convert::From<OrganizationAuthorV1> for MetadataV1AuthorsItem {
     fn from(value: OrganizationAuthorV1) -> Self {
         Self::OrganizationAuthorV1(value)
     }
+}
+/**A response to one finding. `response_id` is chosen by the client, so sending the
+same request again is safe: Hub answers 200 with the stored response.*/
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct NewReviewResponseV1 {
+    ///Markdown, which may contain TeX: 1 to 10,000 characters, not only spaces.
+    pub body: ::std::string::String,
+    pub finding_id: ::std::string::String,
+    ///A new random UUID for each new response.
+    pub response_id: ::uuid::Uuid,
+    pub status: ResponseStanceInV1,
 }
 ///No AI contributed to the work.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -1960,6 +1997,129 @@ impl ::std::convert::TryFrom<::std::string::String> for RelatedV1Scheme {
         value.parse()
     }
 }
+/**The stance a new or edited response takes: `addressed`, `will_address`,
+`clarified` or `disputed`.*/
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ResponseStanceInV1 {
+    #[serde(rename = "addressed")]
+    Addressed,
+    #[serde(rename = "will_address")]
+    WillAddress,
+    #[serde(rename = "clarified")]
+    Clarified,
+    #[serde(rename = "disputed")]
+    Disputed,
+}
+impl ::std::fmt::Display for ResponseStanceInV1 {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Addressed => f.write_str("addressed"),
+            Self::WillAddress => f.write_str("will_address"),
+            Self::Clarified => f.write_str("clarified"),
+            Self::Disputed => f.write_str("disputed"),
+        }
+    }
+}
+impl ::std::str::FromStr for ResponseStanceInV1 {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "addressed" => Ok(Self::Addressed),
+            "will_address" => Ok(Self::WillAddress),
+            "clarified" => Ok(Self::Clarified),
+            "disputed" => Ok(Self::Disputed),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for ResponseStanceInV1 {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ResponseStanceInV1 {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///The stance a response takes on its finding.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ResponseStanceV1 {
+    #[serde(rename = "addressed")]
+    Addressed,
+    #[serde(rename = "will_address")]
+    WillAddress,
+    #[serde(rename = "clarified")]
+    Clarified,
+    #[serde(rename = "disputed")]
+    Disputed,
+    /// A value Hub added after this CLI was built.
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+impl ::std::fmt::Display for ResponseStanceV1 {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Addressed => f.write_str("addressed"),
+            Self::WillAddress => f.write_str("will_address"),
+            Self::Clarified => f.write_str("clarified"),
+            Self::Disputed => f.write_str("disputed"),
+            Self::Unknown => f.write_str("unknown"),
+        }
+    }
+}
+impl ::std::str::FromStr for ResponseStanceV1 {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "addressed" => Ok(Self::Addressed),
+            "will_address" => Ok(Self::WillAddress),
+            "clarified" => Ok(Self::Clarified),
+            "disputed" => Ok(Self::Disputed),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for ResponseStanceV1 {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ResponseStanceV1 {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 ///What the submission now holds.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct ReviewChoiceSavedV1 {
@@ -1981,6 +2141,635 @@ pub struct ReviewChoiceV1 {
     pub doi: bool,
     ///Ask for the Valency review. Once asked for, it can't be taken back.
     pub review: bool,
+}
+/**A place in the paper a finding points at. `quote` and `text_anchor` are None when
+the version's license keeps its full text from being shown.*/
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
+pub struct ReviewEvidenceV1 {
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub equation: ::std::option::Option<::std::string::String>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub figure: ::std::option::Option<::std::string::String>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub label: ::std::option::Option<::std::string::String>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub page: ::std::option::Option<i64>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub quote: ::std::option::Option<::std::string::String>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub section: ::std::option::Option<::std::string::String>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub table: ::std::option::Option<::std::string::String>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub text_anchor: ::std::option::Option<::std::string::String>,
+}
+/**Why a request ended without a review: it reached its `budget`, or any `other`
+reason.*/
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ReviewFailureKindV1 {
+    #[serde(rename = "budget")]
+    Budget,
+    #[serde(rename = "other")]
+    Other,
+    /// A value Hub added after this CLI was built.
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+impl ::std::fmt::Display for ReviewFailureKindV1 {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Budget => f.write_str("budget"),
+            Self::Other => f.write_str("other"),
+            Self::Unknown => f.write_str("unknown"),
+        }
+    }
+}
+impl ::std::str::FromStr for ReviewFailureKindV1 {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "budget" => Ok(Self::Budget),
+            "other" => Ok(Self::Other),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for ReviewFailureKindV1 {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ReviewFailureKindV1 {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///A finding's kind. A `change` is a requested change.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ReviewFindingKindV1 {
+    #[serde(rename = "strength")]
+    Strength,
+    #[serde(rename = "weakness")]
+    Weakness,
+    #[serde(rename = "question")]
+    Question,
+    #[serde(rename = "change")]
+    Change,
+    #[serde(rename = "comment")]
+    Comment,
+    /// A value Hub added after this CLI was built.
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+impl ::std::fmt::Display for ReviewFindingKindV1 {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Strength => f.write_str("strength"),
+            Self::Weakness => f.write_str("weakness"),
+            Self::Question => f.write_str("question"),
+            Self::Change => f.write_str("change"),
+            Self::Comment => f.write_str("comment"),
+            Self::Unknown => f.write_str("unknown"),
+        }
+    }
+}
+impl ::std::str::FromStr for ReviewFindingKindV1 {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "strength" => Ok(Self::Strength),
+            "weakness" => Ok(Self::Weakness),
+            "question" => Ok(Self::Question),
+            "change" => Ok(Self::Change),
+            "comment" => Ok(Self::Comment),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for ReviewFindingKindV1 {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ReviewFindingKindV1 {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///One point a review makes.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ReviewFindingV1 {
+    ///For a requested change: the ids of the findings it addresses.
+    pub addresses: ::std::vec::Vec<::std::string::String>,
+    /**Whether authors are asked to respond to this kind of finding: a weakness, a
+    question or a requested change. Any finding can be answered.*/
+    pub answerable: bool,
+    pub evidence: ::std::vec::Vec<ReviewEvidenceV1>,
+    ///Unique within its review.
+    pub id: ::std::string::String,
+    pub kind: ReviewFindingKindV1,
+    ///The reviewer's probability that the finding holds, when it gives one.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub probability: ::std::option::Option<f64>,
+    ///Oldest first. The latest one's status is the finding's.
+    pub responses: ::std::vec::Vec<ReviewResponseV1>,
+    /**`critical`, `major`, `minor`, `trivial` or `info` when the reviewer gives one. Keep a
+    value you don't know as it is.*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub severity: ::std::option::Option<::std::string::String>,
+    ///For a requested change: the rewrites it proposes.
+    pub suggested_edits: ::std::vec::Vec<ReviewSuggestedEditV1>,
+    pub tags: ::std::vec::Vec<::std::string::String>,
+    ///Markdown, which may contain TeX.
+    pub text: ::std::string::String,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub title: ::std::option::Option<::std::string::String>,
+}
+///One review, as the caller may see it.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ReviewItemV1 {
+    ///Whether the target still takes responses: an upload or a current draft.
+    pub accepts_responses: bool,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub author: ::std::option::Option<ReviewOpinionV1>,
+    /**Strengths, weaknesses, questions, requested changes, then comments, each in the
+    review's own order. Requested changes are shown to the work's authors only.*/
+    pub findings: ::std::vec::Vec<ReviewFindingV1>,
+    pub id: ::uuid::Uuid,
+    pub received_at: ::jiff::Timestamp,
+    pub referees: ::std::vec::Vec<ReviewRefereeV1>,
+    ///Responses to a finding the review no longer has, so none is lost. Authors only.
+    pub unmatched_responses: ::std::vec::Vec<ReviewResponseV1>,
+    ///Whether the caller may post a response now. Only the submitting author may.
+    pub viewer_can_respond: bool,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub work_summary: ::std::option::Option<::std::string::String>,
+    pub work_summary_claims: ::std::vec::Vec<::std::string::String>,
+}
+/**Where the target is in its life. Only an `upload` and a `draft` take responses: a
+`published` or `retracted` version's reviews are read-only, as are those of a `replaced`
+draft, one a newer upload of the work replaced.*/
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ReviewLifecycleV1 {
+    #[serde(rename = "upload")]
+    Upload,
+    #[serde(rename = "draft")]
+    Draft,
+    #[serde(rename = "published")]
+    Published,
+    #[serde(rename = "retracted")]
+    Retracted,
+    #[serde(rename = "replaced")]
+    Replaced,
+    /// A value Hub added after this CLI was built.
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+impl ::std::fmt::Display for ReviewLifecycleV1 {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Upload => f.write_str("upload"),
+            Self::Draft => f.write_str("draft"),
+            Self::Published => f.write_str("published"),
+            Self::Retracted => f.write_str("retracted"),
+            Self::Replaced => f.write_str("replaced"),
+            Self::Unknown => f.write_str("unknown"),
+        }
+    }
+}
+impl ::std::str::FromStr for ReviewLifecycleV1 {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "upload" => Ok(Self::Upload),
+            "draft" => Ok(Self::Draft),
+            "published" => Ok(Self::Published),
+            "retracted" => Ok(Self::Retracted),
+            "replaced" => Ok(Self::Replaced),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for ReviewLifecycleV1 {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ReviewLifecycleV1 {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///The reviewer's overall opinion.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
+pub struct ReviewOpinionV1 {
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub opinion_summary: ::std::option::Option<::std::string::String>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub rationale: ::std::option::Option<::std::string::String>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub recommendation: ::std::option::Option<::std::string::String>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub revision_requirement: ::std::option::Option<::std::string::String>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub stance: ::std::option::Option<::std::string::String>,
+}
+/**Where an ask for the Valency review stands before Hub has made its request.
+`none`: nothing is being prepared; `request` says where the review is, if one was
+asked for. `awaiting_upload`, `awaiting_parse` and `awaiting_request`: Hub is waiting
+for the upload, for its reading of the paper, or to make the request. `upload_failed`:
+the upload failed before the review could start. `request_unavailable`: this version
+cannot receive the review asked for on its upload. `not_visible`: the caller may not
+see the target's review request.*/
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ReviewPreparationStatusV1 {
+    #[serde(rename = "none")]
+    None,
+    #[serde(rename = "awaiting_upload")]
+    AwaitingUpload,
+    #[serde(rename = "awaiting_parse")]
+    AwaitingParse,
+    #[serde(rename = "awaiting_request")]
+    AwaitingRequest,
+    #[serde(rename = "upload_failed")]
+    UploadFailed,
+    #[serde(rename = "request_unavailable")]
+    RequestUnavailable,
+    #[serde(rename = "not_visible")]
+    NotVisible,
+    /// A value Hub added after this CLI was built.
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+impl ::std::fmt::Display for ReviewPreparationStatusV1 {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::None => f.write_str("none"),
+            Self::AwaitingUpload => f.write_str("awaiting_upload"),
+            Self::AwaitingParse => f.write_str("awaiting_parse"),
+            Self::AwaitingRequest => f.write_str("awaiting_request"),
+            Self::UploadFailed => f.write_str("upload_failed"),
+            Self::RequestUnavailable => f.write_str("request_unavailable"),
+            Self::NotVisible => f.write_str("not_visible"),
+            Self::Unknown => f.write_str("unknown"),
+        }
+    }
+}
+impl ::std::str::FromStr for ReviewPreparationStatusV1 {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "none" => Ok(Self::None),
+            "awaiting_upload" => Ok(Self::AwaitingUpload),
+            "awaiting_parse" => Ok(Self::AwaitingParse),
+            "awaiting_request" => Ok(Self::AwaitingRequest),
+            "upload_failed" => Ok(Self::UploadFailed),
+            "request_unavailable" => Ok(Self::RequestUnavailable),
+            "not_visible" => Ok(Self::NotVisible),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for ReviewPreparationStatusV1 {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ReviewPreparationStatusV1 {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///`ReviewPreparationV1`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ReviewPreparationV1 {
+    ///When the review was asked for; None for `none` and `not_visible`.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub requested_at: ::std::option::Option<::jiff::Timestamp>,
+    pub status: ReviewPreparationStatusV1,
+}
+///Who reviewed.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ReviewRefereeV1 {
+    ///What the AI read, such as `pdf` or `code_repo`.
+    pub materials: ::std::vec::Vec<::std::string::String>,
+    ///`human`, `ai` or `hybrid`.
+    pub referee_type: ::std::string::String,
+    ///Whether the AI searched beyond the paper; None when the review doesn't say.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub retrieval_used: ::std::option::Option<bool>,
+    ///The AI reviewer's name; None for a human.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub system: ::std::option::Option<::std::string::String>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub system_version: ::std::option::Option<::std::string::String>,
+}
+/**Where a review request stands. `requested`, `sent`, `running` and `delivering` are
+on the way; `done` means the review reached Hub; `failed` and `cancelled` ended
+without one.*/
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ReviewRequestStatusV1 {
+    #[serde(rename = "requested")]
+    Requested,
+    #[serde(rename = "sent")]
+    Sent,
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "delivering")]
+    Delivering,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "cancelled")]
+    Cancelled,
+    /// A value Hub added after this CLI was built.
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+impl ::std::fmt::Display for ReviewRequestStatusV1 {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Requested => f.write_str("requested"),
+            Self::Sent => f.write_str("sent"),
+            Self::Running => f.write_str("running"),
+            Self::Delivering => f.write_str("delivering"),
+            Self::Done => f.write_str("done"),
+            Self::Failed => f.write_str("failed"),
+            Self::Cancelled => f.write_str("cancelled"),
+            Self::Unknown => f.write_str("unknown"),
+        }
+    }
+}
+impl ::std::str::FromStr for ReviewRequestStatusV1 {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "requested" => Ok(Self::Requested),
+            "sent" => Ok(Self::Sent),
+            "running" => Ok(Self::Running),
+            "delivering" => Ok(Self::Delivering),
+            "done" => Ok(Self::Done),
+            "failed" => Ok(Self::Failed),
+            "cancelled" => Ok(Self::Cancelled),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for ReviewRequestStatusV1 {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ReviewRequestStatusV1 {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///The Valency review request this snapshot tracks.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ReviewRequestV1 {
+    ///For a `failed` or `cancelled` request.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub failure_kind: ::std::option::Option<ReviewFailureKindV1>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub finished_at: ::std::option::Option<::jiff::Timestamp>,
+    pub id: ::uuid::Uuid,
+    pub requested_at: ::jiff::Timestamp,
+    /**The review it delivered, once Hub shows it. The review is ready when this id is
+    in the snapshot's `review_ids`.*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub review_id: ::std::option::Option<::uuid::Uuid>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub sent_at: ::std::option::Option<::jiff::Timestamp>,
+    pub status: ReviewRequestStatusV1,
+}
+///An author's response to one finding.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ReviewResponseV1 {
+    ///The author's name on the byline; None when it has none for them.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub author_name: ::std::option::Option<::std::string::String>,
+    ///Markdown, which may contain TeX.
+    pub body: ::std::string::String,
+    pub created_at: ::jiff::Timestamp,
+    ///The finding it answers.
+    pub finding_id: ::std::string::String,
+    pub id: ::uuid::Uuid,
+    /**The response's current revision, when the caller may edit it. Send it quoted as
+    `If-Match` to edit or delete it.*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub revision: ::std::option::Option<::std::string::String>,
+    pub status: ResponseStanceV1,
+    ///When it was last edited; None if never.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub updated_at: ::std::option::Option<::jiff::Timestamp>,
+    /**Whether the caller may edit or delete it: they posted it and the target still takes
+    responses.*/
+    pub viewer_can_edit: bool,
+}
+///`ReviewResponsesDoneResultV1`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
+pub struct ReviewResponsesDoneResultV1 {
+    ///None once cleared.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub responses_done: ::std::option::Option<ReviewResponsesDoneV1>,
+}
+///The author's statement that they read the reviews and finished their responses.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ReviewResponsesDoneV1 {
+    ///False when a review arrived after it: responses are pending again.
+    pub covers_latest: bool,
+    pub done_at: ::jiff::Timestamp,
+    ///The Hub user id of the account that made the mark.
+    pub done_by: ::std::string::String,
+}
+/**A target's reviews at one moment: the exact target, the Valency review request it
+tracks, every review the caller can see, and whether the author's responses are done.
+`items` is None when read with `view=status`.*/
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ReviewSnapshotV1 {
+    /**Whether the caller is on the work's author team. Anyone else sees a published
+    version's public reviews only.*/
+    pub author_team: bool,
+    ///The reviews named in `review_ids`, in the same order; None with `view=status`.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub items: ::std::option::Option<::std::vec::Vec<ReviewItemV1>>,
+    pub pre_request: ReviewPreparationV1,
+    /**None when no Valency review was requested, while `pre_request` says Hub is still
+    preparing it, or for anyone off the author team.*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub request: ::std::option::Option<ReviewRequestV1>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub responses_done: ::std::option::Option<ReviewResponsesDoneV1>,
+    /**Whether a review still waits for the author's statement that responses are done.
+    Publishing waits for it.*/
+    pub responses_pending: bool,
+    /**Every review the caller can see, oldest first, whether or not `request` delivered
+    it.*/
+    pub review_ids: ::std::vec::Vec<::uuid::Uuid>,
+    ///Where to read these reviews on Hub.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub review_url: ::std::option::Option<::std::string::String>,
+    pub target: ReviewTargetV1,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub title: ::std::option::Option<::std::string::String>,
+}
+///A rewrite a requested change proposes.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ReviewSuggestedEditV1 {
+    ///The text to replace, when the reviewer states it and the version's text may be shown.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub original: ::std::option::Option<::std::string::String>,
+    pub replacement: ::std::string::String,
+}
+/**What the reviews belong to: an open upload before it is finalized, or a work
+version.*/
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ReviewTargetKindV1 {
+    #[serde(rename = "upload")]
+    Upload,
+    #[serde(rename = "version")]
+    Version,
+    /// A value Hub added after this CLI was built.
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+impl ::std::fmt::Display for ReviewTargetKindV1 {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Upload => f.write_str("upload"),
+            Self::Version => f.write_str("version"),
+            Self::Unknown => f.write_str("unknown"),
+        }
+    }
+}
+impl ::std::str::FromStr for ReviewTargetKindV1 {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "upload" => Ok(Self::Upload),
+            "version" => Ok(Self::Version),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for ReviewTargetKindV1 {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ReviewTargetKindV1 {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+/**The exact upload or version a snapshot describes. An upload has `submission_id` and
+nothing else; a version has `work_id` and `work_version_id`, and `version_number` once
+it is published.*/
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ReviewTargetV1 {
+    pub kind: ReviewTargetKindV1,
+    pub lifecycle: ReviewLifecycleV1,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub submission_id: ::std::option::Option<::uuid::Uuid>,
+    ///None for a draft.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub version_number: ::std::option::Option<i64>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub work_id: ::std::option::Option<::uuid::Uuid>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub work_version_id: ::std::option::Option<::uuid::Uuid>,
 }
 /**Where a submission stands. `ready_to_finalize` is the only state in
 which its metadata can be read, saved and finalized.*/
