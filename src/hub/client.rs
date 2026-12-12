@@ -1628,7 +1628,7 @@ mod tests {
                 .await
                 .unwrap();
 
-            assert_eq!(done.unwrap().done_by, "Ada Lovelace");
+            assert_eq!(done.unwrap().done_by, "user-3f9a2c");
             assert_eq!(cleared, None);
         }
 

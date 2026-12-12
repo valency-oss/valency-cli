@@ -856,7 +856,7 @@ async fn delete_and_done_send_what_the_researcher_agreed_to() {
     );
     let marked = one_object(&marked);
     assert_eq!(marked["status"], "marked_done");
-    assert_eq!(marked["responses_done"]["done_by"], "Ada Lovelace");
+    assert_eq!(marked["responses_done"]["done_by"], "user-3f9a2c");
     assert_eq!(one_object(&cleared)["status"], "cleared_done");
 }
 

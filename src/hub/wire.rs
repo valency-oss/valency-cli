@@ -2656,6 +2656,7 @@ pub struct ReviewResponsesDoneV1 {
     ///False when a review arrived after it: responses are pending again.
     pub covers_latest: bool,
     pub done_at: ::jiff::Timestamp,
+    ///The Hub user id of the account that made the mark.
     pub done_by: ::std::string::String,
 }
 /**A target's reviews at one moment: the exact target, the Valency review request it

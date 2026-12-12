@@ -3680,7 +3680,7 @@
             "responses_done": {
               "covers_latest": true,
               "done_at": "2026-12-12T11:00:00Z",
-              "done_by": "Ada Lovelace"
+              "done_by": "user-3f9a2c"
             }
           }
         ],
@@ -3706,7 +3706,7 @@
           {
             "covers_latest": true,
             "done_at": "2026-12-12T11:00:00Z",
-            "done_by": "Ada Lovelace"
+            "done_by": "user-3f9a2c"
           }
         ],
         "properties": {
@@ -3721,6 +3721,7 @@
             "type": "string"
           },
           "done_by": {
+            "description": "The Hub user id of the account that made the mark.",
             "title": "Done By",
             "type": "string"
           }
@@ -5680,7 +5681,7 @@
     },
     "/api/cli/v1/submissions/{submission_id}/review-responses-done": {
       "put": {
-        "description": "Marks the responses done (`done: true`), naming every review in the last read,\nor clears the mark. Marking again a mark that covers every review keeps who made it and when.\n409 `review_responses_stale` when a review arrived that `review_ids` leaves out; 409\n`review_responses_no_review` before any review; 409 `review_responses_closed` once the\nversion takes no responses; 403 `review_response_forbidden` for anyone but the submitting\nauthor.",
+        "description": "Marks the responses done (`done: true`), naming every review in the last read,\nor clears the mark. Marking again a mark that covers every review keeps who made it and when.\n409 `review_responses_stale` when a review arrived that `review_ids` leaves out; 409\n`review_responses_no_review` before any review. Only the uploader may: anyone else gets 404. 409 `review_target_moved` once the\nupload is finalized.",
         "operationId": "put_upload_responses_done_api_cli_v1_submissions__submission_id__review_responses_done_put",
         "parameters": [
           {
@@ -5733,7 +5734,7 @@
                 }
               }
             },
-            "description": "`not_entitled`, `review_response_forbidden`, `token_permission`"
+            "description": "`not_entitled`, `token_permission`"
           },
           "404": {
             "content": {
@@ -5753,7 +5754,7 @@
                 }
               }
             },
-            "description": "`review_responses_closed`, `review_responses_no_review`, `review_responses_stale`, `review_target_moved`"
+            "description": "`review_responses_no_review`, `review_responses_stale`, `review_target_moved`"
           },
           "413": {
             "content": {
@@ -5939,7 +5940,7 @@
     },
     "/api/cli/v1/submissions/{submission_id}/reviews/{review_id}/responses": {
       "post": {
-        "description": "Responds to one finding of the review. Only the submitting author may (the\nuploader, before finalize): anyone else who sees the review gets 403\n`review_response_forbidden`. `response_id` makes the request safe to repeat: the same id,\nfinding and content answers 200 with the stored response; anything else already holding the\nid is 409 `review_response_id_conflict`, and your own deleted response with that id is 409\n`review_response_deleted`. 409 `review_responses_closed` once the version takes no\nresponses, 409 `review_target_moved` once the upload is finalized, 422\n`review_finding_not_found` for a finding the review lacks.",
+        "description": "Responds to one finding of the review. `response_id` makes the request safe\nto repeat: the same id, finding and content answers 200 with the stored response; anything\nelse already holding the id is 409 `review_response_id_conflict`, and your own deleted\nresponse with that id is 409 `review_response_deleted`. 422 `review_finding_not_found` for a\nfinding the review lacks. Only the uploader may respond: anyone else gets 404. 409 `review_target_moved` once\nthe upload is finalized.",
         "operationId": "post_upload_response_api_cli_v1_submissions__submission_id__reviews__review_id__responses_post",
         "parameters": [
           {
@@ -6028,7 +6029,7 @@
                 }
               }
             },
-            "description": "`not_entitled`, `review_response_forbidden`, `token_permission`"
+            "description": "`not_entitled`, `token_permission`"
           },
           "404": {
             "content": {
@@ -6048,7 +6049,7 @@
                 }
               }
             },
-            "description": "`review_response_deleted`, `review_response_id_conflict`, `review_responses_closed`, `review_target_moved`"
+            "description": "`review_response_deleted`, `review_response_id_conflict`, `review_target_moved`"
           },
           "413": {
             "content": {
@@ -6099,7 +6100,7 @@
     },
     "/api/cli/v1/submissions/{submission_id}/reviews/{review_id}/responses/{response_id}": {
       "delete": {
-        "description": "Deletes a response you posted, if it is still at the revision in\n`If-Match`: 409 `review_response_changed` otherwise. Deleting it again answers 204. 404 for\na response that isn't yours.",
+        "description": "Deletes a response you posted, if it is still at the revision in\n`If-Match`: 409 `review_response_changed` otherwise. Deleting it again answers 204. 404 for\na response that isn't yours. 409 `review_target_moved` once the upload is finalized.",
         "operationId": "delete_upload_response_api_cli_v1_submissions__submission_id__reviews__review_id__responses__response_id__delete",
         "parameters": [
           {
@@ -6133,21 +6134,12 @@
             }
           },
           {
-            "description": "The response's current `revision`, in double quotes. Without it the answer is 428 `review_revision_required`.",
+            "description": "The response's current `revision`, in double quotes, in one header. Without it the answer is 428 `review_revision_required`; a second header or any other value is 422 `request_invalid`.",
             "in": "header",
             "name": "If-Match",
-            "required": false,
+            "required": true,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The response's current `revision`, in double quotes. Without it the answer is 428 `review_revision_required`.",
-              "title": "If-Match"
+              "type": "string"
             }
           }
         ],
@@ -6173,7 +6165,7 @@
                 }
               }
             },
-            "description": "`not_entitled`, `review_response_forbidden`, `token_permission`"
+            "description": "`not_entitled`, `token_permission`"
           },
           "404": {
             "content": {
@@ -6193,7 +6185,7 @@
                 }
               }
             },
-            "description": "`review_response_changed`, `review_responses_closed`, `review_target_moved`"
+            "description": "`review_response_changed`, `review_target_moved`"
           },
           "413": {
             "content": {
@@ -6252,7 +6244,7 @@
         ]
       },
       "patch": {
-        "description": "Changes the status or reply of a response you posted, if it is still at the\nrevision in `If-Match`: 409 `review_response_changed` otherwise. An edit that changes\nnothing leaves the response as it was. 404 for a response that isn't yours.",
+        "description": "Changes the status or reply of a response you posted, if it is still at the\nrevision in `If-Match`: 409 `review_response_changed` otherwise. An edit that changes\nnothing leaves the response as it was. 404 for a response that isn't yours. 409 `review_target_moved` once the upload is finalized.",
         "operationId": "patch_upload_response_api_cli_v1_submissions__submission_id__reviews__review_id__responses__response_id__patch",
         "parameters": [
           {
@@ -6286,21 +6278,12 @@
             }
           },
           {
-            "description": "The response's current `revision`, in double quotes. Without it the answer is 428 `review_revision_required`.",
+            "description": "The response's current `revision`, in double quotes, in one header. Without it the answer is 428 `review_revision_required`; a second header or any other value is 422 `request_invalid`.",
             "in": "header",
             "name": "If-Match",
-            "required": false,
+            "required": true,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The response's current `revision`, in double quotes. Without it the answer is 428 `review_revision_required`.",
-              "title": "If-Match"
+              "type": "string"
             }
           }
         ],
@@ -6351,7 +6334,7 @@
                 }
               }
             },
-            "description": "`not_entitled`, `review_response_forbidden`, `token_permission`"
+            "description": "`not_entitled`, `token_permission`"
           },
           "404": {
             "content": {
@@ -6371,7 +6354,7 @@
                 }
               }
             },
-            "description": "`review_response_changed`, `review_responses_closed`, `review_target_moved`"
+            "description": "`review_response_changed`, `review_target_moved`"
           },
           "413": {
             "content": {
@@ -6524,7 +6507,7 @@
     },
     "/api/cli/v1/work-versions/{work_version_id}/review-responses-done": {
       "put": {
-        "description": "Marks the responses done (`done: true`), naming every review in the last read,\nor clears the mark. Marking again a mark that covers every review keeps who made it and when.\n409 `review_responses_stale` when a review arrived that `review_ids` leaves out; 409\n`review_responses_no_review` before any review; 409 `review_responses_closed` once the\nversion takes no responses; 403 `review_response_forbidden` for anyone but the submitting\nauthor.",
+        "description": "Marks the responses done (`done: true`), naming every review in the last read,\nor clears the mark. Marking again a mark that covers every review keeps who made it and when.\n409 `review_responses_stale` when a review arrived that `review_ids` leaves out; 409\n`review_responses_no_review` before any review. Only the submitting author may: a co-author gets 403 `review_response_forbidden`, and\nanyone else 404. 409 `review_responses_closed` once the version takes no responses.",
         "operationId": "put_version_responses_done_api_cli_v1_work_versions__work_version_id__review_responses_done_put",
         "parameters": [
           {
@@ -6597,7 +6580,7 @@
                 }
               }
             },
-            "description": "`review_responses_closed`, `review_responses_no_review`, `review_responses_stale`, `review_target_moved`"
+            "description": "`review_responses_closed`, `review_responses_no_review`, `review_responses_stale`"
           },
           "413": {
             "content": {
@@ -6783,7 +6766,7 @@
     },
     "/api/cli/v1/work-versions/{work_version_id}/reviews/{review_id}/responses": {
       "post": {
-        "description": "Responds to one finding of the review. Only the submitting author may (the\nuploader, before finalize): anyone else who sees the review gets 403\n`review_response_forbidden`. `response_id` makes the request safe to repeat: the same id,\nfinding and content answers 200 with the stored response; anything else already holding the\nid is 409 `review_response_id_conflict`, and your own deleted response with that id is 409\n`review_response_deleted`. 409 `review_responses_closed` once the version takes no\nresponses, 409 `review_target_moved` once the upload is finalized, 422\n`review_finding_not_found` for a finding the review lacks.",
+        "description": "Responds to one finding of the review. `response_id` makes the request safe\nto repeat: the same id, finding and content answers 200 with the stored response; anything\nelse already holding the id is 409 `review_response_id_conflict`, and your own deleted\nresponse with that id is 409 `review_response_deleted`. 422 `review_finding_not_found` for a\nfinding the review lacks. Only the submitting author may respond: a co-author gets 403\n`review_response_forbidden`, and anyone else 404. 409 `review_responses_closed` once the\nversion takes no responses.",
         "operationId": "post_version_response_api_cli_v1_work_versions__work_version_id__reviews__review_id__responses_post",
         "parameters": [
           {
@@ -6892,7 +6875,7 @@
                 }
               }
             },
-            "description": "`review_response_deleted`, `review_response_id_conflict`, `review_responses_closed`, `review_target_moved`"
+            "description": "`review_response_deleted`, `review_response_id_conflict`, `review_responses_closed`"
           },
           "413": {
             "content": {
@@ -6943,7 +6926,7 @@
     },
     "/api/cli/v1/work-versions/{work_version_id}/reviews/{review_id}/responses/{response_id}": {
       "delete": {
-        "description": "Deletes a response you posted, if it is still at the revision in\n`If-Match`: 409 `review_response_changed` otherwise. Deleting it again answers 204. 404 for\na response that isn't yours.",
+        "description": "Deletes a response you posted, if it is still at the revision in\n`If-Match`: 409 `review_response_changed` otherwise. Deleting it again answers 204. 404 for\na response that isn't yours. A co-author gets 403 `review_response_forbidden`. 409\n`review_responses_closed` once the version takes no responses.",
         "operationId": "delete_version_response_api_cli_v1_work_versions__work_version_id__reviews__review_id__responses__response_id__delete",
         "parameters": [
           {
@@ -6977,21 +6960,12 @@
             }
           },
           {
-            "description": "The response's current `revision`, in double quotes. Without it the answer is 428 `review_revision_required`.",
+            "description": "The response's current `revision`, in double quotes, in one header. Without it the answer is 428 `review_revision_required`; a second header or any other value is 422 `request_invalid`.",
             "in": "header",
             "name": "If-Match",
-            "required": false,
+            "required": true,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The response's current `revision`, in double quotes. Without it the answer is 428 `review_revision_required`.",
-              "title": "If-Match"
+              "type": "string"
             }
           }
         ],
@@ -7037,7 +7011,7 @@
                 }
               }
             },
-            "description": "`review_response_changed`, `review_responses_closed`, `review_target_moved`"
+            "description": "`review_response_changed`, `review_responses_closed`"
           },
           "413": {
             "content": {
@@ -7096,7 +7070,7 @@
         ]
       },
       "patch": {
-        "description": "Changes the status or reply of a response you posted, if it is still at the\nrevision in `If-Match`: 409 `review_response_changed` otherwise. An edit that changes\nnothing leaves the response as it was. 404 for a response that isn't yours.",
+        "description": "Changes the status or reply of a response you posted, if it is still at the\nrevision in `If-Match`: 409 `review_response_changed` otherwise. An edit that changes\nnothing leaves the response as it was. 404 for a response that isn't yours. A co-author gets 403 `review_response_forbidden`. 409\n`review_responses_closed` once the version takes no responses.",
         "operationId": "patch_version_response_api_cli_v1_work_versions__work_version_id__reviews__review_id__responses__response_id__patch",
         "parameters": [
           {
@@ -7130,21 +7104,12 @@
             }
           },
           {
-            "description": "The response's current `revision`, in double quotes. Without it the answer is 428 `review_revision_required`.",
+            "description": "The response's current `revision`, in double quotes, in one header. Without it the answer is 428 `review_revision_required`; a second header or any other value is 422 `request_invalid`.",
             "in": "header",
             "name": "If-Match",
-            "required": false,
+            "required": true,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The response's current `revision`, in double quotes. Without it the answer is 428 `review_revision_required`.",
-              "title": "If-Match"
+              "type": "string"
             }
           }
         ],
@@ -7215,7 +7180,7 @@
                 }
               }
             },
-            "description": "`review_response_changed`, `review_responses_closed`, `review_target_moved`"
+            "description": "`review_response_changed`, `review_responses_closed`"
           },
           "413": {
             "content": {
