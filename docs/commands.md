@@ -198,7 +198,7 @@ Both read with GETs only. Without `--wait` they read once and exit `0` whatever 
 | --- | --- |
 | `0` | `ready`. |
 | `1` | `not_requested`, `failed`, `cancelled`, `unavailable` or `unknown`: it won't arrive. |
-| `75` | `incomplete`: stopped at the `--wait` limit, on Ctrl-C, or because Hub was rate limiting or unavailable for a minute. Run it again with the `--version` and `--request` that `next` names. |
+| `75` | `incomplete`: stopped at the `--wait` limit, on Ctrl-C, or because Hub was rate limiting or unavailable for a minute. Run it again. Once `target.work_version_id` names a version, pass it as `--version`, and `--request` with `request.id` when there is one; until then keep the same target flags, such as `--submission` for an upload. |
 
 `--wait 0` checks once. A wait pins the exact version and the review request it first sees, so a newer draft or request can't end it. `status` values: `not_requested`, `awaiting_upload`, `awaiting_parse`, `awaiting_request`, `requested`, `sent`, `running`, `delivering`, `ready`, `failed`, `cancelled`, `unavailable`, `unknown`.
 
@@ -214,7 +214,7 @@ Both read with GETs only. Without `--wait` they read once and exit `0` whatever 
 | `--response-state <STATE>` | `needs_response`, `unanswered`, `responded`, `addressed`, `will_address`, `clarified`, `disputed`. |
 | `--needs-response` | `--response-state needs_response`: a weakness, question or requested change with no response, on a review that takes responses, seen by the author team. |
 
-Repeat a flag, or join its values with commas, for alternatives; different flags must all match. `--review` and `--finding` must name ids the target shows (`review_selection_invalid`, exit `2`). Filters never change the status or the done mark.
+Repeat a flag for alternatives; different flags must all match. `--kind`, `--severity` and `--response-state` also take values joined with commas; `--review` and `--finding` take one id each time. `--review` and `--finding` must name ids the target shows (`review_selection_invalid`, exit `2`). Filters never change the status or the done mark.
 
 With `--json`, both print one object with these keys, always:
 
@@ -241,17 +241,25 @@ Without a terminal, give every input as a flag:
 
 | Command | Needs |
 | --- | --- |
-| `respond` | An exact target, `--review`, `--finding`, `--status` and `--body` or `--body-file`. `--response-id` is optional: without it a UUID is made and printed. Sending the same id again replays the post (`status: "replayed"`). |
-| `respond --batch FILE\|-` | An exact target and `{"version": 1, "responses": [{"response_id", "review_id", "finding_id", "status", "body"}]}`: 1 to 100 entries, distinct response ids, at most 12 MiB. Every entry is checked before the first is sent. |
+| `respond` | An exact target, `--review`, `--finding`, `--status` and `--body` or `--body-file`. `--response-id` is optional: without it a UUID is made and printed. Sending the same id again replays the post (`status: "replayed"`). The walk's other filters, such as `--kind` or `--needs-response`, exit `2` here. |
+| `respond --batch FILE\|-` | An exact target and a file such as `{"version": 1, "responses": [{"response_id": "0d5c6f0e-2b51-4c38-9d4e-6a1f3b7c8e90", "review_id": "<REVIEW_ID>", "finding_id": "weakness-1", "status": "will_address", "body": "<reply>"}]}`: 1 to 100 entries, distinct response ids, at most 12 MiB. Every entry is checked before the first is sent. |
 | `edit` | An exact target, `--review`, `--response`, `--if-revision` and `--status`, a body, or both. |
 | `delete` | An exact target, `--review`, `--response`, `--if-revision` and `--yes`. |
 | `done` | An exact target, a `--seen-review` for each review the researcher read, and `--yes`. `--undo --yes` clears the mark. |
 
-Stances are `addressed`, `will_address`, `clarified` and `disputed`. A reply is Markdown with TeX, 1 to 10,000 characters; `--body-file` drops one final line break. Any finding can be answered, but Hub's web page shows replies on weaknesses, questions and requested changes only. Replies to requested changes stay with the author team; others may show with the review once the version is published.
+With `--json`, nothing is asked even at a terminal, so `delete` and `done` need `--yes` there too (`confirmation_needed`, exit `2`, otherwise). A revision is 43 characters and may start with `-`.
 
-With `--json`, `respond`, `edit`, `delete` and `done` print `{"status", "target", "review_id", "response_id", "response", "responses_done", "next", "retry", "who"}`, with `status` `posted`, `replayed`, `edited`, `unchanged`, `deleted`, `marked_done` or `cleared_done`. `respond --batch` prints `{"status": "complete"|"failed"|"incomplete", "target", "results", "next", "retry", "who"}`, where each result is `{"index", "review_id", "finding_id", "response_id", "status", "response", "error"}` and its `status` is `posted`, `replayed`, `failed`, `uncertain` or `not_attempted`. A batch stops at the first entry that isn't posted; running it again with the same file replays what Hub already has.
+Stances are `addressed`, `will_address`, `clarified` and `disputed`. A reply is Markdown with TeX, 1 to 10,000 characters; `--body-file` drops one final line break. `--body` never takes a value that starts with `-`, so a missing reply can't post the next flag: give such a reply as `--body=-TEXT` or in a file. Any finding can be answered, but Hub's web page shows replies on weaknesses, questions and requested changes only. Replies to requested changes stay with the author team; others may show with the review once the version is published.
 
-Exit codes: `2` for a missing flag (`review_input_required`), an input Hub won't take (`review_input_invalid`), an id the target doesn't show (`review_selection_invalid`), a loose target (`review_exact_target_required`) or a missing `--yes` (`confirmation_needed`). `1` for Hub's refusals, such as `review_response_changed` (a stale `--if-revision`), `review_responses_closed`, `review_responses_stale` or `review_target_moved`. `75` for Ctrl-C or a no before sending (`interrupted`), or a write whose answer was lost (`review_write_uncertain`): run the same command again, unchanged.
+With `--json`, `respond`, `edit`, `delete` and `done` print `{"status", "target", "review_id", "response_id", "response", "responses_done", "next", "retry", "who"}`, with `status` `posted`, `replayed`, `edited`, `unchanged`, `deleted`, `marked_done` or `cleared_done`. `respond --batch` prints `{"status": "complete"|"failed"|"incomplete", "target", "results", "retry_after_seconds", "next", "retry", "who"}`, where each result is `{"index", "review_id", "finding_id", "response_id", "status", "response", "error"}` and its `status` is `posted`, `replayed`, `failed`, `uncertain` or `not_attempted`. A batch stops at the first entry that isn't posted, and its exit, `next`, `retry` and `who` follow that entry's error: a rate limit is `incomplete` (exit `75`, with Hub's `retry_after_seconds` when it gave one), and a permission refusal is the researcher's. Running it again with the same file replays what Hub already has.
+
+Exit codes: `2` for a missing flag (`review_input_required`), an input Hub won't take (`review_input_invalid`), an id the target doesn't show (`review_selection_invalid`), a loose target (`review_exact_target_required`) or a missing `--yes` (`confirmation_needed`). `1` for Hub's refusals, such as `review_response_changed` (a stale `--if-revision`), `review_responses_closed`, `review_responses_stale` or `review_target_moved`. `75` for Ctrl-C or a no before sending (`interrupted`), a rate limit, or a write whose answer was lost, also on Ctrl-C while it was out (`review_write_uncertain`). The error names the target, `review_id`, `response_id` and, for a post, `finding_id`, `response_status` and `response_id_generated`, never the reply:
+
+| Lost write | What to do |
+| --- | --- |
+| A post with `--response-id`, or a `--batch` entry | Run the same command again, unchanged (`retry: true`): the same response id replays the post instead of posting it twice. |
+| A post whose id was made up (`response_id_generated: true`) | Run it again with `--response-id` set to the error's `response_id`, the same target, `--review`, `--finding`, `--status` and reply (`retry: false`). Running it unchanged would make a new id and could post twice. |
+| An edit, delete or done mark | Read the target with `valency reviews show --json` first, and run the command again only if the change didn't land (`retry: false`). |
 
 ---
 

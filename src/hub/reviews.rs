@@ -32,6 +32,9 @@ impl FindingId {
         if raw.trim().is_empty() {
             return Err("a finding id can't be empty".into());
         }
+        if raw.contains('\0') {
+            return Err("a finding id can't hold a NUL character".into());
+        }
         Ok(FindingId(raw.to_owned()))
     }
 
@@ -51,20 +54,25 @@ impl fmt::Display for FindingId {
     }
 }
 
-/// A response's revision, which an edit or delete sends back as `If-Match`.
+/// A response's revision, which an edit or delete sends back as `If-Match`: 43 base64url
+/// characters, as Hub makes them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ResponseRevision(String);
 
 impl ResponseRevision {
-    /// The bare revision, or one already quoted as an `ETag`.
+    /// The bare revision, or one already quoted as an `ETag`. Hub takes nothing else, so `*`, a
+    /// weak tag or a list is refused here rather than sent.
     pub fn parse(raw: &str) -> Result<ResponseRevision, String> {
         let raw = raw.trim();
         let bare = raw
             .strip_prefix('"')
             .and_then(|r| r.strip_suffix('"'))
             .unwrap_or(raw);
-        if bare.is_empty() || !bare.bytes().all(|b| b.is_ascii_graphic() && b != b'"') {
-            return Err(format!("{raw:?} isn't a response revision"));
+        let base64url = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
+        if bare.len() != 43 || !bare.bytes().all(base64url) {
+            return Err(format!(
+                "{raw:?} isn't a response revision: give the 43-character revision --json shows"
+            ));
         }
         Ok(ResponseRevision(bare.to_owned()))
     }
@@ -96,6 +104,9 @@ impl ResponseBody {
     pub fn parse(text: &str) -> Result<ResponseBody, String> {
         if text.trim().is_empty() {
             return Err("the reply is empty".into());
+        }
+        if text.contains('\0') {
+            return Err("the reply holds a NUL character, which Hub doesn't take".into());
         }
         let chars = text.chars().count();
         if chars > MAX_BODY_CHARS {
@@ -654,19 +665,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_revision_is_bare_or_one_quoted_tag() {
-        assert_eq!(ResponseRevision::parse("abc").unwrap().as_str(), "abc");
+    fn a_revision_is_43_base64url_characters_bare_or_quoted_once() {
+        const REV: &str = "-8v1nYbKXJ9m3FQx2c0wT7dLr5uHeZ4aPjS6gNoBi1k";
+        assert_eq!(ResponseRevision::parse(REV).unwrap().as_str(), REV);
         assert_eq!(
-            ResponseRevision::parse(" \"abc\" ").unwrap().as_str(),
-            "abc"
+            ResponseRevision::parse(&format!(" \"{REV}\" "))
+                .unwrap()
+                .as_str(),
+            REV
         );
         assert_eq!(
-            ResponseRevision::parse("abc").unwrap().if_match(),
-            "\"abc\""
+            ResponseRevision::parse(REV).unwrap().if_match(),
+            format!("\"{REV}\"")
         );
-        for bad in ["", "\"\"", "a b", "W/\"abc\"", "\"a\",\"b\""] {
+        let list = format!("\"{REV}\",\"{REV}\"");
+        let weak = format!("W/\"{REV}\"");
+        let doubled = format!("\"\"{REV}\"\"");
+        for bad in [
+            "",
+            "\"\"",
+            "*",
+            "stale",
+            "--json",
+            "abc",
+            &REV[1..],
+            &format!("{REV}x"),
+            &REV.replace('8', "+"),
+            &list,
+            &weak,
+            &doubled,
+        ] {
             assert!(ResponseRevision::parse(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_nul_character_is_refused_in_a_finding_id_and_a_body_without_echoing_it() {
+        assert!(FindingId::parse("weakness\0-1").is_err());
+        let err = ResponseBody::parse("private words\0more").unwrap_err();
+        assert!(!err.contains("private"), "{err}");
     }
 
     #[test]

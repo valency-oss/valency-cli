@@ -246,8 +246,10 @@ fn transient(err: &HubError) -> Option<(StopReason, Option<Duration>)> {
             Some((StopReason::HubUnavailable, api.retry_after))
         }
         HubError::Unexpected {
-            status: 502..=504, ..
-        } => Some((StopReason::HubUnavailable, None)),
+            status: 502..=504,
+            retry_after,
+            ..
+        } => Some((StopReason::HubUnavailable, *retry_after)),
         _ => None,
     }
 }
@@ -280,6 +282,28 @@ fn waiting_line(state: ReviewState, snapshot: &ReviewSnapshot) -> String {
     }
 }
 
+/// Refusals in a row: when the first came, how many, and the latest's reason and delay.
+struct Episode {
+    first: Instant,
+    tries: usize,
+    reason: StopReason,
+    retry_after: Option<Duration>,
+}
+
+impl Episode {
+    fn end(&self) -> Instant {
+        self.first + TRANSIENT_BUDGET
+    }
+}
+
+/// A read that failed before any answer: `first` when no read had answered yet, so the error
+/// is about the target as named rather than the version it was pinned to.
+#[derive(Debug)]
+pub struct ReadError {
+    pub err: CliError,
+    pub first: bool,
+}
+
 /// Reads the target, and with `--wait` keeps reading until its review settles, the wait runs
 /// out, Ctrl-C, or Hub refuses for too long. `full` ends on a full read once settled.
 pub async fn observe(
@@ -290,14 +314,15 @@ pub async fn observe(
     full: bool,
     wait: &Wait,
     interrupt: impl Future<Output = ()>,
-) -> Result<Observation, CliError> {
+) -> Result<Observation, ReadError> {
     tokio::pin!(interrupt);
     let start = Instant::now();
     let deadline = match wait.wait {
-        Some(w) if !w.is_zero() => Some(start.checked_add(w).ok_or_else(|| {
-            CliError::Review(super::ReviewError::InputInvalid(
+        Some(w) if !w.is_zero() => Some(start.checked_add(w).ok_or_else(|| ReadError {
+            err: CliError::Review(super::ReviewError::InputInvalid(
                 "--wait is longer than this system can count".into(),
-            ))
+            )),
+            first: true,
         })?),
         _ => None,
     };
@@ -307,7 +332,7 @@ pub async fn observe(
         selector,
         request,
     };
-    let mut episode: Option<(Instant, usize)> = None;
+    let mut episode: Option<Episode> = None;
     let mut fetched_full = false;
     loop {
         // Without --wait, or with --wait 0 for show, one read of the view the command shows.
@@ -318,11 +343,18 @@ pub async fn observe(
             ReviewReadView::Status
         };
         let read = hub.reviews(&seen.selector, view, seen.request);
+        // A retry's read ends with its episode too, so a slow one can't outlast the minute.
         let answer = tokio::select! {
+            biased;
             answer = read => Some(answer),
             () = &mut interrupt => None,
             () = until(deadline) => {
                 return Ok(stopped(seen, StopReason::WaitExpired, None));
+            }
+            () = until(episode.as_ref().map(Episode::end)) => {
+                let refused = episode.as_ref().expect("only with an episode");
+                let (reason, retry_after) = (refused.reason, refused.retry_after);
+                return Ok(stopped(seen, reason, retry_after));
             }
         };
         let Some(answer) = answer else {
@@ -332,21 +364,33 @@ pub async fn observe(
             Ok(snapshot) => snapshot,
             Err(err) => {
                 let Some((reason, retry_after)) = transient(&err) else {
-                    return Err(err.into());
+                    let first = seen.snapshot.is_none();
+                    return Err(ReadError {
+                        err: err.into(),
+                        first,
+                    });
                 };
                 if wait.wait.is_none() || deadline.is_none() {
                     return Ok(stopped(seen, reason, retry_after));
                 }
-                let (first, tries) = episode.get_or_insert((Instant::now(), 0));
-                let backoff = Duration::from_secs(BACKOFF[(*tries).min(BACKOFF.len() - 1)]);
-                *tries += 1;
+                let refused = episode.get_or_insert(Episode {
+                    first: Instant::now(),
+                    tries: 0,
+                    reason,
+                    retry_after,
+                });
+                let backoff = Duration::from_secs(BACKOFF[refused.tries.min(BACKOFF.len() - 1)]);
+                refused.tries += 1;
+                refused.reason = reason;
+                refused.retry_after = retry_after;
                 let pause = retry_after.unwrap_or_default().max(backoff);
-                let at = Instant::now() + pause;
-                if first.elapsed() + pause > TRANSIENT_BUDGET
-                    || deadline.is_some_and(|deadline| at >= deadline)
-                {
+                // Checked: Retry-After can be any number, and the pause must fit both budgets.
+                let at = Instant::now()
+                    .checked_add(pause)
+                    .filter(|at| *at <= refused.end() && deadline.is_none_or(|d| *at < d));
+                let Some(at) = at else {
                     return Ok(stopped(seen, reason, retry_after));
-                }
+                };
                 tokio::select! {
                     () = tokio::time::sleep_until(at) => continue,
                     () = &mut interrupt => return Ok(stopped(seen, StopReason::Interrupted, None)),

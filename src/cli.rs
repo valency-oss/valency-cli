@@ -211,8 +211,10 @@ exact version; pass it as --version to keep reading the same one.";
 
 const REVIEWS_EXIT_75: &str = "\
 Exit 75: stopped before the answer was settled, at the --wait limit, on Ctrl-C, or because Hub
-is rate limiting requests or unavailable. Run the same command again, with the --version and
---request that --json's target and request name, to pick up the same review.";
+is rate limiting requests or unavailable. Run the same command again. Once --json's
+target.work_version_id names a version, use it as --version to keep reading that one, and add
+--request with request.id when it names one; until then, keep the same target flags, or
+--submission for an upload.";
 
 fn reviews_status_help() -> String {
     format!(
@@ -239,15 +241,24 @@ const REVIEWS_WRITE_HELP: &str = "\
 At a terminal, without --json, it asks for what the flags leave out and shows what it will send
 before sending it. Otherwise nothing is asked: give every input as a flag and an exact target,
 --version or --submission, so a rerun can't reach another draft (review_exact_target_required).
-A missing flag exits 2 and names it (review_input_required); a body or file Hub won't take exits 2
-(review_input_invalid). A response is Markdown with TeX, 1 to 10,000 characters: give it with
---body, or --body-file FILE (- for stdin), which keeps the text's line breaks and drops one final
-line break. Relative files resolve from the folder you run valency in, before DIR.";
+A missing flag exits 2 and names it (review_input_required); a value Hub won't take exits 2
+(review_input_invalid).";
+
+const REVIEWS_BODY_HELP: &str = "\
+A reply is Markdown with TeX, 1 to 10,000 characters: give it with --body TEXT, or --body-file
+FILE (- for stdin), which keeps the text's line breaks and drops one final line break. A reply
+that starts with - goes as --body=-TEXT or in a file. Relative files resolve from the folder you
+run valency in, before DIR.";
 
 const REVIEWS_WRITE_EXIT: &str = "\
 Exit 75: stopped on Ctrl-C or at a no, before anything was sent (interrupted), or Hub's answer to
-a write was lost (review_write_uncertain): run the same command again, unchanged; the same
-response id replays a post instead of posting it twice. Also when Hub is rate limiting requests.
+a write was lost, also on Ctrl-C while it was out (review_write_uncertain). For a post with
+--response-id, or a --batch file, run the same command again, unchanged: the same response id
+replays it instead of posting it twice. For a post whose id was made up, the error's
+response_id is the one to reuse: run it again with --response-id set to it, the same target,
+--review, --finding, --status and reply (retry is false, since the command must change). For an
+edit, a delete or the done mark, read the target back with valency reviews show --json before
+running it again. Also when Hub is rate limiting requests.
 Exit 1: Hub refused the write; the error's code says why, such as review_response_changed for a
 stale --if-revision, or review_target_moved for an upload that has become a version.";
 
@@ -267,17 +278,21 @@ fn reviews_respond_help() -> String {
          Sending the same id again replays the post: Hub answers with the response it has, and \
          --json's status is replayed instead of posted. Any finding can be answered; Hub's web \
          page shows replies on weaknesses, questions and requested changes only.\n\n\
-         Many: --batch FILE|- with an exact target reads {{\"version\": 1, \"responses\": \
-         [{{\"response_id\", \"review_id\", \"finding_id\", \"status\", \"body\"}}]}}, 1 to 100 \
-         entries with distinct response ids. Every entry is checked before the first is sent, \
-         then they are posted in order, stopping at the first that fails. --json prints \
+         Many: --batch FILE|- with an exact target reads a file such as {{\"version\": 1, \
+         \"responses\": [{{\"response_id\": \"<UUID>\", \"review_id\": \"<REVIEW_ID>\", \
+         \"finding_id\": \"weakness-1\", \"status\": \"will_address\", \"body\": \"<reply>\"}}]}}, \
+         1 to 100 entries with distinct response ids. Every entry is checked before the first is \
+         sent, then they are posted in order, stopping at the first that fails. --json prints \
          {{\"status\": complete|failed|incomplete, \"target\", \"results\": [{{\"index\", \
          \"review_id\", \"finding_id\", \"response_id\", \"status\": posted|replayed|failed|\
-         uncertain|not_attempted, \"response\", \"error\"}}], \"next\", \"retry\", \"who\"}}. \
-         Running it again with the same file is safe.\n\n\
-         With --json, one response prints {{\"status\", \"target\", \"review_id\", \
-         \"response_id\", \"response\", \"responses_done\", \"next\", \"retry\", \"who\"}}.\n\n\
-         {REVIEWS_WRITE_HELP}\n\n{REVIEWS_WRITE_EXIT}"
+         uncertain|not_attempted, \"response\", \"error\"}}], \"retry_after_seconds\", \"next\", \
+         \"retry\", \"who\"}}; next, retry and who follow the item it stopped at, and a rate \
+         limit stops it incomplete (exit 75). Running it again with the same file is safe.\n\n\
+         One response, with --json, prints {{\"status\", \"target\", \"review_id\", \
+         \"response_id\", \"response\", \"responses_done\", \"next\", \"retry\", \"who\"}}. \
+         The filters other than --review and --finding pick findings for the walk only; with one \
+         response they exit 2.\n\n\
+         {REVIEWS_WRITE_HELP}\n\n{REVIEWS_BODY_HELP}\n\n{REVIEWS_WRITE_EXIT}"
     )
 }
 
@@ -287,8 +302,9 @@ fn reviews_edit_help() -> String {
          if the response is still at --if-revision (its revision in --json). At a terminal it \
          picks the response, shows it, and asks what to keep. Without one, it needs --version or \
          --submission, --review, --response, --if-revision and --status or a body. With --json it \
-         prints the response as it now stands, with its new revision, status edited.\n\n\
-         {REVIEWS_WRITE_HELP}\n\n{REVIEWS_WRITE_EXIT}"
+         prints the response as it now stands, with its new revision, status edited. A revision \
+         is 43 characters and may start with -.\n\n\
+         {REVIEWS_WRITE_HELP}\n\n{REVIEWS_BODY_HELP}\n\n{REVIEWS_WRITE_EXIT}"
     )
 }
 
@@ -296,8 +312,8 @@ fn reviews_delete_help() -> String {
     format!(
         "Sends Hub the deletion of one of the researcher's responses, if it is still at \
          --if-revision. Deleting can't be undone. At a terminal it picks the response, shows it \
-         and asks first. Without one, it needs --version or --submission, --review, --response, \
-         --if-revision and --yes (confirmation_needed without it).\n\n\
+         and asks first. Without one, or with --json, it needs --version or --submission, \
+         --review, --response, --if-revision and --yes (confirmation_needed without it).\n\n\
          {REVIEWS_WRITE_HELP}\n\n{REVIEWS_WRITE_EXIT}"
     )
 }
@@ -310,7 +326,8 @@ fn reviews_done_help() -> String {
          response, and asks. Otherwise, and with --yes, it needs an exact target and a \
          --seen-review for each review the researcher read (every id in --json's review_ids): a \
          review that arrived since is refused (review_responses_stale), so a newer review is \
-         never marked read unseen. --undo --yes clears the mark.\n\n\
+         never marked read unseen. --undo --yes clears the mark. Under --json nothing is asked, \
+         so --yes is needed there too.\n\n\
          {REVIEWS_WRITE_HELP}\n\n{REVIEWS_WRITE_EXIT}"
     )
 }
@@ -323,8 +340,9 @@ fn reviews_show_help() -> String {
          id, severity, where its responses stand (NEEDS RESPONSE, or the latest response's stance) \
          and title. --full, or --finding ID, adds each finding's text, evidence, suggested edits and \
          responses, with their ids and revisions.\n\n\
-         The filters pick findings: values of one flag are alternatives (repeat the flag or join \
-         values with commas), and different flags must all match. --severity none is a finding with \
+         The filters pick findings: values of one flag are alternatives, and different flags must \
+         all match. Repeat a flag for each value; --kind, --severity and --response-state also \
+         take values joined with commas, while --review and --finding take one id each time. --severity none is a finding with \
          no severity; --min-severity major is major or critical. --needs-response is a weakness, \
          question or requested change with no response yet, on a review that takes responses. \
          --review and --finding must name ids the target shows (exit 2, review_selection_invalid). \
@@ -667,13 +685,9 @@ pub enum ReviewsCommand {
         #[arg(long, value_name = "STANCE", value_enum, conflicts_with = "batch")]
         status: Option<crate::hub::ResponseStance>,
 
-        /// The reply, Markdown with TeX
-        #[arg(
-            long,
-            value_name = "TEXT",
-            allow_hyphen_values = true,
-            conflicts_with_all = ["body_file", "batch"]
-        )]
+        /// The reply, Markdown with TeX. A reply starting with - goes as --body=-TEXT, or in a
+        /// file with --body-file
+        #[arg(long, value_name = "TEXT", conflicts_with_all = ["body_file", "batch"])]
         body: Option<String>,
 
         /// Read the reply from FILE, or from stdin with -
@@ -709,20 +723,16 @@ pub enum ReviewsCommand {
         response: Option<Uuid>,
 
         /// The response's revision as last read; Hub refuses the change if it has moved on
-        #[arg(long, value_name = "REVISION")]
+        #[arg(long, value_name = "REVISION", allow_hyphen_values = true)]
         if_revision: Option<String>,
 
         /// The new stance
         #[arg(long, value_name = "STANCE", value_enum)]
         status: Option<crate::hub::ResponseStance>,
 
-        /// The new reply, Markdown with TeX
-        #[arg(
-            long,
-            value_name = "TEXT",
-            allow_hyphen_values = true,
-            conflicts_with = "body_file"
-        )]
+        /// The new reply, Markdown with TeX. A reply starting with - goes as --body=-TEXT, or in
+        /// a file with --body-file
+        #[arg(long, value_name = "TEXT", conflicts_with = "body_file")]
         body: Option<String>,
 
         /// Read the new reply from FILE, or from stdin with -
@@ -750,7 +760,7 @@ pub enum ReviewsCommand {
         response: Option<Uuid>,
 
         /// The response's revision as last read; Hub refuses the delete if it has moved on
-        #[arg(long, value_name = "REVISION")]
+        #[arg(long, value_name = "REVISION", allow_hyphen_values = true)]
         if_revision: Option<String>,
 
         /// Answer yes to "Delete this response?", once the researcher has
@@ -1695,7 +1705,7 @@ async fn reviews(command: ReviewsCommand, json: bool) -> Result<Exit, CliError> 
                 body: BodySource::new(body, body_file),
                 json,
             };
-            commands::reviews::edit(&hub, &ui, root, options).await
+            commands::reviews::edit(&hub, &ui, root, options, ctrl_c()).await
         }
         ReviewsCommand::Delete {
             target,
@@ -1714,7 +1724,7 @@ async fn reviews(command: ReviewsCommand, json: bool) -> Result<Exit, CliError> 
                 body: None,
                 json,
             };
-            commands::reviews::delete(&hub, &ui, root, options, yes).await
+            commands::reviews::delete(&hub, &ui, root, options, yes, ctrl_c()).await
         }
         ReviewsCommand::Done {
             target,
@@ -1729,7 +1739,7 @@ async fn reviews(command: ReviewsCommand, json: bool) -> Result<Exit, CliError> 
                 undo,
                 json,
             };
-            commands::reviews::done(&hub, &ui, root, options, yes).await
+            commands::reviews::done(&hub, &ui, root, options, yes, ctrl_c()).await
         }
     }
 }
@@ -2077,10 +2087,7 @@ mod tests {
             CliError::Hub(HubError::Network("x".into())),
             CliError::Hub(HubError::Untrusted("x".into())),
             CliError::Hub(HubError::RateLimited { retry_after: None }),
-            CliError::Hub(HubError::Unexpected {
-                status: 200,
-                detail: "x".into(),
-            }),
+            CliError::Hub(HubError::unexpected(200, "x")),
             CliError::Hub(HubError::Unsendable(vec![])),
             CliError::ValencyTomlMissing,
             CliError::ValencyToml(FileError::Io {
@@ -2138,7 +2145,10 @@ mod tests {
                 work: None,
             },
             ReviewError::ExactTargetRequired,
-            ReviewError::InputRequired("--x".into()),
+            ReviewError::InputRequired {
+                missing: "--x".into(),
+                why: "x",
+            },
             ReviewError::InputInvalid("x".into()),
             ReviewError::SelectionInvalid {
                 what: "x".into(),
@@ -2146,11 +2156,12 @@ mod tests {
             },
             ReviewError::Interrupted,
             ReviewError::Uncertain {
-                err: HubError::Network("x".into()),
+                cause: "hub_unreachable".into(),
+                status: None,
                 scope: crate::hub::ReviewScope::Version(crate::hub::WorkVersionId(
                     uuid::Uuid::nil(),
                 )),
-                response: None,
+                write: commands::reviews::Write::Done,
             },
         ]
         .map(CliError::Review);

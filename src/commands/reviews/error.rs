@@ -2,8 +2,11 @@ use std::fmt;
 
 use serde_json::{Map, Value, json};
 
+use super::render::line;
 use crate::exit::Exit;
-use crate::hub::{HubError, ResponseId, ReviewScope, SubmissionId, WorkId};
+use crate::hub::{
+    FindingId, ResponseId, ResponseStance, ReviewId, ReviewScope, SubmissionId, WorkId,
+};
 use crate::next::{Next, Who};
 
 /// The reviews commands' own failures. Hub's refusals stay `CliError::Hub`.
@@ -18,21 +21,82 @@ pub enum ReviewError {
     },
     /// A write without a terminal needs `--version` or `--submission`.
     ExactTargetRequired,
-    /// A write without a terminal is missing these flags.
-    InputRequired(String),
+    /// Inputs that weren't asked for, and why nothing asked.
+    InputRequired { missing: String, why: &'static str },
     /// A flag's value, a body or a batch file that can't be sent.
     InputInvalid(String),
     /// A review, finding or response id this target doesn't show.
     SelectionInvalid { what: String, visible: Vec<String> },
     /// Ctrl-C, Esc or a "no" before a write: nothing more was sent.
     Interrupted,
-    /// A write whose answer was lost: Hub may or may not have it.
+    /// A write whose answer was lost: Hub may or may not have it. `cause` is an error code,
+    /// never Hub's text, which can echo the researcher's reply.
     Uncertain {
-        err: HubError,
+        cause: String,
+        status: Option<u16>,
         scope: ReviewScope,
-        response: Option<ResponseId>,
+        write: Write,
     },
 }
+
+/// The write an uncertain answer was for, with what a rerun needs to send it at most once.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Write {
+    /// `generated` when this CLI made the response id: running the same command again would
+    /// make another, so the rerun names this one.
+    Post {
+        review: ReviewId,
+        finding: FindingId,
+        stance: ResponseStance,
+        response: ResponseId,
+        generated: bool,
+    },
+    Edit {
+        review: ReviewId,
+        response: ResponseId,
+    },
+    Delete {
+        review: ReviewId,
+        response: ResponseId,
+    },
+    Done,
+}
+
+impl Write {
+    fn noun(&self) -> &'static str {
+        match self {
+            Write::Post { .. } => "reply",
+            Write::Edit { .. } => "edit",
+            Write::Delete { .. } => "deletion",
+            Write::Done => "done mark",
+        }
+    }
+
+    fn response(&self) -> Option<ResponseId> {
+        match self {
+            Write::Post { response, .. }
+            | Write::Edit { response, .. }
+            | Write::Delete { response, .. } => Some(*response),
+            Write::Done => None,
+        }
+    }
+
+    fn review(&self) -> Option<ReviewId> {
+        match self {
+            Write::Post { review, .. }
+            | Write::Edit { review, .. }
+            | Write::Delete { review, .. } => Some(*review),
+            Write::Done => None,
+        }
+    }
+}
+
+/// Why a write without prompts needs more flags.
+pub const NO_TERMINAL: &str = "without a terminal to ask on, every input is a flag";
+pub const ONE_RESPONSE: &str = "once --status, --body, --body-file or --response-id is given, \
+                                the rest of the response comes from flags too";
+pub const WITH_YES: &str = "with --yes nothing is asked, so every input is a flag";
+pub const NO_REVISION: &str = "Hub sent no revision for this response";
 
 const TARGET: Next = agent(
     "Run it in the paper's folder, whose valency.toml has a [hub] table once valency submit has \
@@ -62,13 +126,23 @@ const INTERRUPTED: Next = Next {
     retry: true,
     who: Who::Researcher,
 };
-const UNCERTAIN: Next = Next {
-    step: "Hub may or may not have this change. Run the same command again, unchanged: the same \
-           response id replays a post, and a read shows whether an edit, delete or done mark \
-           landed.",
+const REPLAY: Next = Next {
+    step: "Hub may or may not have this reply. Run the same command again, unchanged: the same \
+           response id replays the post instead of posting it twice.",
     retry: true,
     who: Who::Agent,
 };
+const REPLAY_WITH_ID: Next = agent(
+    "Hub may or may not have this reply, and its id was made for this run. Run respond again \
+     with --response-id set to this error's response_id, the same --version or --submission, \
+     --review, --finding and --status, and the same reply, so Hub replays it instead of posting \
+     it twice.",
+);
+const READ_BACK: Next = agent(
+    "Hub may or may not have this change. Read the target with valency reviews show --json and \
+     the same --version or --submission to see whether it landed, and run the command again \
+     only if it didn't.",
+);
 
 const fn agent(step: &'static str) -> Next {
     Next {
@@ -78,13 +152,35 @@ const fn agent(step: &'static str) -> Next {
     }
 }
 
+/// `--version ID` or `--submission ID`: the flag that names this scope again.
+pub fn scope_flag(scope: ReviewScope) -> String {
+    match scope {
+        ReviewScope::Version(v) => format!("--version {v}"),
+        ReviewScope::Submission(s) => format!("--submission {s}"),
+    }
+}
+
+/// One shell word for a finding id, quoted when it isn't plain.
+fn shell_word(text: &str) -> String {
+    let text = line(text);
+    if !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c))
+    {
+        text
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    }
+}
+
 impl ReviewError {
     pub fn code(&self) -> &'static str {
         match self {
             ReviewError::TargetMissing => "review_target_missing",
             ReviewError::PointerGone { .. } => "hub_pointer_not_found",
             ReviewError::ExactTargetRequired => "review_exact_target_required",
-            ReviewError::InputRequired(_) => "review_input_required",
+            ReviewError::InputRequired { .. } => "review_input_required",
             ReviewError::InputInvalid(_) => "review_input_invalid",
             ReviewError::SelectionInvalid { .. } => "review_selection_invalid",
             ReviewError::Interrupted => "interrupted",
@@ -97,11 +193,17 @@ impl ReviewError {
             ReviewError::TargetMissing => TARGET,
             ReviewError::PointerGone { .. } => POINTER_GONE,
             ReviewError::ExactTargetRequired => EXACT,
-            ReviewError::InputRequired(_) => INPUT,
+            ReviewError::InputRequired { .. } => INPUT,
             ReviewError::InputInvalid(_) => INVALID,
             ReviewError::SelectionInvalid { .. } => SELECTION,
             ReviewError::Interrupted => INTERRUPTED,
-            ReviewError::Uncertain { .. } => UNCERTAIN,
+            ReviewError::Uncertain { write, .. } => match write {
+                Write::Post {
+                    generated: true, ..
+                } => REPLAY_WITH_ID,
+                Write::Post { .. } => REPLAY,
+                Write::Edit { .. } | Write::Delete { .. } | Write::Done => READ_BACK,
+            },
         }
     }
 
@@ -111,7 +213,7 @@ impl ReviewError {
             ReviewError::Interrupted | ReviewError::Uncertain { .. } => Exit::Incomplete,
             ReviewError::TargetMissing
             | ReviewError::ExactTargetRequired
-            | ReviewError::InputRequired(_)
+            | ReviewError::InputRequired { .. }
             | ReviewError::InputInvalid(_)
             | ReviewError::SelectionInvalid { .. } => Exit::Usage,
         }
@@ -128,17 +230,37 @@ impl ReviewError {
                 error.insert("work_id".into(), json!(work.map(|w| w.to_string())));
             }
             ReviewError::Uncertain {
-                err,
+                cause,
+                status,
                 scope,
-                response,
+                write,
             } => {
-                error.insert("cause".into(), json!(err.code()));
+                error.insert("cause".into(), json!(cause));
+                error.insert("http_status".into(), json!(status));
                 let (kind, id) = match scope {
                     ReviewScope::Version(v) => ("work_version_id", v.to_string()),
                     ReviewScope::Submission(s) => ("submission_id", s.to_string()),
                 };
                 error.insert(kind.into(), json!(id));
-                error.insert("response_id".into(), json!(response.map(|r| r.to_string())));
+                error.insert(
+                    "review_id".into(),
+                    json!(write.review().map(|r| r.to_string())),
+                );
+                error.insert(
+                    "response_id".into(),
+                    json!(write.response().map(|r| r.to_string())),
+                );
+                if let Write::Post {
+                    finding,
+                    stance,
+                    generated,
+                    ..
+                } = write
+                {
+                    error.insert("finding_id".into(), json!(finding.as_str()));
+                    error.insert("response_status".into(), json!(stance.key()));
+                    error.insert("response_id_generated".into(), json!(generated));
+                }
             }
             _ => {}
         }
@@ -163,10 +285,9 @@ impl fmt::Display for ReviewError {
                 "Without a terminal to confirm on, a write needs an exact target, --version or \
                  --submission (review_exact_target_required)."
             ),
-            ReviewError::InputRequired(missing) => write!(
-                f,
-                "Without a terminal to ask on, this needs {missing} (review_input_required)."
-            ),
+            ReviewError::InputRequired { missing, why } => {
+                write!(f, "This needs {missing}: {why} (review_input_required).")
+            }
             ReviewError::InputInvalid(what) => {
                 write!(f, "{} (review_input_invalid).", what.trim_end_matches('.'))
             }
@@ -177,21 +298,54 @@ impl fmt::Display for ReviewError {
                     what.trim_end_matches('.')
                 )?;
                 if !visible.is_empty() {
-                    write!(f, "\n  These are: {}", visible.join(", "))?;
+                    let shown: Vec<String> = visible.iter().map(|v| line(v)).collect();
+                    write!(f, "\n  These are: {}", shown.join(", "))?;
                 }
                 Ok(())
             }
             ReviewError::Interrupted => write!(f, "Stopped before sending (interrupted)."),
-            ReviewError::Uncertain { err, response, .. } => {
+            ReviewError::Uncertain {
+                cause,
+                status,
+                scope,
+                write,
+            } => {
                 write!(
                     f,
-                    "The write's answer from Hub was lost, so it may or may not have landed \
-                     (review_write_uncertain): {err}"
+                    "Hub's answer to the {} was lost, so it may or may not have landed \
+                     (review_write_uncertain).\n  cause: {}",
+                    write.noun(),
+                    line(cause)
                 )?;
-                if let Some(response) = response {
+                if let Some(status) = status {
+                    write!(f, ", HTTP {status}")?;
+                }
+                if let Some(response) = write.response() {
                     write!(f, "\n  response_id: {response}")?;
                 }
-                Ok(())
+                match write {
+                    Write::Post {
+                        review,
+                        finding,
+                        stance,
+                        response,
+                        generated: true,
+                    } => write!(
+                        f,
+                        "\n  To post it at most once: valency reviews respond {} --review \
+                         {review} --finding {} --status {} --response-id {response}, with the \
+                         same --body or --body-file",
+                        scope_flag(*scope),
+                        shell_word(finding.as_str()),
+                        stance.key()
+                    ),
+                    Write::Post { .. } => Ok(()),
+                    Write::Edit { .. } | Write::Delete { .. } | Write::Done => write!(
+                        f,
+                        "\n  Read it back first: valency reviews show {} --json",
+                        scope_flag(*scope)
+                    ),
+                }
             }
         }
     }

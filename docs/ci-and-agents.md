@@ -112,19 +112,25 @@ valency reviews status --wait 20m --json
 
 From another checkout, add `--work "$WORK_ID"`, and `--request` with `review_choice.review_request_id` when it is set. The first answer's `target.work_version_id` names the exact version; use it as `--version` from then on.
 
-Exit `0` means the review is ready, `1` that it won't arrive (`status` says why), and `75` that it is still on its way: rerun with the `--version` and `--request` that `next` names. Then save the review as a job artifact:
+Exit `0` means the review is ready, `1` that it won't arrive (`status` says why, or an `error` object when Hub refused the read), and `75` that it is still on its way: run it again, with `--version` once `target.work_version_id` names a version, and `--request` when `request.id` is set.
+
+Keep review files out of the checkout: the paper folder's files can be packed into the next submission. Write them to the runner's temporary folder:
 
 ```sh
-valency reviews show --version "$VERSION_ID" --json > review.json
+REVIEWS="$RUNNER_TEMP/valency-reviews"
+mkdir -p -m 700 "$REVIEWS"
+valency reviews show --version "$VERSION_ID" --json > "$REVIEWS/review.json"
 ```
 
-Post responses only when the researcher wrote or approved them. Give each a UUID once and keep it with the job, so a rerun replays rather than posting twice:
+A full read holds the review's findings, including requested changes that stay with the author team, and the researcher's replies. Before you upload it as a job artifact, check who can download the repository's artifacts (on a public repository, anyone can) and set a short retention, such as `retention-days: 7`. Otherwise keep it out of artifacts and logs.
+
+Post responses only when the researcher wrote or approved them. Give each a UUID once and keep it with the job, so a rerun replays rather than posting twice. Keep the batch file in the same private folder:
 
 ```sh
-valency reviews respond --version "$VERSION_ID" --batch replies.json --json
+valency reviews respond --version "$VERSION_ID" --batch "$REVIEWS/replies.json" --json
 ```
 
-If the batch exits `75`, or an entry is `uncertain`, run the same command with the same file. Marking the responses done (`valency reviews done --seen-review ... --yes`) is the researcher's statement that they read every review; leave it to them.
+If the batch exits `75`, or an entry is `uncertain`, run the same command with the same file. On exit `1`, the batch's `next` and `who` come from the entry it stopped at. Marking the responses done (`valency reviews done --seen-review ... --yes`) is the researcher's statement that they read every review; leave it to them.
 
 ### Handle Hub duplicate prompts in CI
 

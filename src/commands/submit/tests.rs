@@ -3235,10 +3235,7 @@ mod review_choice {
     #[tokio::test(start_paused = true)]
     async fn a_404_on_an_open_upload_stops_before_finalize() {
         let dir = choosing(ReviewChoice::ReviewAndDoi, "");
-        let no_route = HubError::Unexpected {
-            status: 404,
-            detail: r#"{"detail":"Not Found"}"#.into(),
-        };
+        let no_route = HubError::unexpected(404, r#"{"detail":"Not Found"}"#);
         let hub = saves(FakeHub::default())
             .review_choice_replies([Err(no_route)])
             .submission_replies(states([AwaitingUpload, ReadyToFinalize]));

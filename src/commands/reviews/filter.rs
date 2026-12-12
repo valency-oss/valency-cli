@@ -237,7 +237,10 @@ impl FindingFilter {
             let mut visible: Vec<String> = ids.iter().map(|&id| id.to_owned()).collect();
             visible.dedup();
             return Err(ReviewError::SelectionInvalid {
-                what: format!("No review shown has a finding {missing}"),
+                what: format!(
+                    "No review shown has a finding {}",
+                    super::render::line(missing)
+                ),
                 visible,
             });
         }

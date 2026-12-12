@@ -380,6 +380,71 @@ async fn rate_limits_back_off_and_give_up_after_a_minute() {
     );
 }
 
+/// An outage's Retry-After holds whatever its body; a wait stops rather than retrying early.
+#[tokio::test(start_paused = true)]
+async fn an_outage_asking_for_longer_than_the_wait_stops_with_its_delay() {
+    let wait = Some(Duration::from_secs(120));
+    let gateway = HubError::Unexpected {
+        status: 503,
+        detail: "<html>busy</html>".into(),
+        retry_after: wait,
+    };
+    let hub = FakeHub::default().reviews_replies([Err(gateway), Ok(ready())]);
+    let seen = watch(
+        &hub,
+        ReviewSelector::Version(VERSION),
+        false,
+        Some(Duration::from_secs(3)),
+    )
+    .await;
+    let stop = seen.stop.unwrap();
+    assert_eq!(stop.reason, StopReason::HubUnavailable);
+    assert_eq!(stop.retry_after, wait);
+    assert_eq!(reads(&hub).len(), 1);
+}
+
+/// A retry's slow read ends with its episode, and a Retry-After too large to add stops at once.
+#[tokio::test(start_paused = true)]
+async fn a_slow_retry_cant_outlast_the_minute_and_a_huge_delay_doesnt_panic() {
+    let hub = FakeHub::default()
+        .reviews_replies([
+            Err(HubError::RateLimited {
+                retry_after: Some(Duration::from_secs(59)),
+            }),
+            Ok(ready()),
+        ])
+        .review_delay(Duration::from_secs(3));
+    let start = Instant::now();
+    let seen = watch(
+        &hub,
+        ReviewSelector::Version(VERSION),
+        false,
+        Some(Duration::from_secs(90)),
+    )
+    .await;
+    assert_eq!(seen.stop.unwrap().reason, StopReason::RateLimited);
+    assert_eq!(
+        start.elapsed(),
+        Duration::from_secs(63),
+        "first refusal at 3 s, plus 60"
+    );
+
+    let hub = FakeHub::default().reviews_replies([Err(HubError::RateLimited {
+        retry_after: Some(Duration::from_secs(u64::MAX)),
+    })]);
+    let seen = watch(
+        &hub,
+        ReviewSelector::Version(VERSION),
+        false,
+        Some(Duration::from_secs(90)),
+    )
+    .await;
+    let stop = seen.stop.unwrap();
+    assert_eq!(stop.reason, StopReason::RateLimited);
+    assert_eq!(stop.retry_after, Some(Duration::from_secs(u64::MAX)));
+    assert_eq!(reads(&hub).len(), 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn other_refusals_are_errors_at_once() {
     let hub = FakeHub::default().reviews_replies([Err(fake::api_error(404, "not_found"))]);
@@ -394,7 +459,8 @@ async fn other_refusals_are_errors_at_once() {
     )
     .await
     .unwrap_err();
-    assert_eq!(err.code(), "not_found");
+    assert_eq!(err.err.code(), "not_found");
+    assert!(err.first);
 }
 
 #[tokio::test(start_paused = true)]
@@ -550,6 +616,30 @@ async fn no_target_and_a_stale_upload_are_their_own_errors() {
     )
     .await
     .unwrap_err();
+    assert_eq!(err.code(), "not_found");
+}
+
+/// Only the first lookup of the folder's own submission, without --request, means the pointer is
+/// gone: a missing request, or the version the wait pinned, is Hub's own not_found.
+#[tokio::test(start_paused = true)]
+async fn only_the_first_folder_lookup_without_a_request_is_a_stale_pointer() {
+    let folder = folder(&format!("[hub]\nsubmission = \"{SUBMISSION}\"\n"));
+    let hub = FakeHub::default().reviews_replies([Err(fake::api_error(404, "not_found"))]);
+    let mut asked = options(TargetFlags::default(), None, None);
+    asked.request = Some(REQUEST.0);
+    let err = read(&hub, &Script::default(), folder.path(), asked, never())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "not_found");
+
+    let hub = FakeHub::default().reviews_replies([
+        Ok(on_its_way(RequestStage::Running)),
+        Err(fake::api_error(404, "not_found")),
+    ]);
+    let waited = options(TargetFlags::default(), Some(Duration::from_secs(600)), None);
+    let err = read(&hub, &Script::default(), folder.path(), waited, never())
+        .await
+        .unwrap_err();
     assert_eq!(err.code(), "not_found");
 }
 
@@ -907,6 +997,116 @@ fn terminal_text_loses_controls_but_json_keeps_hubs_text() {
     };
     let value = report::snapshot_json(&seen, Some((&view, &filter)), "m", &hint);
     assert_eq!(value["title"], "Sparse\u{1b}[31m \u{202E}Kernel");
+}
+
+/// A reviewer picks finding ids freely: escapes, bidi marks and line breaks reach the terminal
+/// as plain text, and one long id doesn't pad every other row.
+#[test]
+fn a_reviewers_finding_id_is_one_safe_line_and_a_long_one_pads_only_itself() {
+    let mut s = ready();
+    if let ReviewContents::Full(reviews) = &mut s.contents {
+        let first = reviews[0].findings[0].clone();
+        let mut sneaky = first.clone();
+        sneaky.id = FindingId::parse("evil\u{1b}[31m\u{202E}id\nnext").unwrap();
+        let mut long = first.clone();
+        long.id = FindingId::parse(&"x".repeat(200)).unwrap();
+        reviews[0].findings = vec![first, sneaky, long];
+    }
+    let filter = FindingFilter::new(&FilterFlags::default());
+    let view = filter.apply(&s);
+    for full in [false, true] {
+        let text = render::show(&Page::plain(), &s, &view, &filter, full, "").join("\n");
+        assert!(
+            !text.contains('\u{1b}') && !text.contains('\u{202E}'),
+            "{text:?}"
+        );
+        assert!(text.contains("  evil [31m id next"), "{text}");
+        let short = text
+            .lines()
+            .find(|l| l.starts_with("  weakness-1"))
+            .unwrap();
+        assert!(
+            short.starts_with(&format!("  weakness-1{}  [", " ".repeat(14))),
+            "{short:?}"
+        );
+    }
+
+    let err = filter_error("evil\u{1b}[31m");
+    let shown = CliError::from(err).to_string();
+    assert!(!shown.contains('\u{1b}'), "{shown:?}");
+}
+
+fn filter_error(id: &str) -> ReviewError {
+    let mut s = ready();
+    if let ReviewContents::Full(reviews) = &mut s.contents {
+        reviews[0].findings[0].id = FindingId::parse(id).unwrap();
+    }
+    let filter = FindingFilter::new(&FilterFlags {
+        findings: vec!["nope\u{1b}[0m".into()],
+        ..Default::default()
+    });
+    let err = filter.check(s.reviews().unwrap()).unwrap_err();
+    let ReviewError::SelectionInvalid { visible, .. } = &err else {
+        panic!("{err:?}")
+    };
+    assert_eq!(
+        visible,
+        &[id.to_owned()],
+        "JSON keeps the id as Hub sent it"
+    );
+    err
+}
+
+/// Expanded, an untitled finding shows its whole text once, and a text anchor that differs
+/// from the quote shows too.
+#[test]
+fn an_untitled_multiline_finding_shows_all_its_text_when_expanded() {
+    let mut s = ready();
+    if let ReviewContents::Full(reviews) = &mut s.contents {
+        let finding = &mut reviews[0].findings[0];
+        finding.title = None;
+        finding.text = "One\nTwo, the half that asks the question".into();
+        finding.evidence[0].text_anchor = Some("holds for every distribution".into());
+    }
+    let filter = FindingFilter::new(&FilterFlags::default());
+    let view = filter.apply(&s);
+    let full = render::show(&Page::plain(), &s, &view, &filter, true, "").join("\n");
+    assert!(
+        full.contains("Two, the half that asks the question"),
+        "{full}"
+    );
+    assert_eq!(
+        full.matches("One").count(),
+        1,
+        "no snippet repeats it: {full}"
+    );
+    assert!(
+        full.contains("> the bound holds for every training distribution"),
+        "{full}"
+    );
+    assert!(
+        full.contains("Anchor: holds for every distribution"),
+        "{full}"
+    );
+
+    let finding = &s.reviews().unwrap()[0].findings[0];
+    let view = filter::FindingView {
+        finding,
+        state: ResponseState::NeedsResponse,
+    };
+    let walk = render::one_finding(&Page::plain(), &view).join("\n");
+    assert!(
+        walk.contains("Two, the half that asks the question"),
+        "{walk}"
+    );
+
+    let compact =
+        render::show(&Page::plain(), &s, &filter.apply(&s), &filter, false, "").join("\n");
+    assert!(
+        compact.contains("  One"),
+        "the snippet stays in the list: {compact}"
+    );
+    assert!(!compact.contains("Two,"), "{compact}");
 }
 
 #[test]
@@ -1337,6 +1537,9 @@ mod writes {
         assert!(writes(&hub).is_empty());
     }
 
+    /// A revision as Hub makes them, 43 base64url characters, starting with a dash.
+    const REV: &str = "-8v1nYbKXJ9m3FQx2c0wT7dLr5uHeZ4aPjS6gNoBi1k";
+
     fn change(revision: Option<&str>, status: Option<ResponseStance>) -> ChangeOptions {
         ChangeOptions {
             target: exact(),
@@ -1360,16 +1563,24 @@ mod writes {
             &hub,
             &ui,
             Path::new("."),
-            change(Some("r1"), Some(ResponseStance::Addressed)),
+            change(Some(REV), Some(ResponseStance::Addressed)),
+            never(),
         )
         .await
         .unwrap();
-        let unconfirmed = delete(&hub, &ui, Path::new("."), change(Some("r1"), None), false)
-            .await
-            .unwrap_err();
+        let unconfirmed = delete(
+            &hub,
+            &ui,
+            Path::new("."),
+            change(Some(REV), None),
+            false,
+            never(),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(unconfirmed.code(), "confirmation_needed");
 
-        let revision = ResponseRevision::parse("r1").unwrap();
+        let revision = ResponseRevision::parse(REV).unwrap();
         assert_eq!(
             writes(&hub),
             [Call::EditResponse {
@@ -1385,6 +1596,7 @@ mod writes {
             &ui,
             Path::new("."),
             change(None, Some(ResponseStance::Addressed)),
+            never(),
         )
         .await
         .unwrap_err();
@@ -1396,13 +1608,13 @@ mod writes {
     async fn delete_with_yes_sends_it() {
         let hub = FakeHub::default().delete_response_replies([Ok(())]);
         let ui = Script::answering([true]);
-        let mut options = change(Some("\"r1\""), None);
+        let mut options = change(Some(&format!("\"{REV}\"")), None);
         options.json = true;
-        delete(&hub, &ui, Path::new("."), options, true)
+        delete(&hub, &ui, Path::new("."), options, true, never())
             .await
             .unwrap();
         assert!(
-            matches!(&writes(&hub)[0], Call::DeleteResponse { revision, .. } if revision.as_str() == "r1")
+            matches!(&writes(&hub)[0], Call::DeleteResponse { revision, .. } if revision.as_str() == REV)
         );
     }
 
@@ -1422,8 +1634,12 @@ mod writes {
             undo: true,
             json: true,
         };
-        done(&hub, &ui, Path::new("."), seen, true).await.unwrap();
-        done(&hub, &ui, Path::new("."), clear, true).await.unwrap();
+        done(&hub, &ui, Path::new("."), seen, true, never())
+            .await
+            .unwrap();
+        done(&hub, &ui, Path::new("."), clear, true, never())
+            .await
+            .unwrap();
         assert_eq!(
             writes(&hub),
             [
@@ -1450,11 +1666,717 @@ mod writes {
             Path::new("."),
             unseen,
             true,
+            never(),
         )
         .await
         .unwrap_err();
         assert_eq!(err.code(), "review_input_required");
         assert!(err.to_string().contains("--seen-review"), "{err}");
+    }
+
+    /// A post whose id this run made can't be replayed by running the same command: the error
+    /// names that id, and the advised rerun replays it rather than posting twice.
+    #[tokio::test]
+    async fn a_lost_post_with_a_made_up_id_says_to_rerun_with_that_id() {
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(ready())])
+            .post_response_replies([Err(HubError::Network("reset".into())), Ok(posted(false))]);
+        let mut options = one(Some(ResponseStance::Addressed), Some("private reply words"));
+        options.response_id = None;
+        let err = respond(
+            &hub,
+            &Script::without_terminal(),
+            Path::new("."),
+            options,
+            never(),
+        )
+        .await
+        .unwrap_err();
+        let Call::PostResponse { new, .. } = &writes(&hub)[0] else {
+            panic!()
+        };
+        let id = new.id;
+        assert_eq!(Exit::from(&err), Exit::Incomplete);
+        let json = err.json()["error"].clone();
+        assert_eq!(json["retry"], false, "the command must change");
+        assert_eq!(json["response_id"], id.to_string());
+        assert_eq!(json["response_id_generated"], true);
+        assert_eq!(json["finding_id"], "weakness-1");
+        assert_eq!(json["response_status"], "addressed");
+        assert!(json["next"].as_str().unwrap().contains("--response-id"));
+        let text = err.to_string();
+        assert!(
+            text.contains(&format!(
+                "valency reviews respond --version {VERSION} --review {REVIEW} --finding \
+                 weakness-1 --status addressed --response-id {id}"
+            )),
+            "{text}"
+        );
+        assert!(!text.contains("private") && !json.to_string().contains("private"));
+
+        let mut rerun = one(Some(ResponseStance::Addressed), Some("private reply words"));
+        rerun.response_id = Some(id.0);
+        respond(
+            &hub,
+            &Script::without_terminal(),
+            Path::new("."),
+            rerun,
+            never(),
+        )
+        .await
+        .unwrap();
+        let ids: Vec<ResponseId> = writes(&hub)
+            .iter()
+            .map(|c| match c {
+                Call::PostResponse { new, .. } => new.id,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(ids, [id, id]);
+    }
+
+    /// An uncertain edit, delete or done mark says to read the target back, never to rerun as is.
+    #[tokio::test]
+    async fn a_lost_edit_delete_or_done_says_to_read_back_first() {
+        let lost = || HubError::Network("reset".into());
+        let hub = FakeHub::default()
+            .edit_response_replies([Err(lost())])
+            .delete_response_replies([Err(lost())])
+            .set_done_replies([Err(lost())]);
+        let ui = Script::without_terminal();
+        let seen = DoneOptions {
+            target: exact(),
+            seen: vec![REVIEW.0],
+            undo: false,
+            json: true,
+        };
+        let errs = [
+            edit(
+                &hub,
+                &ui,
+                Path::new("."),
+                change(Some(REV), Some(ResponseStance::Addressed)),
+                never(),
+            )
+            .await
+            .unwrap_err(),
+            delete(
+                &hub,
+                &ui,
+                Path::new("."),
+                change(Some(REV), None),
+                true,
+                never(),
+            )
+            .await
+            .unwrap_err(),
+            done(&hub, &ui, Path::new("."), seen, true, never())
+                .await
+                .unwrap_err(),
+        ];
+        for err in errs {
+            assert_eq!(err.code(), "review_write_uncertain");
+            assert_eq!(Exit::from(&err), Exit::Incomplete);
+            assert!(!err.next().retry);
+            assert!(
+                err.next().step.contains("valency reviews show"),
+                "{}",
+                err.next().step
+            );
+            assert!(
+                err.to_string()
+                    .contains(&format!("valency reviews show --version {VERSION} --json")),
+                "{err}"
+            );
+        }
+    }
+
+    /// Ctrl-C once a write is out leaves it uncertain, for every write; Ctrl-C before one goes
+    /// out sends nothing.
+    #[tokio::test(start_paused = true)]
+    async fn ctrl_c_while_a_write_is_out_is_uncertain_and_before_it_sends_nothing() {
+        let hub = || {
+            FakeHub::default()
+                .reviews_replies([Ok(ready())])
+                .post_response_replies([Ok(posted(true))])
+                .edit_response_replies([Ok(fake::review_response())])
+                .delete_response_replies([Ok(())])
+                .set_done_replies([Ok(ready().responses_done)])
+                .review_delay(Duration::from_secs(10))
+        };
+        // The post goes out after its 10 s read; the others go out at once.
+        let soon = || tokio::time::sleep(Duration::from_secs(5));
+        let ui = Script::without_terminal();
+        let seen = || DoneOptions {
+            target: exact(),
+            seen: vec![REVIEW.0],
+            undo: false,
+            json: true,
+        };
+        let one_hub = hub();
+        let posted = respond(
+            &one_hub,
+            &ui,
+            Path::new("."),
+            one(Some(ResponseStance::Addressed), Some("x")),
+            tokio::time::sleep(Duration::from_secs(15)),
+        )
+        .await
+        .unwrap_err();
+        let edit_hub = hub();
+        let edited = edit(
+            &edit_hub,
+            &ui,
+            Path::new("."),
+            change(Some(REV), Some(ResponseStance::Addressed)),
+            soon(),
+        )
+        .await
+        .unwrap_err();
+        let delete_hub = hub();
+        let deleted = delete(
+            &delete_hub,
+            &ui,
+            Path::new("."),
+            change(Some(REV), None),
+            true,
+            soon(),
+        )
+        .await
+        .unwrap_err();
+        let done_hub = hub();
+        let marked = done(&done_hub, &ui, Path::new("."), seen(), true, soon())
+            .await
+            .unwrap_err();
+        for (err, hub) in [
+            (posted, one_hub),
+            (edited, edit_hub),
+            (deleted, delete_hub),
+            (marked, done_hub),
+        ] {
+            assert_eq!(err.code(), "review_write_uncertain", "{err}");
+            assert_eq!(err.json()["error"]["cause"], "interrupted");
+            assert_eq!(writes(&hub).len(), 1);
+        }
+        // The read before the post takes 10 s; Ctrl-C at 5 s stops before anything is sent.
+        let early = hub();
+        let err = respond(
+            &early,
+            &ui,
+            Path::new("."),
+            one(Some(ResponseStance::Addressed), Some("x")),
+            tokio::time::sleep(Duration::from_secs(5)),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "interrupted");
+        assert!(writes(&early).is_empty());
+    }
+
+    /// In the walk too: Ctrl-C after "yes", while the reply is out, isn't "nothing was sent".
+    #[tokio::test(start_paused = true)]
+    async fn ctrl_c_during_the_walks_post_and_done_mark_is_uncertain() {
+        let script = || {
+            Script::new([
+                ("How are you responding", Reply::Pick("Will address")),
+                ("Write the reply", Reply::Compose("We will.")),
+            ])
+            .with_answers([true])
+        };
+        let walk = || RespondOptions {
+            target: exact(),
+            filters: FilterFlags::default(),
+            response_id: None,
+            status: None,
+            body: None,
+            batch: None,
+            json: false,
+        };
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(unanswered())])
+            .post_response_replies([Ok(posted(true))]);
+        let hub = hub.review_delay(Duration::from_secs(10));
+        // The first read answers at 10 s; the post goes out then and is still out at 15 s.
+        let err = respond(
+            &hub,
+            &script(),
+            Path::new("."),
+            walk(),
+            tokio::time::sleep(Duration::from_secs(15)),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "review_write_uncertain", "{err}");
+        assert_eq!(writes(&hub).len(), 1);
+
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(unanswered()), Ok(ready())])
+            .post_response_replies([Ok(posted(true))])
+            .set_done_replies([Ok(ready().responses_done)])
+            .review_delay(Duration::from_secs(10));
+        // Read 10 s, post 20 s, read again 30 s, then the done mark is out at 35 s.
+        let err = respond(
+            &hub,
+            &script().with_answers([true]),
+            Path::new("."),
+            walk(),
+            tokio::time::sleep(Duration::from_secs(35)),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "review_write_uncertain", "{err}");
+        assert_eq!(err.json()["error"]["response_id"], serde_json::Value::Null);
+        assert!(matches!(writes(&hub).last(), Some(Call::SetDone { .. })));
+    }
+
+    /// --json never prompts: without --yes, delete and done exit 2 before any write, even at a
+    /// terminal.
+    #[tokio::test]
+    async fn json_never_prompts_for_a_delete_or_done_mark() {
+        let hub = FakeHub::default();
+        let ui = Script::default();
+        let err = delete(
+            &hub,
+            &ui,
+            Path::new("."),
+            change(Some(REV), None),
+            false,
+            never(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "confirmation_needed");
+        for undo in [false, true] {
+            let options = DoneOptions {
+                target: exact(),
+                seen: if undo { vec![] } else { vec![REVIEW.0] },
+                undo,
+                json: true,
+            };
+            let err = done(&hub, &ui, Path::new("."), options, false, never())
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), "confirmation_needed");
+            assert_eq!(Exit::from(&err), Exit::Usage);
+        }
+        assert!(ui.asked.borrow().is_empty(), "nothing asked");
+        assert!(hub.calls().is_empty());
+    }
+
+    /// Without a prompt, a loose target is review_exact_target_required for every write.
+    #[tokio::test]
+    async fn every_write_without_a_prompt_needs_an_exact_target() {
+        let hub = FakeHub::default();
+        let ui = Script::without_terminal();
+        let loose = || TargetFlags {
+            work: Some(WorkKey::parse("W_7h3pd2qa").unwrap()),
+            ..TargetFlags::default()
+        };
+        let mut edited = change(Some(REV), Some(ResponseStance::Addressed));
+        edited.target = loose();
+        let mut deleted = change(Some(REV), None);
+        deleted.target = loose();
+        let marked = DoneOptions {
+            target: loose(),
+            seen: vec![REVIEW.0],
+            undo: false,
+            json: true,
+        };
+        let errs = [
+            edit(&hub, &ui, Path::new("."), edited, never())
+                .await
+                .unwrap_err(),
+            delete(&hub, &ui, Path::new("."), deleted, true, never())
+                .await
+                .unwrap_err(),
+            done(&hub, &ui, Path::new("."), marked, true, never())
+                .await
+                .unwrap_err(),
+        ];
+        for err in errs {
+            assert_eq!(err.code(), "review_exact_target_required");
+        }
+        assert!(hub.calls().is_empty());
+    }
+
+    /// At a terminal, a missing flag says why it wasn't asked for, not that there's no terminal.
+    #[tokio::test]
+    async fn a_missing_flag_at_a_terminal_says_why_nothing_asked() {
+        let hub = FakeHub::default();
+        let mut partial = one(Some(ResponseStance::Addressed), None);
+        partial.json = false;
+        let err = respond(&hub, &Script::default(), Path::new("."), partial, never())
+            .await
+            .unwrap_err();
+        let text = err.to_string();
+        assert!(!text.contains("Without a terminal"), "{text}");
+        assert!(text.contains("once --status, --body"), "{text}");
+
+        let yes = DoneOptions {
+            target: exact(),
+            seen: vec![],
+            undo: false,
+            json: false,
+        };
+        let err = done(&hub, &Script::default(), Path::new("."), yes, true, never())
+            .await
+            .unwrap_err();
+        let text = err.to_string();
+        assert!(!text.contains("Without a terminal"), "{text}");
+        assert!(text.contains("with --yes"), "{text}");
+        assert!(hub.calls().is_empty());
+    }
+
+    /// One response names its finding; the walk's filters with it exit 2 before any request.
+    #[tokio::test]
+    async fn one_response_refuses_the_walks_filters() {
+        let hub = FakeHub::default();
+        for filters in [
+            FilterFlags {
+                kinds: vec![KindFlag::Comment],
+                ..FilterFlags::default()
+            },
+            FilterFlags {
+                needs_response: true,
+                ..FilterFlags::default()
+            },
+            FilterFlags {
+                min_severity: Some(Level::Major),
+                ..FilterFlags::default()
+            },
+        ] {
+            let mut options = one(Some(ResponseStance::Addressed), Some("x"));
+            options.filters.kinds = filters.kinds;
+            options.filters.needs_response = filters.needs_response;
+            options.filters.min_severity = filters.min_severity;
+            let err = respond(
+                &hub,
+                &Script::without_terminal(),
+                Path::new("."),
+                options,
+                never(),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err.code(), "review_input_invalid");
+            assert_eq!(Exit::from(&err), Exit::Usage);
+        }
+        assert!(hub.calls().is_empty());
+    }
+
+    /// A reply to a strength or comment is kept but may not show on Hub's web page: one reply,
+    /// the walk and a batch all say so.
+    #[tokio::test]
+    async fn replies_to_strengths_say_the_web_may_not_show_them() {
+        let mut strength = unanswered();
+        if let ReviewContents::Full(reviews) = &mut strength.contents {
+            reviews[0].findings[0].kind = FindingKind::Strength;
+        }
+        let note = "may not show there";
+
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(strength.clone())])
+            .post_response_replies([Ok(posted(true))]);
+        let ui = Script::without_terminal();
+        respond(
+            &hub,
+            &ui,
+            Path::new("."),
+            one(Some(ResponseStance::Clarified), Some("Thanks.")),
+            never(),
+        )
+        .await
+        .unwrap();
+        assert!(ui.transcript().join("\n").contains(note));
+
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(strength.clone())])
+            .post_response_replies([Ok(posted(true))]);
+        let ui = Script::new([
+            ("How are you responding", Reply::Pick("Clarified")),
+            ("Write the reply", Reply::Compose("Thanks.")),
+        ])
+        .with_answers([true]);
+        let named = FilterFlags {
+            findings: vec!["weakness-1".into()],
+            ..FilterFlags::default()
+        };
+        let walk = RespondOptions {
+            target: exact(),
+            filters: named,
+            response_id: None,
+            status: None,
+            body: None,
+            batch: None,
+            json: false,
+        };
+        respond(&hub, &ui, Path::new("."), walk, never())
+            .await
+            .unwrap();
+        assert!(ui.transcript().join("\n").contains(note));
+
+        let dir = TempDir::new().unwrap();
+        let file = batch_file(
+            &dir,
+            json!({ "version": 1, "responses": [entry(1, "weakness-1", "Thanks.")] }),
+        );
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(strength)])
+            .post_response_replies([Ok(posted(true))]);
+        let ui = Script::without_terminal();
+        let options = RespondOptions {
+            batch: Some(file),
+            ..one(None, None)
+        };
+        respond(&hub, &ui, Path::new("."), options, never())
+            .await
+            .unwrap();
+        assert!(ui.transcript().join("\n").contains("Item 0: "));
+        assert!(ui.transcript().join("\n").contains(note));
+    }
+
+    /// A NUL in a later entry stops the whole file before the first post.
+    #[tokio::test]
+    async fn a_nul_anywhere_in_a_batch_sends_nothing() {
+        let dir = TempDir::new().unwrap();
+        let file = batch_file(
+            &dir,
+            json!({ "version": 1, "responses": [
+                entry(1, "weakness-1", "first"), entry(2, "weakness-1", "second\u{0}secret"),
+            ]}),
+        );
+        let hub = FakeHub::default();
+        let options = RespondOptions {
+            batch: Some(file),
+            ..one(None, None)
+        };
+        let err = respond(
+            &hub,
+            &Script::without_terminal(),
+            Path::new("."),
+            options,
+            never(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "review_input_invalid");
+        let text = err.to_string();
+        assert!(text.contains("responses[1].body"), "{text}");
+        assert!(!text.contains("secret"), "{text}");
+        assert!(hub.calls().is_empty());
+
+        let mut nul = one(Some(ResponseStance::Addressed), Some("a\u{0}b"));
+        nul.response_id = None;
+        let err = respond(
+            &hub,
+            &Script::without_terminal(),
+            Path::new("."),
+            nul,
+            never(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "review_input_invalid");
+        assert!(hub.calls().is_empty());
+    }
+
+    /// The batch's exit, next, retry and who come from the item it stopped at.
+    #[tokio::test]
+    async fn a_batch_stops_as_its_failed_items_error_says() {
+        let dir = TempDir::new().unwrap();
+        let file = batch_file(
+            &dir,
+            json!({ "version": 1, "responses": [entry(1, "weakness-1", "one")] }),
+        );
+        let run = |reply: HubError| {
+            let file = file.clone();
+            async move {
+                let hub = FakeHub::default()
+                    .reviews_replies([Ok(ready())])
+                    .post_response_replies([Err(reply)]);
+                let ui = Script::without_terminal();
+                let options = RespondOptions {
+                    batch: Some(file),
+                    ..one(None, None)
+                };
+                let exit = respond(&hub, &ui, Path::new("."), options, never())
+                    .await
+                    .unwrap();
+                (exit, ui.transcript().join("\n"))
+            }
+        };
+        let (exit, text) = run(HubError::RateLimited {
+            retry_after: Some(Duration::from_secs(120)),
+        })
+        .await;
+        assert_eq!(exit, Exit::Incomplete);
+        assert!(text.contains("120 seconds"), "{text}");
+
+        let (exit, text) = run(fake::api_error(403, "token_permission")).await;
+        assert_eq!(exit, Exit::Error);
+        assert!(text.contains("Settings > Access tokens"), "{text}");
+
+        let limited = CliError::from(HubError::RateLimited { retry_after: None });
+        let (status, exit, hint) = respond::batch_outcome(Some(&(0, limited)));
+        assert_eq!((status, exit), ("incomplete", Exit::Incomplete));
+        assert_eq!((hint.retry, hint.who), (true, crate::next::Who::Agent));
+        for code in ["token_permission", "review_response_forbidden"] {
+            let refused = CliError::from(fake::api_error(403, code));
+            let (status, exit, hint) = respond::batch_outcome(Some(&(0, refused)));
+            assert_eq!((status, exit), ("failed", Exit::Error));
+            assert_eq!(
+                (hint.retry, hint.who),
+                (false, crate::next::Who::Researcher)
+            );
+        }
+    }
+
+    /// An answer this CLI can't read may hold anything Hub's proxy echoed; none of it reaches
+    /// the error.
+    #[tokio::test]
+    async fn an_uncertain_write_never_shows_hubs_unreadable_answer() {
+        let echo = || HubError::unexpected(502, "PRIVATE-SENTINEL from the proxy");
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(ready())])
+            .post_response_replies([Err(echo())]);
+        let err = respond(
+            &hub,
+            &Script::without_terminal(),
+            Path::new("."),
+            one(Some(ResponseStance::Addressed), Some("x")),
+            never(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "review_write_uncertain");
+        assert!(!err.to_string().contains("SENTINEL"), "{err}");
+        assert!(!err.json().to_string().contains("SENTINEL"));
+        assert_eq!(err.json()["error"]["http_status"], 502);
+
+        let dir = TempDir::new().unwrap();
+        let file = batch_file(
+            &dir,
+            json!({ "version": 1, "responses": [entry(1, "weakness-1", "one")] }),
+        );
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(ready())])
+            .post_response_replies([Err(echo())]);
+        let ui = Script::without_terminal();
+        let options = RespondOptions {
+            batch: Some(file),
+            ..one(None, None)
+        };
+        respond(&hub, &ui, Path::new("."), options, never())
+            .await
+            .unwrap();
+        assert!(!ui.transcript().join("\n").contains("SENTINEL"));
+    }
+
+    /// The walk's last read is of the target it wrote to, not the --work it started from, and
+    /// it offers the done mark only when the target still waits for it.
+    #[tokio::test]
+    async fn the_walk_offers_done_only_for_its_own_target_when_it_waits() {
+        let script = || {
+            Script::new([
+                ("How are you responding", Reply::Pick("Will address")),
+                ("Write the reply", Reply::Compose("We will.")),
+            ])
+            .with_answers([true])
+        };
+        let work = || RespondOptions {
+            target: TargetFlags {
+                work: Some(WorkKey::parse("W_7h3pd2qa").unwrap()),
+                ..TargetFlags::default()
+            },
+            filters: FilterFlags::default(),
+            response_id: None,
+            status: None,
+            body: None,
+            batch: None,
+            json: false,
+        };
+        let mut not_pending = ready();
+        not_pending.responses_pending = false;
+        let mut closed = ready();
+        if let ReviewContents::Full(reviews) = &mut closed.contents {
+            let mut other = reviews[0].clone();
+            other.id = ReviewId(Uuid::from_u128(7));
+            other.viewer_can_respond = false;
+            other.findings[0].responses.clear();
+            reviews.push(other);
+        }
+        let mut published = ready();
+        if let ReviewContents::Full(reviews) = &mut published.contents {
+            reviews[0].accepts_responses = false;
+            reviews[0].findings[0].responses.clear();
+        }
+        for again in [not_pending, closed, published] {
+            let hub = FakeHub::default()
+                .reviews_replies([Ok(unanswered()), Ok(again)])
+                .post_response_replies([Ok(posted(true))]);
+            let ui = script();
+            respond(&hub, &ui, Path::new("."), work(), never())
+                .await
+                .unwrap();
+            assert_eq!(*ui.asked.borrow(), ["Post this reply?"], "no done offer");
+            let selectors: Vec<ReviewSelector> = hub
+                .calls()
+                .into_iter()
+                .filter_map(|c| match c {
+                    Call::Reviews { selector, .. } => Some(selector),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                selectors[1],
+                ReviewSelector::Version(VERSION),
+                "the pinned version, not --work"
+            );
+        }
+
+        let moved = upload(unanswered());
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(moved), Ok(ready())])
+            .post_response_replies([Ok(posted(true))]);
+        let ui = script();
+        let mut options = work();
+        options.target = TargetFlags {
+            submission: Some(SUBMISSION.0),
+            ..TargetFlags::default()
+        };
+        respond(&hub, &ui, Path::new("."), options, never())
+            .await
+            .unwrap();
+        assert_eq!(*ui.asked.borrow(), ["Post this reply?"]);
+        assert!(ui.transcript().join("\n").contains("became a version"));
+        assert!(!matches!(writes(&hub).last(), Some(Call::SetDone { .. })));
+    }
+
+    /// Esc in the response picker cancels at once, without the interview's stop question.
+    #[tokio::test]
+    async fn the_response_picker_cancels_on_esc() {
+        let mut two = ready();
+        if let ReviewContents::Full(reviews) = &mut two.contents {
+            let mut second = reviews[0].findings[0].responses[0].clone();
+            second.id = ResponseId(Uuid::from_u128(5));
+            reviews[0].findings[0].responses.push(second);
+        }
+        for deleting in [false, true] {
+            let hub = FakeHub::default().reviews_replies([Ok(two.clone())]);
+            let ui = Script::new([("Which response?", Reply::Cancel)]);
+            let mut options = change(None, None);
+            options.json = false;
+            options.review = None;
+            options.response = None;
+            let err = if deleting {
+                delete(&hub, &ui, Path::new("."), options, false, never()).await
+            } else {
+                edit(&hub, &ui, Path::new("."), options, never()).await
+            }
+            .unwrap_err();
+            assert_eq!(err.code(), "interrupted");
+            assert_eq!(ui.esc_cancels_from.get(), Some(0), "set before the picker");
+        }
     }
 
     /// The example with its one weakness unanswered.
@@ -1525,7 +2447,10 @@ mod writes {
         );
         let transcript = ui.transcript().join("\n");
         assert!(transcript.contains(POSTED_VISIBLE), "{transcript}");
-        assert!(transcript.contains("── 1 of 1 ──"), "{transcript}");
+        assert!(
+            transcript.contains(&format!("── 1 of 1 · review {REVIEW} ──")),
+            "{transcript}"
+        );
     }
 
     const POSTED_VISIBLE: &str =
@@ -1574,7 +2499,9 @@ mod writes {
         options.json = false;
         options.target = TargetFlags::default();
         options.target.version = Some(VERSION.0);
-        edit(&hub, &ui, Path::new("."), options).await.unwrap();
+        edit(&hub, &ui, Path::new("."), options, never())
+            .await
+            .unwrap();
         assert!(writes(&hub).is_empty());
     }
 }

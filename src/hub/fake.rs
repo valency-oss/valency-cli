@@ -2,8 +2,9 @@
 //! last reply repeats, so a test scripts only the replies that change. Requests go through the
 //! same mapping as `Hub`'s, so answers Hub's routes can't take fail here too.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -124,9 +125,26 @@ pub struct FakeHub {
     replies: RefCell<Replies>,
     calls: RefCell<Vec<Call>>,
     created: RefCell<Vec<Value>>,
+    /// How long a review read or write takes to answer once Hub has it.
+    review_delay: Cell<Duration>,
 }
 
 impl FakeHub {
+    /// Review reads and writes answer only after `delay`, as a slow Hub would; the call is
+    /// recorded when it is sent.
+    pub fn review_delay(self, delay: Duration) -> Self {
+        self.review_delay.set(delay);
+        self
+    }
+
+    async fn slow<T>(&self, answer: T) -> T {
+        let delay = self.review_delay.get();
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        answer
+    }
+
     pub fn calls(&self) -> Vec<Call> {
         self.calls.borrow().clone()
     }
@@ -266,7 +284,7 @@ impl HubApi for FakeHub {
             view,
             request,
         };
-        let snapshot = self.answer(call, |r| &mut r.reviews)?;
+        let snapshot = self.slow(self.answer(call, |r| &mut r.reviews)).await?;
         // As Hub answers each view: a status read carries only the reviews' ids.
         Ok(match view {
             ReviewReadView::Full => snapshot,
@@ -288,7 +306,7 @@ impl HubApi for FakeHub {
             review,
             new: new.clone(),
         };
-        self.answer(call, |r| &mut r.post_response)
+        self.slow(self.answer(call, |r| &mut r.post_response)).await
     }
 
     async fn edit_review_response(
@@ -306,7 +324,7 @@ impl HubApi for FakeHub {
             revision: revision.clone(),
             patch: patch.clone(),
         };
-        self.answer(call, |r| &mut r.edit_response)
+        self.slow(self.answer(call, |r| &mut r.edit_response)).await
     }
 
     async fn delete_review_response(
@@ -322,7 +340,8 @@ impl HubApi for FakeHub {
             response,
             revision: revision.clone(),
         };
-        self.answer(call, |r| &mut r.delete_response)
+        self.slow(self.answer(call, |r| &mut r.delete_response))
+            .await
     }
 
     async fn set_review_responses_done(
@@ -334,7 +353,7 @@ impl HubApi for FakeHub {
             scope,
             change: change.clone(),
         };
-        self.answer(call, |r| &mut r.set_done)
+        self.slow(self.answer(call, |r| &mut r.set_done)).await
     }
 }
 

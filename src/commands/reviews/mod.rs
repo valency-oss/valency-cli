@@ -14,6 +14,8 @@ use std::path::Path;
 use uuid::Uuid;
 
 pub use error::ReviewError;
+#[cfg(test)]
+pub use error::Write;
 pub use filter::{FilterFlags, KindFlag, Level, SeverityFlag, StateFlag};
 pub use lifecycle::{Wait, jitter};
 pub use respond::{
@@ -149,17 +151,20 @@ pub async fn read(
     )
     .await;
     ui.done_waiting();
-    let seen = seen.map_err(|err| target.explain(err))?;
-    let page = Page::stdout();
+    // Only the first lookup of the folder's own submission can find that pointer gone; a
+    // request, or the version it was pinned to, has its own not_found.
+    let seen = seen.map_err(|failed| match options.request {
+        None if failed.first => target.explain(failed.err),
+        _ => failed.err,
+    })?;
     if seen.stop.is_some() {
         let (message, hint) = report::stopped(&seen, again(&seen));
         let json = report::snapshot_json(&seen, None, &message, &hint);
-        let text = seen
-            .snapshot
-            .as_ref()
-            .map(|s| render::status(&page, s, &message))
-            .unwrap_or_else(|| vec![message.clone()]);
-        print(options.json, &text, &json, &message, &hint);
+        let text = || match &seen.snapshot {
+            Some(s) => render::status(&Page::stdout(), s, &message),
+            None => vec![message.clone()],
+        };
+        print(options.json, text, &json, &message, &hint);
         return Ok(Exit::Incomplete);
     }
     let snapshot = seen
@@ -182,8 +187,8 @@ pub async fn read(
     match &options.show {
         None => {
             let json = report::snapshot_json(&seen, None, message, &hint);
-            let text = render::status(&page, snapshot, message);
-            print(options.json, &text, &json, message, &hint);
+            let text = || render::status(&Page::stdout(), snapshot, message);
+            print(options.json, text, &json, message, &hint);
         }
         Some((flags, show_full)) => {
             let filter = FindingFilter::new(flags);
@@ -192,15 +197,31 @@ pub async fn read(
             }
             let view = filter.apply(snapshot);
             let json = report::snapshot_json(&seen, Some((&view, &filter)), message, &hint);
-            let text = render::show(&page, snapshot, &view, &filter, *show_full, message);
-            print(options.json, &text, &json, message, &hint);
+            let text = || {
+                render::show(
+                    &Page::stdout(),
+                    snapshot,
+                    &view,
+                    &filter,
+                    *show_full,
+                    message,
+                )
+            };
+            print(options.json, text, &json, message, &hint);
         }
     }
     Ok(exit)
 }
 
-/// With `--json`, one object on stdout and the gist on stderr. Without, the text on stdout.
-fn print(json: bool, text: &[String], value: &serde_json::Value, message: &str, hint: &Hint) {
+/// With `--json`, one object on stdout and the gist on stderr. Without, the text on stdout,
+/// rendered only then.
+fn print(
+    json: bool,
+    text: impl FnOnce() -> Vec<String>,
+    value: &serde_json::Value,
+    message: &str,
+    hint: &Hint,
+) {
     if json {
         errln!("{message}");
         if let Some(step) = &hint.step {
@@ -209,7 +230,7 @@ fn print(json: bool, text: &[String], value: &serde_json::Value, message: &str, 
         outln!("{value}");
         return;
     }
-    let mut out = text.join("\n");
+    let mut out = text().join("\n");
     out.push('\n');
     if let Some(step) = &hint.step {
         out += &format!("\n{step}\n");

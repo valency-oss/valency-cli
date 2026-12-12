@@ -93,7 +93,7 @@ Single files over 100 MiB, compressed archives over 50 MiB, and folders with mor
 
 ### `valency reviews status --wait` exits `75`
 
-The review wasn't ready when the wait ran out, Ctrl-C stopped it, or Hub was rate limiting or unavailable for a minute. `stop.reason` in the JSON says which. Run the command again with the `--version` and `--request` that `next` names, so it keeps waiting on the same review. A review usually takes a few minutes.
+The review wasn't ready when the wait ran out, Ctrl-C stopped it, or Hub was rate limiting or unavailable for a minute. `stop.reason` in the JSON says which. Run the command again. Once `target.work_version_id` names a version, pass it as `--version`, with `--request` and `request.id` when the JSON has one, so it keeps waiting on the same review; before that, during an upload, keep the same target flags, such as `--submission`. A review usually takes a few minutes.
 
 ### `valency reviews` says there's no target (`review_target_missing`)
 
@@ -113,4 +113,8 @@ The upload was finalized into a version after you read it. The error's `work_ver
 
 ### `review_write_uncertain`
 
-Hub's answer to a write was lost, so it may or may not have landed. Run the same command again, unchanged: the same response id replays a post rather than posting it twice.
+Hub's answer to a write was lost, or Ctrl-C stopped the command while the write was out, so it may or may not have landed. `retry` and `next` in the error say which recovery applies:
+
+- A post with `--response-id`, or a `--batch` file: run the same command again, unchanged. The same response id replays the post rather than posting it twice.
+- A post without `--response-id` (`response_id_generated: true`): the CLI made the id, so an unchanged command would make another. Run it again with `--response-id` set to the error's `response_id`, and the same `--version` or `--submission`, `--review`, `--finding`, `--status` and reply. The message prints that command without the reply.
+- An edit, a delete or the done mark: read the target with `valency reviews show --version <id> --json` and check whether it landed before running anything again.

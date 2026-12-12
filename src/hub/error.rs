@@ -28,6 +28,8 @@ pub enum HubError {
     Unexpected {
         status: u16,
         detail: String,
+        /// `Retry-After` on a 502, 503 or 504, whatever the body.
+        retry_after: Option<Duration>,
     },
     Unsendable(Vec<FieldError>),
 }
@@ -134,6 +136,15 @@ pub enum MatchRelationship {
 }
 
 impl HubError {
+    /// An answer this CLI can't read, with no `Retry-After`.
+    pub(crate) fn unexpected(status: u16, detail: impl Into<String>) -> HubError {
+        HubError::Unexpected {
+            status,
+            detail: detail.into(),
+            retry_after: None,
+        }
+    }
+
     pub fn code(&self) -> &str {
         match self {
             HubError::Api(err) | HubError::Unauthorized(err) | HubError::UpgradeRequired(err) => {
@@ -237,22 +248,27 @@ impl HubError {
         if status == 429 && !capped {
             return HubError::RateLimited { retry_after };
         }
+        let unavailable = matches!(status, 502..=504);
         let Some((wire, body_json)) = parsed else {
             let detail = match raw.as_ref().and_then(|raw| raw.get("error")?.as_str()) {
                 Some(text) => text.to_owned(),
                 None => snippet(body),
             };
-            return HubError::Unexpected { status, detail };
+            return HubError::Unexpected {
+                status,
+                detail,
+                retry_after: unavailable.then_some(retry_after).flatten(),
+            };
         };
         if wire.code == "rate_limited" {
             return HubError::RateLimited { retry_after };
         }
         let mut err = Box::new(ApiError::from_wire(status, wire, body_json));
-        if capped {
+        if unavailable || capped {
             err.retry_after = retry_after;
-            if let (Some(wait), Some(body)) = (retry_after, err.body.as_object_mut()) {
-                body.insert("retry_after".into(), wait.as_secs().into());
-            }
+        }
+        if capped && let (Some(wait), Some(body)) = (retry_after, err.body.as_object_mut()) {
+            body.insert("retry_after".into(), wait.as_secs().into());
         }
         match status {
             401 => HubError::Unauthorized(err),
@@ -286,6 +302,16 @@ impl fmt::Display for HubError {
                 }
                 if let Some(at) = &err.next_review_at {
                     write!(f, "\n  next_review_at: {at}")?;
+                }
+                if let Some(version) = &err.work_version_id {
+                    write!(f, "\n  work_version_id: {version}")?;
+                }
+                if let Some(finding) = &err.review_finding_id {
+                    write!(
+                        f,
+                        "\n  review_finding_id: {}",
+                        super::byline::printable(finding)
+                    )?;
                 }
                 for path in &err.paths {
                     write!(f, "\n  {path}")?;
@@ -327,7 +353,7 @@ impl fmt::Display for HubError {
                 "Couldn't check Hub's TLS certificate against this system's CA certificates \
                  (tls_untrusted): {detail}"
             ),
-            HubError::Unexpected { status, detail } => write!(
+            HubError::Unexpected { status, detail, .. } => write!(
                 f,
                 "Hub answered HTTP {status}, and this CLI couldn't read the answer: {detail}"
             ),
@@ -633,6 +659,50 @@ mod tests {
             refusal(serde_json::json!([bad_email])).who,
             next::Who::Agent
         );
+    }
+
+    #[test]
+    fn an_outage_keeps_its_retry_after_whatever_its_body() {
+        let wait = Some(Duration::from_secs(120));
+        let envelope = json!({ "error": { "code": "hub_unavailable", "message": "Down." } });
+        for status in [502, 503, 504] {
+            let HubError::Api(api) =
+                HubError::from_response(status, envelope.to_string().as_bytes(), wait)
+            else {
+                panic!("{status}")
+            };
+            assert_eq!(api.retry_after, wait);
+            let HubError::Unexpected { retry_after, .. } =
+                HubError::from_response(status, b"<html>Bad gateway</html>", wait)
+            else {
+                panic!("{status}")
+            };
+            assert_eq!(retry_after, wait);
+        }
+        let HubError::Unexpected { retry_after, .. } = HubError::from_response(500, b"oops", wait)
+        else {
+            panic!()
+        };
+        assert_eq!(retry_after, None);
+    }
+
+    #[test]
+    fn a_review_refusal_prints_the_ids_to_recover_with() {
+        let body = json!({ "error": {
+            "code": "review_finding_not_found", "message": "No such finding.",
+            "review_finding_id": "weak\u{1b}[31mness-9",
+            "work_version_id": "64cc46fe-4739-47ed-9918-38a08c649407",
+        }});
+        let text = HubError::from_response(422, body.to_string().as_bytes(), None).to_string();
+        assert!(
+            text.contains("work_version_id: 64cc46fe-4739-47ed-9918-38a08c649407"),
+            "{text}"
+        );
+        assert!(
+            text.contains("review_finding_id: weak [31mness-9"),
+            "{text}"
+        );
+        assert!(!text.contains('\u{1b}'), "{text}");
     }
 
     #[test]

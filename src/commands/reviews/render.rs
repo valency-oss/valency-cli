@@ -104,7 +104,8 @@ fn hidden(c: char) -> bool {
     )
 }
 
-/// Hub's text for one line: no control, escape or bidi characters, whitespace collapsed.
+/// Hub's text for one line: no control, escape or bidi characters, whitespace collapsed. Every
+/// string Hub or a reviewer chose goes through this, or `block`, before a terminal sees it.
 pub fn line(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() || hidden(c) { ' ' } else { c })
@@ -306,12 +307,28 @@ fn review_header(page: &Page, out: &mut Vec<String>, review: &Review, full: bool
     }
 }
 
-fn badge_line(page: &Page, view: &FindingView<'_>, id_width: usize) -> String {
+/// The widest a finding id pads its column to; a longer id overflows its own row only.
+const ID_COLUMN_MAX: usize = 24;
+
+/// The id column's width: the widest id shown, up to `ID_COLUMN_MAX`.
+fn id_column(findings: &[FindingView<'_>]) -> usize {
+    findings
+        .iter()
+        .map(|f| console::measure_text_width(&line(f.finding.id.as_str())))
+        .max()
+        .unwrap_or(0)
+        .min(ID_COLUMN_MAX)
+}
+
+/// The finding's one line. `expanded` leaves out an untitled finding's snippet, since its whole
+/// text follows.
+fn badge_line(page: &Page, view: &FindingView<'_>, id_width: usize, expanded: bool) -> String {
     let finding = view.finding;
+    let id = line(finding.id.as_str());
     let mut parts = vec![format!(
         "{}{}",
-        page.id(finding.id.as_str()),
-        " ".repeat(id_width.saturating_sub(console::measure_text_width(finding.id.as_str())))
+        page.id(&id),
+        " ".repeat(id_width.saturating_sub(console::measure_text_width(&id)))
     )];
     if let Some(severity) = &finding.severity {
         parts.push(page.severity(severity));
@@ -319,14 +336,14 @@ fn badge_line(page: &Page, view: &FindingView<'_>, id_width: usize) -> String {
     if let Some(state) = page.state(view.state) {
         parts.push(state);
     }
-    let title = finding.title.as_deref().map_or_else(
-        || {
+    match &finding.title {
+        Some(title) => parts.push(line(title)),
+        None if expanded => {}
+        None => {
             let first = line(finding.text.lines().next().unwrap_or(""));
-            console::truncate_str(&first, 72, "…").into_owned()
-        },
-        line,
-    );
-    parts.push(title);
+            parts.push(console::truncate_str(&first, 72, "…").into_owned());
+        }
+    }
     format!("  {}", parts.join("  "))
 }
 
@@ -375,10 +392,9 @@ fn response_lines(page: &Page, out: &mut Vec<String>, response: &ReviewResponse,
     wrap(out, &response.body, indent + 2, page.width);
 }
 
+/// Everything about a finding below its line, starting with its whole text.
 fn finding_detail(page: &Page, out: &mut Vec<String>, finding: &Finding) {
-    if finding.title.is_some() {
-        wrap(out, &finding.text, 6, page.width);
-    }
+    wrap(out, &finding.text, 6, page.width);
     let mut facts = Vec::new();
     if !finding.tags.is_empty() {
         facts.push(format!(
@@ -415,10 +431,14 @@ fn finding_detail(page: &Page, out: &mut Vec<String>, finding: &Finding) {
         } else {
             format!("      Evidence · {at}")
         });
-        if let Some(quote) = e.quote.as_ref().or(e.text_anchor.as_ref()) {
+        let quote = e.quote.as_ref().or(e.text_anchor.as_ref());
+        if let Some(quote) = quote {
             let mut quoted = Vec::new();
             wrap(&mut quoted, quote, 0, page.width.saturating_sub(10));
             out.extend(quoted.into_iter().map(|q| format!("        > {q}")));
+        }
+        if let Some(anchor) = e.text_anchor.as_ref().filter(|a| Some(*a) != quote) {
+            wrap(out, &format!("Anchor: {anchor}"), 8, page.width);
         }
     }
     for edit in &finding.suggested_edits {
@@ -449,7 +469,7 @@ pub fn one_finding(page: &Page, view: &FindingView<'_>) -> Vec<String> {
         .iter()
         .find(|(kind, _)| *kind == view.finding.kind)
         .map_or("Finding", |(_, heading)| heading);
-    let mut out = vec![page.strong(kind), badge_line(page, view, 0)];
+    let mut out = vec![page.strong(kind), badge_line(page, view, 0, true)];
     finding_detail(page, &mut out, view.finding);
     out
 }
@@ -492,12 +512,7 @@ pub fn show(
     for review in &view.reviews {
         out.push(String::new());
         review_header(page, &mut out, review.review, full);
-        let id_width = review
-            .findings
-            .iter()
-            .map(|f| console::measure_text_width(f.finding.id.as_str()))
-            .max()
-            .unwrap_or(0);
+        let id_width = id_column(&review.findings);
         for (kind, heading) in filter::KIND_ORDER {
             let findings = filter::by_severity(&review.findings, kind);
             if findings.is_empty() {
@@ -508,7 +523,7 @@ pub fn show(
             }
             out.push(page.strong(heading));
             for f in &findings {
-                out.push(badge_line(page, f, id_width));
+                out.push(badge_line(page, f, id_width, expand(f)));
                 if expand(f) {
                     finding_detail(page, &mut out, f.finding);
                     out.push(String::new());

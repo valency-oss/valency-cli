@@ -13,11 +13,20 @@ const REVIEW: &str = "53097077-186c-4952-8902-18d94b741c3b";
 const RESPONSE: &str = "8d7c6b5a-4f3e-4d2c-9b1a-0e9f8d7c6b5a";
 const REVISION: &str = "q8v1nYbKXJ9m3FQx2c0wT7dLr5uHeZ4aPjS6gNoBi1k";
 const SUBMISSION: &str = "7c1e2f4a-3b5d-4e6f-8a9b-0c1d2e3f4a5b";
+/// A revision Hub could send, but no longer the response's.
+const STALE: &str = "-Zz9nYbKXJ9m3FQx2c0wT7dLr5uHeZ4aPjS6gNoBi1k";
 
 fn example(name: &str) -> Value {
     let contract: Value =
         serde_json::from_str(include_str!("../contract/cli_v1.openapi.json")).unwrap();
     contract["components"]["schemas"][name]["examples"][0].clone()
+}
+
+/// The contract's response, as Hub answers a post with this id.
+fn response(id: &str) -> Value {
+    let mut body = example("ReviewResponseV1");
+    body["id"] = id.into();
+    body
 }
 
 /// The contract's snapshot with a question and a requested change that need a response.
@@ -634,7 +643,7 @@ async fn a_batch_lost_midway_reruns_safely_with_the_same_file() {
         .and(wiremock::matchers::body_partial_json(
             json!({ "response_id": one }),
         ))
-        .respond_with(ResponseTemplate::new(201).set_body_json(example("ReviewResponseV1")))
+        .respond_with(ResponseTemplate::new(201).set_body_json(response(one)))
         .up_to_n_times(1)
         .mount(&server)
         .await;
@@ -671,7 +680,7 @@ async fn a_batch_lost_midway_reruns_safely_with_the_same_file() {
         .and(wiremock::matchers::body_partial_json(
             json!({ "response_id": one }),
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(example("ReviewResponseV1")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(response(one)))
         .mount(&server)
         .await;
     Mock::given(method("POST"))
@@ -679,7 +688,7 @@ async fn a_batch_lost_midway_reruns_safely_with_the_same_file() {
         .and(wiremock::matchers::body_partial_json(
             json!({ "response_id": two }),
         ))
-        .respond_with(ResponseTemplate::new(201).set_body_json(example("ReviewResponseV1")))
+        .respond_with(ResponseTemplate::new(201).set_body_json(response(two)))
         .mount(&server)
         .await;
     let rerun = valency(&server, &dir, &args).output().unwrap();
@@ -727,7 +736,7 @@ async fn edit_sends_if_match_and_a_stale_revision_is_hubs_refusal() {
         .await;
     Mock::given(method("PATCH"))
         .and(path(&route))
-        .and(header("if-match", "\"stale\""))
+        .and(header("if-match", format!("\"{STALE}\"")))
         .respond_with(ResponseTemplate::new(409).set_body_json(json!({ "error": {
             "code": "review_response_changed", "message": "The response changed." } })))
         .mount(&server)
@@ -758,7 +767,7 @@ async fn edit_sends_if_match_and_a_stale_revision_is_hubs_refusal() {
     };
 
     let edited = edit(REVISION);
-    let stale = edit("stale");
+    let stale = edit(STALE);
 
     assert_eq!(edited.status.code(), Some(0), "{}", text(&edited.stderr));
     assert_eq!(one_object(&edited)["status"], "edited");
@@ -907,4 +916,208 @@ async fn a_finalized_upload_refuses_writes_with_the_version_to_use() {
     let body = one_object(&out);
     assert_eq!(body["error"]["code"], "review_target_moved");
     assert_eq!(body["error"]["work_version_id"], VERSION);
+}
+
+/// A post whose answer was lost, after Hub stored it, with an id this run made up: the error
+/// names that id without echoing the reply or Hub's text, and the advised rerun replays the
+/// stored response instead of posting a second one.
+#[tokio::test]
+async fn a_lost_post_is_recovered_with_the_id_the_error_names() {
+    let server = ready_hub().await;
+    Mock::given(method("POST"))
+        .and(path(post_route()))
+        .respond_with(
+            ResponseTemplate::new(503).set_body_string("PRIVATE-SENTINEL: We will state it."),
+        )
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    let dir = TempDir::new().unwrap();
+    let mut args = vec![
+        "reviews",
+        "respond",
+        "--version",
+        VERSION,
+        "--review",
+        REVIEW,
+        "--finding",
+        "weakness-1",
+        "--status",
+        "will_address",
+        "--body",
+        "We will state it.",
+        "--json",
+    ];
+
+    let lost = valency(&server, &dir, &args).output().unwrap();
+
+    assert_eq!(lost.status.code(), Some(75), "{}", text(&lost.stderr));
+    let stderr = text(&lost.stderr);
+    assert!(
+        !stderr.contains("SENTINEL") && !stderr.contains("We will state it"),
+        "{stderr}"
+    );
+    let error = one_object(&lost)["error"].clone();
+    assert!(!error.to_string().contains("SENTINEL"), "{error}");
+    assert_eq!(error["code"], "review_write_uncertain");
+    assert_eq!(error["retry"], false);
+    assert_eq!(error["response_id_generated"], true);
+    let id = error["response_id"].as_str().unwrap().to_owned();
+    assert!(stderr.contains(&format!("--response-id {id}")), "{stderr}");
+
+    Mock::given(method("POST"))
+        .and(path(post_route()))
+        .and(wiremock::matchers::body_partial_json(
+            json!({ "response_id": id }),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(response(&id)))
+        .mount(&server)
+        .await;
+    args.extend(["--response-id", &id]);
+    let recovered = valency(&server, &dir, &args).output().unwrap();
+
+    assert_eq!(
+        recovered.status.code(),
+        Some(0),
+        "{}",
+        text(&recovered.stderr)
+    );
+    assert_eq!(one_object(&recovered)["status"], "replayed");
+    let ids: Vec<String> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.method.as_str() == "POST")
+        .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap()["response_id"].to_string())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(
+        ids[0], ids[1],
+        "one response id, so Hub stores one response"
+    );
+}
+
+/// A --body with no text takes the next flag as a flag, never as the reply.
+#[tokio::test]
+async fn a_body_flag_never_swallows_the_next_flag() {
+    let server = ready_hub().await;
+    let dir = TempDir::new().unwrap();
+    let respond = |next: &str| {
+        valency(
+            &server,
+            &dir,
+            &[
+                "reviews",
+                "respond",
+                "--version",
+                VERSION,
+                "--review",
+                REVIEW,
+                "--finding",
+                "weakness-1",
+                "--status",
+                "clarified",
+                "--body",
+                next,
+            ],
+        )
+        .output()
+        .unwrap()
+    };
+    let edit = |next: &str| {
+        valency(
+            &server,
+            &dir,
+            &[
+                "reviews",
+                "edit",
+                "--version",
+                VERSION,
+                "--review",
+                REVIEW,
+                "--response",
+                RESPONSE,
+                "--if-revision",
+                REVISION,
+                "--body",
+                next,
+            ],
+        )
+        .output()
+        .unwrap()
+    };
+    for out in [
+        respond("--json"),
+        respond("--help"),
+        edit("--json"),
+        edit("--help"),
+    ] {
+        assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+/// A revision may start with a dash; anything but one revision exits 2 before any request.
+#[tokio::test]
+async fn a_revision_may_start_with_a_dash_and_must_be_one_revision() {
+    let server = MockServer::start().await;
+    let route = format!("{}/{RESPONSE}", post_route());
+    Mock::given(method("PATCH"))
+        .and(path(&route))
+        .and(header("if-match", format!("\"{STALE}\"")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(example("ReviewResponseV1")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(&route))
+        .and(header("if-match", format!("\"{STALE}\"")))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let dir = TempDir::new().unwrap();
+    let change = |verb: &str, revision: &str| {
+        let mut args = vec![
+            "reviews",
+            verb,
+            "--version",
+            VERSION,
+            "--review",
+            REVIEW,
+            "--response",
+            RESPONSE,
+            "--if-revision",
+            revision,
+            "--json",
+        ];
+        args.push(if verb == "edit" {
+            "--status=addressed"
+        } else {
+            "--yes"
+        });
+        valency(&server, &dir, &args).output().unwrap()
+    };
+
+    for verb in ["edit", "delete"] {
+        let sent = change(verb, STALE);
+        assert_eq!(
+            sent.status.code(),
+            Some(0),
+            "{verb}: {}",
+            text(&sent.stderr)
+        );
+        for bad in ["*", "stale", "--json", &format!("\"{STALE}\",\"{STALE}\"")] {
+            let out = change(verb, bad);
+            assert_eq!(
+                out.status.code(),
+                Some(2),
+                "{verb} {bad}: {}",
+                text(&out.stderr)
+            );
+            assert_eq!(one_object(&out)["error"]["code"], "review_input_invalid");
+        }
+    }
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
 }

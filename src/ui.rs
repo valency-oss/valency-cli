@@ -560,7 +560,7 @@ pub mod fake {
     //! Answers from a script. `lines` keeps everything shown and asked, so a test reads the
     //! whole interview: question order, wording, help lines and re-asks.
 
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
 
     use super::{PromptError, Ui, count_error};
@@ -590,6 +590,8 @@ pub mod fake {
         answers: RefCell<VecDeque<bool>>,
         replies: RefCell<VecDeque<(&'static str, Reply)>>,
         no_terminal: bool,
+        /// How many prompts had been asked when `esc_cancels` was called.
+        pub esc_cancels_from: Cell<Option<usize>>,
     }
 
     impl Script {
@@ -698,6 +700,16 @@ pub mod fake {
 
         fn is_terminal(&self) -> bool {
             !self.no_terminal
+        }
+
+        fn esc_cancels(&self) {
+            let asked = self
+                .lines
+                .borrow()
+                .iter()
+                .filter(|l| l.starts_with("? "))
+                .count();
+            self.esc_cancels_from.set(Some(asked));
         }
 
         fn select(
