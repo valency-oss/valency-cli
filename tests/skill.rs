@@ -4,6 +4,7 @@ use std::path::Path;
 use assert_cmd::Command;
 
 const SKILL_MD: &str = include_str!("../skills/valency/SKILL.md");
+const REVIEWS_MD: &str = include_str!("../skills/valency/references/reviews.md");
 
 fn stamped_skill_md() -> String {
     SKILL_MD.replace("{{CLI_VERSION}}", env!("CARGO_PKG_VERSION"))
@@ -22,7 +23,16 @@ fn assert_installed(dir: &Path) {
         fs::read_to_string(dir.join("SKILL.md")).unwrap(),
         stamped_skill_md()
     );
-    assert_eq!(fs::read_dir(dir).unwrap().count(), 1, "only SKILL.md");
+    assert_eq!(
+        fs::read_to_string(dir.join("references").join("reviews.md")).unwrap(),
+        REVIEWS_MD
+    );
+    assert_eq!(
+        fs::read_dir(dir).unwrap().count(),
+        2,
+        "only SKILL.md and references"
+    );
+    assert_eq!(fs::read_dir(dir.join("references")).unwrap().count(), 1);
 }
 
 #[test]
@@ -34,7 +44,13 @@ fn skill_prints_skill_md_with_the_version() {
         .code(0);
     let stdout = String::from_utf8(out.get_output().stdout.clone()).unwrap();
 
-    assert_eq!(stdout, stamped_skill_md());
+    assert_eq!(
+        stdout,
+        format!(
+            "{}\n<!-- references/reviews.md -->\n\n{REVIEWS_MD}",
+            stamped_skill_md()
+        )
+    );
     assert!(!stdout.contains("{{CLI_VERSION}}"));
     assert!(
         fs::read_dir(tmp.path()).unwrap().next().is_none(),
@@ -53,7 +69,10 @@ fn skill_json_is_one_object_with_the_skill() {
 
     assert_eq!(
         body,
-        serde_json::json!({ "files": { "SKILL.md": stamped_skill_md() } })
+        serde_json::json!({ "files": {
+            "SKILL.md": stamped_skill_md(),
+            "references/reviews.md": REVIEWS_MD,
+        } })
     );
 }
 
