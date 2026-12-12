@@ -4,6 +4,7 @@ mod convert;
 pub mod error;
 #[cfg(test)]
 pub mod fake;
+pub mod reviews;
 #[cfg(test)]
 mod tests;
 #[allow(clippy::all, clippy::pedantic, dead_code)]
@@ -23,6 +24,7 @@ pub use byline::AuthorNote;
 pub use client::Hub;
 pub use convert::Metadata;
 pub use error::{HubError, UploadError, named_token};
+pub use reviews::*;
 
 pub trait HubApi {
     /// VALENCY_TOKEN as Hub's token list shows it, for telling tokens apart.
@@ -68,6 +70,14 @@ pub trait HubApi {
     ) -> Result<Answered, HubError>;
     /// Sends the archive to S3, not to Hub, so it carries no token.
     async fn upload(&self, to: &PresignedPost, archive: &Packed) -> Result<(), UploadError>;
+    /// One GET, never retried here: a 429 comes back as `RateLimited` for the caller's own
+    /// polling to wait out.
+    async fn reviews(
+        &self,
+        selector: &ReviewSelector,
+        view: ReviewReadView,
+        request: Option<ReviewRequestId>,
+    ) -> Result<ReviewSnapshot, HubError>;
 }
 
 /// What the submission holds once Hub saved a review choice. Hub can hold more than was asked,

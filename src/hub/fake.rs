@@ -2,8 +2,9 @@
 //! last reply repeats, so a test scripts only the replies that change. Requests go through the
 //! same mapping as `Hub`'s, so answers Hub's routes can't take fail here too.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -46,6 +47,11 @@ pub enum Call {
         url: String,
         bytes: usize,
     },
+    Reviews {
+        selector: ReviewSelector,
+        view: ReviewReadView,
+        request: Option<ReviewRequestId>,
+    },
 }
 
 type Queue<T, E = HubError> = VecDeque<Result<T, E>>;
@@ -85,6 +91,7 @@ routes! {
     discard / discard_replies: ();
     work / work_replies: Work;
     upload / upload_replies: (), UploadError;
+    reviews / reviews_replies: ReviewSnapshot;
 }
 
 #[derive(Default)]
@@ -92,9 +99,26 @@ pub struct FakeHub {
     replies: RefCell<Replies>,
     calls: RefCell<Vec<Call>>,
     created: RefCell<Vec<Value>>,
+    /// How long a review read takes to answer once Hub has it.
+    review_delay: Cell<Duration>,
 }
 
 impl FakeHub {
+    /// Review reads answer only after `delay`, as a slow Hub would; the call is recorded when
+    /// it is sent.
+    pub fn review_delay(self, delay: Duration) -> Self {
+        self.review_delay.set(delay);
+        self
+    }
+
+    async fn slow<T>(&self, answer: T) -> T {
+        let delay = self.review_delay.get();
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        answer
+    }
+
     pub fn calls(&self) -> Vec<Call> {
         self.calls.borrow().clone()
     }
@@ -222,7 +246,44 @@ impl HubApi for FakeHub {
         };
         self.answer(call, |r| &mut r.upload)
     }
+
+    async fn reviews(
+        &self,
+        selector: &ReviewSelector,
+        view: ReviewReadView,
+        request: Option<ReviewRequestId>,
+    ) -> Result<ReviewSnapshot, HubError> {
+        let call = Call::Reviews {
+            selector: selector.clone(),
+            view,
+            request,
+        };
+        let snapshot = self.slow(self.answer(call, |r| &mut r.reviews)).await?;
+        // As Hub answers each view: a status read carries only the reviews' ids.
+        Ok(match view {
+            ReviewReadView::Full => snapshot,
+            ReviewReadView::Status => ReviewSnapshot {
+                contents: ReviewContents::Headers(snapshot.review_ids()),
+                ..snapshot
+            },
+        })
+    }
 }
+
+/// The contract's review snapshot: one draft version, one ready review with one answered
+/// weakness.
+pub fn review_snapshot() -> ReviewSnapshot {
+    let w = serde_json::from_value(super::tests::example("ReviewSnapshotV1"))
+        .expect("the example parses");
+    convert::review_snapshot(w).expect("the example is a valid snapshot")
+}
+
+pub const VERSION: WorkVersionId =
+    WorkVersionId(Uuid::from_u128(0x64cc46fe_4739_47ed_9918_38a08c649407));
+pub const REVIEW: ReviewId = ReviewId(Uuid::from_u128(0x53097077_186c_4952_8902_18d94b741c3b));
+pub const REQUEST: ReviewRequestId =
+    ReviewRequestId(Uuid::from_u128(0x2f1e0d9c_8b7a_4654_9321_0fedcba98765));
+pub const EXAMPLE_WORK: WorkId = WorkId(Uuid::from_u128(0x0b6f3c2d_1e4f_4a5b_9c8d_7e6f5a4b3c2d));
 
 pub fn api_error(status: u16, code: &str) -> HubError {
     api_error_body(

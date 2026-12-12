@@ -375,6 +375,63 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
             false,
         ),
 
+        "review_response_forbidden" => researcher(
+            "Only the paper's submitter can respond to its reviews or mark them done. Ask them to \
+             run the command with their own token, or to do it on Hub.",
+            false,
+        ),
+        "review_responses_closed" => researcher(
+            "This version no longer takes responses: it was published, retracted or replaced. \
+             Its reviews stay readable with valency reviews show; respond on the paper's current \
+             draft instead.",
+            false,
+        ),
+        "review_target_moved" => agent(
+            "The upload was finalized into a version, whose id is work_version_id when you can \
+             see it. Check with valency reviews show --version <work_version_id> --json whether \
+             the change already landed; if not, run the command again with that --version in \
+             place of --submission, and the same response ids.",
+            false,
+        ),
+        "review_response_id_conflict" => agent(
+            "That response id already belongs to a different response. For a new response, \
+             leave off --response-id or give a new UUID; to change a response, use valency \
+             reviews edit.",
+            false,
+        ),
+        "review_response_deleted" => agent(
+            "That response id names a response that was deleted. For a new response, leave off \
+             --response-id or give a new UUID.",
+            false,
+        ),
+        "review_response_changed" => researcher(
+            "The response changed since its revision was read. Read it again with valency \
+             reviews show --finding <id> --json, check with the researcher that the change still \
+             applies, then run the command with its current revision.",
+            false,
+        ),
+        "review_revision_required" => agent(
+            "Give the response's current revision with --if-revision; valency reviews show \
+             --json lists it with each response you can edit.",
+            false,
+        ),
+        "review_responses_no_review" => agent(
+            "There is no review to mark done yet. Check where it stands with valency reviews \
+             status.",
+            false,
+        ),
+        "review_responses_stale" => researcher(
+            "A review arrived that the done mark didn't name. Read every review with valency \
+             reviews show, and once the researcher has, run valency reviews done again with a \
+             --seen-review for each id in review_ids.",
+            false,
+        ),
+        "review_finding_not_found" => agent(
+            "That review has no finding review_finding_id names. Take the finding id from \
+             valency reviews show --json, then run the command again.",
+            false,
+        ),
+
         _ => match status {
             Some(500..) => agent(WAIT, true),
             _ => UNKNOWN,
