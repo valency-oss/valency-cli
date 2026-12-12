@@ -199,7 +199,8 @@ fn status_help() -> String {
 const SKILL_HELP: &str = "Writes nothing. Sends nothing to Hub.";
 
 const REVIEWS_HELP: &str = "\
-Reads Valency's review of a paper on Hub: status says where the review stands.
+Reads Valency's review of a paper on Hub, and the researcher's responses to it: status says
+where the review stands, show prints it.
 
 The target is valency.toml's [hub] table in this folder or DIR: its open upload, or else its
 paper. --work WORK_KEY reads a paper by its UUID or Hub identifier (W_7h3pd2qa, or W_7h3pd2qa_v2
@@ -231,6 +232,32 @@ fn reviews_status_help() -> String {
          stop is {{\"reason\", \"last_status\", \"retry_after_seconds\"}} when status is \
          incomplete; reason is wait_expired, interrupted, rate_limited or hub_unavailable.\n\n\
          Exit 2: no target to read (review_target_missing), or DIR isn't a folder (dir_invalid).\n\
+         {REVIEWS_EXIT_75}"
+    )
+}
+
+fn reviews_show_help() -> String {
+    format!(
+        "Writes nothing. Reads the target's reviews from Hub, with GETs only, and prints them: each \
+         review's summary and opinion, then its findings grouped as strengths, weaknesses, \
+         questions, requested changes and comments, critical first. Each line gives the finding's \
+         id, severity, where its responses stand (NEEDS RESPONSE, or the latest response's stance) \
+         and title. --full, or --finding ID, adds each finding's text, evidence, suggested edits and \
+         responses, with their ids and revisions.\n\n\
+         The filters pick findings: values of one flag are alternatives, and different flags must \
+         all match. Repeat a flag for each value; --kind, --severity and --response-state also \
+         take values joined with commas, while --review and --finding take one id each time. --severity none is a finding with \
+         no severity; --min-severity major is major or critical. --needs-response is a weakness, \
+         question or requested change with no response yet, on a review that takes responses. \
+         --review and --finding must name ids the target shows (exit 2, review_selection_invalid). \
+         Filters never change the status or the done mark.\n\n\
+         --wait works as for reviews status, then reads the reviews in full. With --json, prints \
+         the same object as reviews status, with items: each review, with only the findings the \
+         filters keep, every one whole and with its response_state (needs_response, unanswered, \
+         addressed, will_address, clarified, disputed or unknown), plus counts (reviews_total, \
+         reviews_shown, findings_total, findings_shown, needs_response) and the filters given.\n\n\
+         Exit 2: no target (review_target_missing), an id the target doesn't show \
+         (review_selection_invalid), or DIR isn't a folder (dir_invalid).\n\
          {REVIEWS_EXIT_75}"
     )
 }
@@ -400,7 +427,7 @@ pub enum Command {
     #[command(after_help = UPGRADE_HELP)]
     Upgrade,
 
-    /// Wait for Valency's review, or say where it stands
+    /// Wait for Valency's review and read it
     #[command(after_help = REVIEWS_HELP)]
     Reviews {
         #[command(subcommand)]
@@ -439,6 +466,64 @@ impl From<TargetArgs> for commands::reviews::TargetFlags {
     }
 }
 
+/// Which findings to show.
+#[derive(Debug, Clone, clap::Args)]
+pub struct FilterArgs {
+    /// Only this review's findings (repeatable)
+    #[arg(long = "review", value_name = "REVIEW_ID")]
+    pub review: Vec<Uuid>,
+
+    /// Only this finding, shown in full (repeatable)
+    #[arg(long = "finding", value_name = "FINDING_ID")]
+    pub finding: Vec<String>,
+
+    /// Only findings of this kind (repeatable)
+    #[arg(long, value_name = "KIND", value_enum, value_delimiter = ',')]
+    pub kind: Vec<commands::reviews::KindFlag>,
+
+    /// Only findings of this severity, or none for those without one (repeatable)
+    #[arg(
+        long,
+        value_name = "LEVEL",
+        value_enum,
+        value_delimiter = ',',
+        conflicts_with = "min_severity"
+    )]
+    pub severity: Vec<commands::reviews::SeverityFlag>,
+
+    /// Only findings at this severity or above; leaves out those without one
+    #[arg(long, value_name = "LEVEL", value_enum)]
+    pub min_severity: Option<commands::reviews::Level>,
+
+    /// Only findings whose responses stand like this (repeatable)
+    #[arg(
+        long,
+        value_name = "STATE",
+        value_enum,
+        value_delimiter = ',',
+        conflicts_with = "needs_response"
+    )]
+    pub response_state: Vec<commands::reviews::StateFlag>,
+
+    /// Only findings that still need a response: --response-state needs_response
+    #[arg(long)]
+    pub needs_response: bool,
+}
+
+impl From<FilterArgs> for commands::reviews::FilterFlags {
+    fn from(args: FilterArgs) -> Self {
+        commands::reviews::FilterFlags {
+            reviews: args.review,
+            findings: args.finding,
+            kinds: args.kind,
+            severities: args.severity,
+            min_severity: args.min_severity,
+            states: args.response_state,
+            needs_response: args.needs_response,
+        }
+    }
+}
+
 #[derive(Debug, Subcommand)]
 pub enum ReviewsCommand {
     /// Say where the target's Valency review stands, or wait until it is ready
@@ -460,12 +545,38 @@ pub enum ReviewsCommand {
         #[arg(value_name = "DIR")]
         dir: Option<PathBuf>,
     },
+
+    /// Print the target's reviews and findings, filtered
+    #[command(after_help = reviews_show_help())]
+    Show {
+        #[command(flatten)]
+        target: TargetArgs,
+
+        /// Track this review request, as submit's review_request_id or --json's request.id names it
+        #[arg(long, value_name = "REQUEST_ID")]
+        request: Option<Uuid>,
+
+        /// Wait until the review is ready, for up to this long, such as 20m, then print it
+        #[arg(long, value_name = "DURATION", value_parser = crate::duration::parse)]
+        wait: Option<Duration>,
+
+        #[command(flatten)]
+        filters: FilterArgs,
+
+        /// Print every finding in full: its text, evidence, suggested edits and responses
+        #[arg(long)]
+        full: bool,
+
+        /// The paper's folder; defaults to this one. Runs as if started in DIR
+        #[arg(value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
 }
 
 impl ReviewsCommand {
     fn dir(&self) -> Option<&Path> {
         match self {
-            Self::Status { dir, .. } => dir.as_deref(),
+            Self::Status { dir, .. } | Self::Show { dir, .. } => dir.as_deref(),
         }
     }
 }
@@ -1275,6 +1386,24 @@ async fn reviews(command: ReviewsCommand, json: bool) -> Result<Exit, CliError> 
                 target: target.into(),
                 request,
                 wait: wait(duration),
+                show: None,
+                json,
+            };
+            commands::reviews::read(&hub, &ui, root, options, ctrl_c()).await
+        }
+        ReviewsCommand::Show {
+            target,
+            request,
+            wait: duration,
+            filters,
+            full,
+            ..
+        } => {
+            let options = ReadOptions {
+                target: target.into(),
+                request,
+                wait: wait(duration),
+                show: Some((filters.into(), full)),
                 json,
             };
             commands::reviews::read(&hub, &ui, root, options, ctrl_c()).await
@@ -1683,6 +1812,10 @@ mod tests {
                 work: None,
             },
             ReviewError::InputInvalid("x".into()),
+            ReviewError::SelectionInvalid {
+                what: "x".into(),
+                visible: vec![],
+            },
         ]
         .map(CliError::Review);
         for err in errors.into_iter().chain(reviews) {

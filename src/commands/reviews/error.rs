@@ -2,6 +2,7 @@ use std::fmt;
 
 use serde_json::{Map, Value, json};
 
+use super::render::line;
 use crate::exit::Exit;
 use crate::hub::{SubmissionId, WorkId};
 use crate::next::{Next, Who};
@@ -18,6 +19,8 @@ pub enum ReviewError {
     },
     /// A flag's value that can't be used.
     InputInvalid(String),
+    /// A review or finding id this target doesn't show.
+    SelectionInvalid { what: String, visible: Vec<String> },
 }
 
 const TARGET: Next = agent(
@@ -33,6 +36,10 @@ const POINTER_GONE: Next = Next {
     who: Who::Researcher,
 };
 const INVALID: Next = agent("Fix what the message names, then run the command again.");
+const SELECTION: Next = agent(
+    "Use an id from valency reviews show --json (or the list in the message), then run the \
+     command again.",
+);
 
 const fn agent(step: &'static str) -> Next {
     Next {
@@ -48,6 +55,7 @@ impl ReviewError {
             ReviewError::TargetMissing => "review_target_missing",
             ReviewError::PointerGone { .. } => "hub_pointer_not_found",
             ReviewError::InputInvalid(_) => "review_input_invalid",
+            ReviewError::SelectionInvalid { .. } => "review_selection_invalid",
         }
     }
 
@@ -56,21 +64,30 @@ impl ReviewError {
             ReviewError::TargetMissing => TARGET,
             ReviewError::PointerGone { .. } => POINTER_GONE,
             ReviewError::InputInvalid(_) => INVALID,
+            ReviewError::SelectionInvalid { .. } => SELECTION,
         }
     }
 
     pub fn exit(&self) -> Exit {
         match self {
             ReviewError::PointerGone { .. } => Exit::Error,
-            ReviewError::TargetMissing | ReviewError::InputInvalid(_) => Exit::Usage,
+            ReviewError::TargetMissing
+            | ReviewError::InputInvalid(_)
+            | ReviewError::SelectionInvalid { .. } => Exit::Usage,
         }
     }
 
     /// The error's own fields beside code, message, next, retry and who.
     pub fn extra(&self, error: &mut Map<String, Value>) {
-        if let ReviewError::PointerGone { submission, work } = self {
-            error.insert("submission_id".into(), json!(submission.to_string()));
-            error.insert("work_id".into(), json!(work.map(|w| w.to_string())));
+        match self {
+            ReviewError::SelectionInvalid { visible, .. } => {
+                error.insert("visible".into(), json!(visible));
+            }
+            ReviewError::PointerGone { submission, work } => {
+                error.insert("submission_id".into(), json!(submission.to_string()));
+                error.insert("work_id".into(), json!(work.map(|w| w.to_string())));
+            }
+            _ => {}
         }
     }
 }
@@ -90,6 +107,18 @@ impl fmt::Display for ReviewError {
             ),
             ReviewError::InputInvalid(what) => {
                 write!(f, "{} (review_input_invalid).", what.trim_end_matches('.'))
+            }
+            ReviewError::SelectionInvalid { what, visible } => {
+                write!(
+                    f,
+                    "{} (review_selection_invalid).",
+                    what.trim_end_matches('.')
+                )?;
+                if !visible.is_empty() {
+                    let shown: Vec<String> = visible.iter().map(|v| line(v)).collect();
+                    write!(f, "\n  These are: {}", shown.join(", "))?;
+                }
+                Ok(())
             }
         }
     }

@@ -1,6 +1,7 @@
-//! `valency reviews`: wait for a target's review, and say where it stands.
+//! `valency reviews`: wait for a target's review, and read and filter it.
 
 mod error;
+mod filter;
 mod lifecycle;
 mod render;
 mod report;
@@ -12,6 +13,7 @@ use std::path::Path;
 use uuid::Uuid;
 
 pub use error::ReviewError;
+pub use filter::{FilterFlags, KindFlag, Level, SeverityFlag, StateFlag};
 pub use lifecycle::{Wait, jitter};
 
 use crate::cli::CliError;
@@ -22,6 +24,7 @@ use crate::hub::{
 use crate::output::{self, errln, outln};
 use crate::ui::Ui;
 use crate::valency_toml;
+use filter::FindingFilter;
 use lifecycle::{Observation, ReviewState};
 use render::Page;
 use report::Hint;
@@ -110,11 +113,13 @@ pub struct ReadOptions {
     pub target: TargetFlags,
     pub request: Option<Uuid>,
     pub wait: Wait,
+    /// `reviews show`'s filters and `--full`; None for `reviews status`.
+    pub show: Option<(FilterFlags, bool)>,
     pub json: bool,
 }
 
-/// `reviews status`. A read exits 0 on whatever Hub reports; a wait exits 0 only once the review
-/// is ready.
+/// `reviews status` and `reviews show`. A read exits 0 on whatever Hub reports; a wait exits 0
+/// only once the review is ready.
 pub async fn read(
     hub: &impl HubApi,
     ui: &impl Ui,
@@ -123,12 +128,13 @@ pub async fn read(
     interrupt: impl Future<Output = ()>,
 ) -> Result<Exit, CliError> {
     let target = options.target.resolve(root)?;
+    let full = options.show.is_some();
     let seen = lifecycle::observe(
         hub,
         ui,
         target.selector.clone(),
         options.request.map(ReviewRequestId),
-        false,
+        full,
         &options.wait,
         interrupt,
     )
@@ -142,7 +148,7 @@ pub async fn read(
     })?;
     if seen.stop.is_some() {
         let (message, hint) = report::stopped(&seen, again(&seen));
-        let json = report::snapshot_json(&seen, &message, &hint);
+        let json = report::snapshot_json(&seen, None, &message, &hint);
         let text = || match &seen.snapshot {
             Some(s) => render::status(&Page::stdout(), s, &message),
             None => vec![message.clone()],
@@ -155,7 +161,7 @@ pub async fn read(
         .as_ref()
         .expect("a read that didn't stop has one");
     let state = ReviewState::of(snapshot);
-    let (step, retry, who) = state.next();
+    let (step, retry, who) = state.next(full);
     let hint = Hint {
         step: step.map(str::to_owned),
         retry,
@@ -167,9 +173,32 @@ pub async fn read(
     } else {
         Exit::Ok
     };
-    let json = report::snapshot_json(&seen, message, &hint);
-    let text = || render::status(&Page::stdout(), snapshot, message);
-    print(options.json, text, &json, message, &hint);
+    match &options.show {
+        None => {
+            let json = report::snapshot_json(&seen, None, message, &hint);
+            let text = || render::status(&Page::stdout(), snapshot, message);
+            print(options.json, text, &json, message, &hint);
+        }
+        Some((flags, show_full)) => {
+            let filter = FindingFilter::new(flags);
+            if let Some(reviews) = snapshot.reviews() {
+                filter.check(reviews)?;
+            }
+            let view = filter.apply(snapshot);
+            let json = report::snapshot_json(&seen, Some((&view, &filter)), message, &hint);
+            let text = || {
+                render::show(
+                    &Page::stdout(),
+                    snapshot,
+                    &view,
+                    &filter,
+                    *show_full,
+                    message,
+                )
+            };
+            print(options.json, text, &json, message, &hint);
+        }
+    }
     Ok(exit)
 }
 

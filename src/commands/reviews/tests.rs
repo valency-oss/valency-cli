@@ -5,7 +5,11 @@ use tempfile::TempDir;
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use super::filter::{
+    FilterFlags, FindingFilter, KindFlag, Level, ResponseState, SeverityFlag, StateFlag,
+};
 use super::lifecycle::{FailedWhy, ReviewState, StopReason, Wait, observe};
+use super::render::{self, Page};
 use super::*;
 use crate::hub::fake::{self, Call, FakeHub, REQUEST, REVIEW, SUBMISSION, VERSION};
 use crate::hub::*;
@@ -520,11 +524,12 @@ fn folder(hub_table: &str) -> TempDir {
     dir
 }
 
-fn options(target: TargetFlags, wait: Option<Duration>) -> ReadOptions {
+fn options(target: TargetFlags, wait: Option<Duration>, show: Option<FilterFlags>) -> ReadOptions {
     ReadOptions {
         target,
         request: None,
         wait: waiting(wait),
+        show: show.map(|flags| (flags, false)),
         json: true,
     }
 }
@@ -544,7 +549,7 @@ async fn without_flags_the_hub_table_names_the_target_upload_first() {
             &hub,
             &ui,
             dir.path(),
-            options(TargetFlags::default(), None),
+            options(TargetFlags::default(), None, None),
             never(),
         )
         .await
@@ -570,7 +575,7 @@ async fn no_target_and_a_stale_upload_are_their_own_errors() {
         &hub,
         &Script::default(),
         empty.path(),
-        options(TargetFlags::default(), None),
+        options(TargetFlags::default(), None, None),
         never(),
     )
     .await
@@ -587,7 +592,7 @@ async fn no_target_and_a_stale_upload_are_their_own_errors() {
         &hub,
         &Script::default(),
         stale.path(),
-        options(TargetFlags::default(), None),
+        options(TargetFlags::default(), None, None),
         never(),
     )
     .await
@@ -606,7 +611,7 @@ async fn no_target_and_a_stale_upload_are_their_own_errors() {
         &hub,
         &Script::default(),
         stale.path(),
-        options(exact, None),
+        options(exact, None, None),
         never(),
     )
     .await
@@ -620,7 +625,7 @@ async fn no_target_and_a_stale_upload_are_their_own_errors() {
 async fn only_the_first_folder_lookup_without_a_request_is_a_stale_pointer() {
     let folder = folder(&format!("[hub]\nsubmission = \"{SUBMISSION}\"\n"));
     let hub = FakeHub::default().reviews_replies([Err(fake::api_error(404, "not_found"))]);
-    let mut asked = options(TargetFlags::default(), None);
+    let mut asked = options(TargetFlags::default(), None, None);
     asked.request = Some(REQUEST.0);
     let err = read(&hub, &Script::default(), folder.path(), asked, never())
         .await
@@ -631,7 +636,7 @@ async fn only_the_first_folder_lookup_without_a_request_is_a_stale_pointer() {
         Ok(on_its_way(RequestStage::Running)),
         Err(fake::api_error(404, "not_found")),
     ]);
-    let waited = options(TargetFlags::default(), Some(Duration::from_secs(600)));
+    let waited = options(TargetFlags::default(), Some(Duration::from_secs(600)), None);
     let err = read(&hub, &Script::default(), folder.path(), waited, never())
         .await
         .unwrap_err();
@@ -666,17 +671,431 @@ async fn a_wait_exits_0_when_ready_1_when_it_wont_be_and_75_when_cut_short() {
         ),
     ] {
         let hub = FakeHub::default().reviews_replies([Ok(reply)]);
-        let got = read(
-            &hub,
-            &Script::default(),
-            dir.path(),
-            options(exact(), wait),
-            never(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(got, exit, "{wait:?}");
+        for show in [None, Some(FilterFlags::default())] {
+            let got = read(
+                &hub,
+                &Script::default(),
+                dir.path(),
+                options(exact(), wait, show),
+                never(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(got, exit, "{wait:?}");
+        }
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_id_the_target_doesnt_show_is_a_usage_error_listing_what_it_does() {
+    let hub = FakeHub::default().reviews_replies([Ok(ready())]);
+    let exact = TargetFlags {
+        version: Some(VERSION.0),
+        ..TargetFlags::default()
+    };
+    let flags = FilterFlags {
+        findings: vec!["weakness-9".into()],
+        ..FilterFlags::default()
+    };
+    let err = read(
+        &hub,
+        &Script::default(),
+        Path::new("."),
+        options(exact, None, Some(flags)),
+        never(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code(), "review_selection_invalid");
+    assert_eq!(Exit::from(&err), Exit::Usage);
+    assert_eq!(err.json()["error"]["visible"], json!(["weakness-1"]));
+}
+
+/// A review with one finding of each kind and severity the filters tell apart.
+fn varied() -> ReviewSnapshot {
+    let mut s = ready();
+    let ReviewContents::Full(reviews) = &mut s.contents else {
+        unreachable!()
+    };
+    let answered = reviews[0].findings[0].clone();
+    let finding = |id: &str, kind: FindingKind, severity: Option<&str>| Finding {
+        id: FindingId::parse(id).unwrap(),
+        kind,
+        severity: severity.map(Severity::parse),
+        responses: vec![],
+        answerable: matches!(
+            kind,
+            FindingKind::Weakness | FindingKind::Question | FindingKind::Change
+        ),
+        title: Some(format!("{id} title")),
+        ..answered.clone()
+    };
+    reviews[0].findings = vec![
+        finding("strength-1", FindingKind::Strength, None),
+        answered.clone(),
+        finding("weakness-2", FindingKind::Weakness, Some("critical")),
+        finding("weakness-3", FindingKind::Weakness, Some("trivial")),
+        finding("weakness-4", FindingKind::Weakness, Some("catastrophic")),
+        finding("question-1", FindingKind::Question, None),
+        finding("change-1", FindingKind::Change, Some("minor")),
+        finding("comment-1", FindingKind::Comment, Some("info")),
+    ];
+    reviews[0].unmatched_responses = vec![fake::review_response()];
+    s
+}
+
+fn shown(s: &ReviewSnapshot, flags: FilterFlags) -> Vec<String> {
+    let filter = FindingFilter::new(&flags);
+    filter
+        .apply(s)
+        .reviews
+        .iter()
+        .flat_map(|r| r.findings.iter().map(|f| f.finding.id.to_string()))
+        .collect()
+}
+
+#[test]
+fn filters_or_within_a_flag_and_and_across_flags() {
+    let s = varied();
+    let all = shown(&s, FilterFlags::default());
+    assert_eq!(all.len(), 8);
+    assert_eq!(
+        shown(
+            &s,
+            FilterFlags {
+                kinds: vec![KindFlag::Question, KindFlag::Change],
+                ..Default::default()
+            }
+        ),
+        ["question-1", "change-1"]
+    );
+    assert_eq!(
+        shown(
+            &s,
+            FilterFlags {
+                kinds: vec![KindFlag::Weakness],
+                severities: vec![SeverityFlag::Critical, SeverityFlag::Major],
+                ..Default::default()
+            }
+        ),
+        ["weakness-1", "weakness-2"]
+    );
+}
+
+#[test]
+fn severity_none_is_only_null_and_min_severity_leaves_out_null_and_unknown() {
+    let s = varied();
+    assert_eq!(
+        shown(
+            &s,
+            FilterFlags {
+                severities: vec![SeverityFlag::None],
+                ..Default::default()
+            }
+        ),
+        ["strength-1", "question-1"]
+    );
+    assert_eq!(
+        shown(
+            &s,
+            FilterFlags {
+                min_severity: Some(Level::Minor),
+                ..Default::default()
+            }
+        ),
+        ["weakness-1", "weakness-2", "change-1"]
+    );
+}
+
+#[test]
+fn needs_response_is_answerable_open_and_unanswered_for_the_author_team() {
+    let s = varied();
+    let needs = FilterFlags {
+        needs_response: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        shown(&s, needs.clone()),
+        [
+            "weakness-2",
+            "weakness-3",
+            "weakness-4",
+            "question-1",
+            "change-1"
+        ]
+    );
+    assert_eq!(
+        shown(
+            &s,
+            FilterFlags {
+                states: vec![StateFlag::Unanswered],
+                ..Default::default()
+            }
+        )
+        .len(),
+        7
+    );
+    assert_eq!(
+        shown(
+            &s,
+            FilterFlags {
+                states: vec![StateFlag::WillAddress],
+                ..Default::default()
+            }
+        ),
+        ["weakness-1"]
+    );
+    let mut coauthor_view = s.clone();
+    coauthor_view.author_team = false;
+    assert!(shown(&coauthor_view, needs.clone()).is_empty());
+    let mut closed = s;
+    if let ReviewContents::Full(reviews) = &mut closed.contents {
+        reviews[0].accepts_responses = false;
+    }
+    assert!(shown(&closed, needs).is_empty());
+}
+
+#[test]
+fn unmatched_responses_stay_only_without_finding_filters_and_counts_cover_everything() {
+    let s = varied();
+    let all = FindingFilter::new(&FilterFlags::default());
+    let view = all.apply(&s);
+    assert_eq!(view.reviews[0].unmatched.len(), 1);
+    let narrowed = FindingFilter::new(&FilterFlags {
+        kinds: vec![KindFlag::Comment],
+        ..Default::default()
+    });
+    let view = narrowed.apply(&s);
+    assert!(view.reviews[0].unmatched.is_empty());
+    assert_eq!(
+        view.counts.json(),
+        json!({
+            "reviews_total": 1, "reviews_shown": 1, "findings_total": 8, "findings_shown": 1,
+            "needs_response": 5,
+        })
+    );
+    assert_eq!(narrowed.json()["kind"], json!(["comment"]));
+}
+
+#[test]
+fn findings_group_by_kind_and_sort_critical_first() {
+    let s = varied();
+    let filter = FindingFilter::new(&FilterFlags::default());
+    let view = filter.apply(&s);
+    let text = render::show(
+        &Page::plain(),
+        &s,
+        &view,
+        &filter,
+        false,
+        "The review is ready.",
+    )
+    .join("\n");
+    let order: Vec<usize> = [
+        "Strengths",
+        "Weaknesses",
+        "Questions",
+        "Requested changes",
+        "Comments",
+    ]
+    .iter()
+    .map(|h| {
+        text.find(&format!("\n{h}\n"))
+            .unwrap_or_else(|| panic!("{h} in\n{text}"))
+    })
+    .collect();
+    assert!(order.is_sorted(), "{text}");
+    let w: Vec<usize> = ["weakness-2", "weakness-1", "weakness-3", "weakness-4"]
+        .iter()
+        .map(|id| text.find(&format!("  {id} ")).unwrap())
+        .collect();
+    assert!(w.is_sorted(), "{text}");
+    assert!(
+        text.contains("[CRITICAL]  NEEDS RESPONSE  weakness-2 title"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[MAJOR]  WILL ADDRESS  The bound needs a variance assumption"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[CATASTROPHIC]"),
+        "an unknown severity still shows: {text}"
+    );
+    assert!(
+        text.contains("Review 53097077-186c-4952-8902-18d94b741c3b"),
+        "{text}"
+    );
+    assert!(text.contains("Responses still need acknowledgment before Publish/DOI."));
+    assert!(
+        !text.contains("Var(X)"),
+        "compact leaves out the text: {text}"
+    );
+}
+
+#[test]
+fn full_shows_text_evidence_and_the_response_thread() {
+    let s = ready();
+    let filter = FindingFilter::new(&FilterFlags::default());
+    let view = filter.apply(&s);
+    let text = render::show(
+        &Page::plain(),
+        &s,
+        &view,
+        &filter,
+        true,
+        "The review is ready.",
+    )
+    .join("\n");
+    for expected in [
+        "$\\operatorname{Var}(X) < \\infty$",
+        "Tags: math_error · Probability 0.82",
+        "Evidence · p. 4 · § 3.2 · Eq. (7)",
+        "> the bound holds for every training distribution",
+        "Ada Lovelace · Will address · 2026-12-12 10:00 UTC",
+        "Response 8d7c6b5a-4f3e-4d2c-9b1a-0e9f8d7c6b5a · revision q8v1nYbKXJ9m3FQx2c0wT7dLr5uHeZ4aPjS6gNoBi1k",
+        "We will state the variance assumption next to the bound.",
+    ] {
+        assert!(text.contains(expected), "{expected:?} in\n{text}");
+    }
+    // --finding expands just that one.
+    let one = FindingFilter::new(&FilterFlags {
+        findings: vec!["weakness-1".into()],
+        ..Default::default()
+    });
+    let view = one.apply(&s);
+    let text = render::show(&Page::plain(), &s, &view, &one, false, "").join("\n");
+    assert!(text.contains("Probability 0.82"), "{text}");
+}
+
+#[test]
+fn terminal_text_loses_controls_but_json_keeps_hubs_text() {
+    let mut s = ready();
+    s.title = Some("Sparse\u{1b}[31m \u{202E}Kernel".into());
+    if let ReviewContents::Full(reviews) = &mut s.contents {
+        reviews[0].findings[0].text = "line one\u{1b}]0;title\u{7}\nline two\u{9b}".into();
+    }
+    let filter = FindingFilter::new(&FilterFlags::default());
+    let view = filter.apply(&s);
+    let text = render::show(&Page::plain(), &s, &view, &filter, true, "").join("\n");
+    assert!(
+        !text.contains('\u{1b}') && !text.contains('\u{202E}') && !text.contains('\u{9b}'),
+        "{text:?}"
+    );
+    assert!(text.contains("line one]0;title\n"), "{text}");
+
+    let seen = lifecycle::Observation {
+        snapshot: Some(s.clone()),
+        stop: None,
+        selector: ReviewSelector::Version(VERSION),
+        request: None,
+    };
+    let hint = report::Hint {
+        step: None,
+        retry: false,
+        who: crate::next::Who::Agent,
+    };
+    let value = report::snapshot_json(&seen, Some((&view, &filter)), "m", &hint);
+    assert_eq!(value["title"], "Sparse\u{1b}[31m \u{202E}Kernel");
+}
+
+/// A reviewer picks finding ids freely: escapes, bidi marks and line breaks reach the terminal
+/// as plain text, and one long id doesn't pad every other row.
+#[test]
+fn a_reviewers_finding_id_is_one_safe_line_and_a_long_one_pads_only_itself() {
+    let mut s = ready();
+    if let ReviewContents::Full(reviews) = &mut s.contents {
+        let first = reviews[0].findings[0].clone();
+        let mut sneaky = first.clone();
+        sneaky.id = FindingId::parse("evil\u{1b}[31m\u{202E}id\nnext").unwrap();
+        let mut long = first.clone();
+        long.id = FindingId::parse(&"x".repeat(200)).unwrap();
+        reviews[0].findings = vec![first, sneaky, long];
+    }
+    let filter = FindingFilter::new(&FilterFlags::default());
+    let view = filter.apply(&s);
+    for full in [false, true] {
+        let text = render::show(&Page::plain(), &s, &view, &filter, full, "").join("\n");
+        assert!(
+            !text.contains('\u{1b}') && !text.contains('\u{202E}'),
+            "{text:?}"
+        );
+        assert!(text.contains("  evil [31m id next"), "{text}");
+        let short = text
+            .lines()
+            .find(|l| l.starts_with("  weakness-1"))
+            .unwrap();
+        assert!(
+            short.starts_with(&format!("  weakness-1{}  [", " ".repeat(14))),
+            "{short:?}"
+        );
+    }
+
+    let err = filter_error("evil\u{1b}[31m");
+    let shown = CliError::from(err).to_string();
+    assert!(!shown.contains('\u{1b}'), "{shown:?}");
+}
+
+fn filter_error(id: &str) -> ReviewError {
+    let mut s = ready();
+    if let ReviewContents::Full(reviews) = &mut s.contents {
+        reviews[0].findings[0].id = FindingId::parse(id).unwrap();
+    }
+    let filter = FindingFilter::new(&FilterFlags {
+        findings: vec!["nope\u{1b}[0m".into()],
+        ..Default::default()
+    });
+    let err = filter.check(s.reviews().unwrap()).unwrap_err();
+    let ReviewError::SelectionInvalid { visible, .. } = &err else {
+        panic!("{err:?}")
+    };
+    assert_eq!(
+        visible,
+        &[id.to_owned()],
+        "JSON keeps the id as Hub sent it"
+    );
+    err
+}
+
+/// Expanded, an untitled finding shows its whole text once, and a text anchor that differs
+/// from the quote shows too.
+#[test]
+fn an_untitled_multiline_finding_shows_all_its_text_when_expanded() {
+    let mut s = ready();
+    if let ReviewContents::Full(reviews) = &mut s.contents {
+        let finding = &mut reviews[0].findings[0];
+        finding.title = None;
+        finding.text = "One\nTwo, the half that asks the question".into();
+        finding.evidence[0].text_anchor = Some("holds for every distribution".into());
+    }
+    let filter = FindingFilter::new(&FilterFlags::default());
+    let view = filter.apply(&s);
+    let full = render::show(&Page::plain(), &s, &view, &filter, true, "").join("\n");
+    assert!(
+        full.contains("Two, the half that asks the question"),
+        "{full}"
+    );
+    assert_eq!(
+        full.matches("One").count(),
+        1,
+        "no snippet repeats it: {full}"
+    );
+    assert!(
+        full.contains("> the bound holds for every training distribution"),
+        "{full}"
+    );
+    assert!(
+        full.contains("Anchor: holds for every distribution"),
+        "{full}"
+    );
+
+    let compact =
+        render::show(&Page::plain(), &s, &filter.apply(&s), &filter, false, "").join("\n");
+    assert!(
+        compact.contains("  One"),
+        "the snippet stays in the list: {compact}"
+    );
+    assert!(!compact.contains("Two,"), "{compact}");
 }
 
 #[test]
@@ -707,6 +1126,8 @@ fn the_json_has_every_key_whatever_happened() {
         who: crate::next::Who::Agent,
     };
     let s = ready();
+    let filter = FindingFilter::new(&FilterFlags::default());
+    let view = filter.apply(&s);
     let observed = lifecycle::Observation {
         snapshot: Some(s.clone()),
         stop: None,
@@ -722,8 +1143,8 @@ fn the_json_has_every_key_whatever_happened() {
         selector: ReviewSelector::Version(VERSION),
         request: None,
     };
-    let full = report::snapshot_json(&observed, "m", &hint);
-    let bare = report::snapshot_json(&stopped, "m", &hint);
+    let full = report::snapshot_json(&observed, Some((&view, &filter)), "m", &hint);
+    let bare = report::snapshot_json(&stopped, None, "m", &hint);
     for value in [&full, &bare] {
         let got: Vec<&str> = value
             .as_object()
@@ -738,13 +1159,25 @@ fn the_json_has_every_key_whatever_happened() {
         assert_eq!(got, want);
     }
     assert_eq!(full["status"], "ready");
-    assert_eq!(full["items"], serde_json::Value::Null);
+    assert_eq!(
+        full["items"][0]["findings"][0]["response_state"],
+        "will_address"
+    );
     assert_eq!(full["target"]["work_version_id"], VERSION.to_string());
     assert_eq!(full["request"]["review_id"], REVIEW.to_string());
     assert_eq!(bare["status"], "incomplete");
     assert_eq!(
         bare["stop"],
         json!({ "reason": "rate_limited", "last_status": null, "retry_after_seconds": 3 })
+    );
+    assert_eq!(
+        ResponseState::of(
+            &varied().reviews().unwrap()[0].findings[2],
+            &varied().reviews().unwrap()[0],
+            true
+        )
+        .key(),
+        "needs_response"
     );
 }
 
@@ -764,6 +1197,7 @@ async fn a_no_wait_read_surfaces_network_errors_instead_of_hiding_the_cause() {
             target,
             request: None,
             wait: waiting(None),
+            show: None,
             json: true,
         },
         never(),
