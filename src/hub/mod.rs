@@ -78,6 +78,33 @@ pub trait HubApi {
         view: ReviewReadView,
         request: Option<ReviewRequestId>,
     ) -> Result<ReviewSnapshot, HubError>;
+    async fn post_review_response(
+        &self,
+        scope: ReviewScope,
+        review: ReviewId,
+        new: &NewResponse,
+    ) -> Result<PostedResponse, HubError>;
+    async fn edit_review_response(
+        &self,
+        scope: ReviewScope,
+        review: ReviewId,
+        response: ResponseId,
+        revision: &ResponseRevision,
+        patch: &ResponsePatch,
+    ) -> Result<ReviewResponse, HubError>;
+    async fn delete_review_response(
+        &self,
+        scope: ReviewScope,
+        review: ReviewId,
+        response: ResponseId,
+        revision: &ResponseRevision,
+    ) -> Result<(), HubError>;
+    /// The mark as it stands afterwards: None once cleared.
+    async fn set_review_responses_done(
+        &self,
+        scope: ReviewScope,
+        change: &CompletionChange,
+    ) -> Result<Option<ResponsesDone>, HubError>;
 }
 
 /// What the submission holds once Hub saved a review choice. Hub can hold more than was asked,

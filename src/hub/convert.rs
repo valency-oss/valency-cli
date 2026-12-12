@@ -875,6 +875,45 @@ impl From<wire::ReviewResponsesDoneV1> for ResponsesDone {
     }
 }
 
+fn stance_in(stance: ResponseStance) -> wire::ResponseStanceInV1 {
+    use wire::ResponseStanceInV1 as S;
+    match stance {
+        ResponseStance::Addressed => S::Addressed,
+        ResponseStance::WillAddress => S::WillAddress,
+        ResponseStance::Clarified => S::Clarified,
+        ResponseStance::Disputed => S::Disputed,
+    }
+}
+
+pub(super) fn new_response(new: &NewResponse) -> wire::NewReviewResponseV1 {
+    wire::NewReviewResponseV1 {
+        response_id: new.id.0,
+        finding_id: new.finding.as_str().to_owned(),
+        status: stance_in(new.stance),
+        body: new.body.as_str().to_owned(),
+    }
+}
+
+pub(super) fn response_patch(patch: &ResponsePatch) -> wire::EditReviewResponseV1 {
+    wire::EditReviewResponseV1 {
+        status: patch.stance().map(stance_in),
+        body: patch.body().map(|b| b.as_str().to_owned()),
+    }
+}
+
+pub(super) fn completion(change: &CompletionChange) -> wire::MarkReviewResponsesV1 {
+    match change {
+        CompletionChange::Acknowledge(seen) => wire::MarkReviewResponsesV1 {
+            done: true,
+            review_ids: seen.ids().iter().map(|id| id.0).collect(),
+        },
+        CompletionChange::Clear => wire::MarkReviewResponsesV1 {
+            done: false,
+            review_ids: vec![],
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
