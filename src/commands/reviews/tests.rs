@@ -991,3 +991,590 @@ fn the_json_has_every_key_whatever_happened() {
         "needs_response"
     );
 }
+
+mod writes {
+    use super::*;
+    use crate::hub::fake::RESPONSE;
+    use crate::ui::fake::Reply;
+
+    fn exact() -> TargetFlags {
+        TargetFlags {
+            version: Some(VERSION.0),
+            ..TargetFlags::default()
+        }
+    }
+
+    fn one(status: Option<ResponseStance>, body: Option<&str>) -> RespondOptions {
+        RespondOptions {
+            target: exact(),
+            filters: FilterFlags {
+                reviews: vec![REVIEW.0],
+                findings: vec!["weakness-1".into()],
+                ..FilterFlags::default()
+            },
+            response_id: Some(RESPONSE.0),
+            status,
+            body: body.map(|b| BodySource::Text(b.into())),
+            batch: None,
+            json: true,
+        }
+    }
+
+    fn posted(created: bool) -> PostedResponse {
+        PostedResponse {
+            response: fake::review_response(),
+            created,
+        }
+    }
+
+    fn writes(hub: &FakeHub) -> Vec<Call> {
+        hub.calls()
+            .into_iter()
+            .filter(|c| !matches!(c, Call::Reviews { .. }))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn one_response_from_flags_posts_to_the_exact_target_with_its_id() {
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(ready())])
+            .post_response_replies([Ok(posted(true))]);
+        let options = one(Some(ResponseStance::WillAddress), Some("We will state it."));
+
+        let exit = respond(
+            &hub,
+            &Script::without_terminal(),
+            Path::new("."),
+            options,
+            never(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(exit, Exit::Ok);
+        assert_eq!(
+            writes(&hub),
+            [Call::PostResponse {
+                scope: ReviewScope::Version(VERSION),
+                review: REVIEW,
+                new: NewResponse {
+                    id: RESPONSE,
+                    finding: FindingId::parse("weakness-1").unwrap(),
+                    stance: ResponseStance::WillAddress,
+                    body: ResponseBody::parse("We will state it.").unwrap(),
+                },
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn without_a_terminal_every_input_is_a_flag_and_the_target_exact() {
+        let hub = FakeHub::default();
+        let err = respond(
+            &hub,
+            &Script::without_terminal(),
+            Path::new("."),
+            one(None, None),
+            never(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "review_input_required");
+        assert_eq!(Exit::from(&err), Exit::Usage);
+        assert!(
+            err.to_string()
+                .contains("--status STANCE, --body TEXT or --body-file FILE"),
+            "{err}"
+        );
+
+        let mut loose = one(Some(ResponseStance::Clarified), Some("x"));
+        loose.target = TargetFlags {
+            work: Some(WorkKey::parse("W_7h3pd2qa").unwrap()),
+            ..TargetFlags::default()
+        };
+        let err = respond(
+            &hub,
+            &Script::without_terminal(),
+            Path::new("."),
+            loose,
+            never(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "review_exact_target_required");
+        assert!(hub.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_left_off_response_id_is_made_and_a_bad_finding_sends_nothing() {
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(ready())])
+            .post_response_replies([Ok(posted(true))]);
+        let mut options = one(Some(ResponseStance::Clarified), Some("Because."));
+        options.response_id = None;
+        respond(
+            &hub,
+            &Script::without_terminal(),
+            Path::new("."),
+            options,
+            never(),
+        )
+        .await
+        .unwrap();
+        let Call::PostResponse { new, .. } = &writes(&hub)[0] else {
+            panic!()
+        };
+        assert_eq!(new.id.0.get_version_num(), 4);
+
+        let hub = FakeHub::default().reviews_replies([Ok(ready())]);
+        let mut options = one(Some(ResponseStance::Clarified), Some("Because."));
+        options.filters.findings = vec!["weakness-9".into()];
+        let err = respond(
+            &hub,
+            &Script::without_terminal(),
+            Path::new("."),
+            options,
+            never(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "review_selection_invalid");
+        assert!(writes(&hub).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_lost_answer_is_uncertain_and_a_refusal_is_hubs() {
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(ready())])
+            .post_response_replies([Err(HubError::Network("connection reset".into()))]);
+        let err = respond(
+            &hub,
+            &Script::without_terminal(),
+            Path::new("."),
+            one(Some(ResponseStance::Addressed), Some("Done.")),
+            never(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "review_write_uncertain");
+        assert_eq!(Exit::from(&err), Exit::Incomplete);
+        let json = err.json();
+        assert_eq!(json["error"]["response_id"], RESPONSE.to_string());
+        assert_eq!(json["error"]["work_version_id"], VERSION.to_string());
+        assert_eq!(
+            (&json["error"]["retry"], &json["error"]["who"]),
+            (&json!(true), &json!("agent"))
+        );
+
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(ready())])
+            .post_response_replies([Err(fake::api_error(409, "review_response_id_conflict"))]);
+        let err = respond(
+            &hub,
+            &Script::without_terminal(),
+            Path::new("."),
+            one(Some(ResponseStance::Addressed), Some("Done.")),
+            never(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "review_response_id_conflict");
+        assert_eq!(Exit::from(&err), Exit::Error);
+    }
+
+    fn batch_file(dir: &TempDir, body: serde_json::Value) -> std::path::PathBuf {
+        let path = dir.path().join("replies.json");
+        std::fs::write(&path, body.to_string()).unwrap();
+        path
+    }
+
+    fn entry(id: u128, finding: &str, body: &str) -> serde_json::Value {
+        json!({
+            "response_id": Uuid::from_u128(id), "review_id": REVIEW.0, "finding_id": finding,
+            "status": "will_address", "body": body,
+        })
+    }
+
+    #[test]
+    fn a_batch_file_is_checked_whole_without_echoing_bodies() {
+        let parse = |v: serde_json::Value| respond::parse_batch(v.to_string().as_bytes());
+        assert_eq!(
+            parse(json!({ "version": 1, "responses": [entry(1, "weakness-1", "ok")] }))
+                .unwrap()
+                .len(),
+            1
+        );
+        for (file, says) in [
+            (
+                json!({ "version": 2, "responses": [entry(1, "w", "ok")] }),
+                "version 2",
+            ),
+            (json!({ "version": 1, "responses": [] }), "0 entries"),
+            (
+                json!({ "version": 1, "responses": [entry(1, "w", "a"), entry(1, "w", "b")] }),
+                "responses[1].response_id repeats",
+            ),
+            (
+                json!({ "version": 1, "responses": [entry(1, "w", "   ")] }),
+                "responses[0].body",
+            ),
+            (
+                json!({ "version": 1, "responses": [entry(1, "", "x")] }),
+                "responses[0].finding_id",
+            ),
+            (
+                json!({ "version": 1, "extra": true, "responses": [] }),
+                "doesn't match the format",
+            ),
+        ] {
+            let err = parse(file).unwrap_err().to_string();
+            assert!(err.contains(says), "{says:?} in {err}");
+        }
+        let mut item = entry(1, "w", "secret words");
+        item["status"] = json!("agreed");
+        let err = parse(json!({ "version": 1, "responses": [item] }))
+            .unwrap_err()
+            .to_string();
+        assert!(!err.contains("secret"), "{err}");
+        let many: Vec<_> = (0..101).map(|i| entry(i, "w", "x")).collect();
+        assert!(parse(json!({ "version": 1, "responses": many })).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_batch_posts_in_order_and_stops_at_the_first_failure() {
+        let dir = TempDir::new().unwrap();
+        let file = batch_file(
+            &dir,
+            json!({ "version": 1, "responses": [
+                entry(1, "weakness-1", "one"), entry(2, "weakness-1", "two"),
+                entry(3, "weakness-1", "three"),
+            ]}),
+        );
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(ready())])
+            .post_response_replies([
+                Ok(posted(false)),
+                Err(fake::api_error(409, "review_responses_closed")),
+            ]);
+        let options = RespondOptions {
+            batch: Some(file.clone()),
+            ..one(None, None)
+        };
+
+        let exit = respond(
+            &hub,
+            &Script::without_terminal(),
+            Path::new("."),
+            options,
+            never(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(exit, Exit::Error);
+        assert_eq!(writes(&hub).len(), 2, "the third isn't attempted");
+
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(ready())])
+            .post_response_replies([Ok(posted(true)), Err(HubError::Network("reset".into()))]);
+        let options = RespondOptions {
+            batch: Some(file.clone()),
+            ..one(None, None)
+        };
+        let exit = respond(
+            &hub,
+            &Script::without_terminal(),
+            Path::new("."),
+            options,
+            never(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(exit, Exit::Incomplete);
+
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(ready())])
+            .post_response_replies([Ok(posted(true))]);
+        let options = RespondOptions {
+            batch: Some(file),
+            ..one(None, None)
+        };
+        let exit = respond(
+            &hub,
+            &Script::without_terminal(),
+            Path::new("."),
+            options,
+            never(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(exit, Exit::Ok);
+        assert_eq!(writes(&hub).len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_batch_names_unknown_findings_before_sending_any() {
+        let dir = TempDir::new().unwrap();
+        let file = batch_file(
+            &dir,
+            json!({ "version": 1, "responses": [entry(1, "weakness-1", "a"), entry(2, "nope", "b")] }),
+        );
+        let hub = FakeHub::default().reviews_replies([Ok(ready())]);
+        let options = RespondOptions {
+            batch: Some(file),
+            ..one(None, None)
+        };
+        let err = respond(
+            &hub,
+            &Script::without_terminal(),
+            Path::new("."),
+            options,
+            never(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "review_selection_invalid");
+        assert!(writes(&hub).is_empty());
+    }
+
+    fn change(revision: Option<&str>, status: Option<ResponseStance>) -> ChangeOptions {
+        ChangeOptions {
+            target: exact(),
+            review: Some(REVIEW.0),
+            response: Some(RESPONSE.0),
+            revision: revision.map(str::to_owned),
+            status,
+            body: None,
+            json: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_edit_and_a_delete_send_the_given_revision() {
+        let hub = FakeHub::default()
+            .edit_response_replies([Ok(fake::review_response())])
+            .delete_response_replies([Ok(())]);
+        let ui = Script::without_terminal();
+
+        edit(
+            &hub,
+            &ui,
+            Path::new("."),
+            change(Some("r1"), Some(ResponseStance::Addressed)),
+        )
+        .await
+        .unwrap();
+        let unconfirmed = delete(&hub, &ui, Path::new("."), change(Some("r1"), None), false)
+            .await
+            .unwrap_err();
+        assert_eq!(unconfirmed.code(), "confirmation_needed");
+
+        let revision = ResponseRevision::parse("r1").unwrap();
+        assert_eq!(
+            writes(&hub),
+            [Call::EditResponse {
+                scope: ReviewScope::Version(VERSION),
+                review: REVIEW,
+                response: RESPONSE,
+                revision,
+                patch: ResponsePatch::new(Some(ResponseStance::Addressed), None).unwrap(),
+            }]
+        );
+        let err = edit(
+            &hub,
+            &ui,
+            Path::new("."),
+            change(None, Some(ResponseStance::Addressed)),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "review_input_required");
+        assert!(err.to_string().contains("--if-revision"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn delete_with_yes_sends_it() {
+        let hub = FakeHub::default().delete_response_replies([Ok(())]);
+        let ui = Script::answering([true]);
+        let mut options = change(Some("\"r1\""), None);
+        options.json = true;
+        delete(&hub, &ui, Path::new("."), options, true)
+            .await
+            .unwrap();
+        assert!(
+            matches!(&writes(&hub)[0], Call::DeleteResponse { revision, .. } if revision.as_str() == "r1")
+        );
+    }
+
+    #[tokio::test]
+    async fn done_names_the_reviews_read_and_undo_clears() {
+        let hub = FakeHub::default().set_done_replies([Ok(fake::review_snapshot().responses_done)]);
+        let ui = Script::answering([true, true]);
+        let seen = DoneOptions {
+            target: exact(),
+            seen: vec![REVIEW.0, REVIEW.0],
+            undo: false,
+            json: true,
+        };
+        let clear = DoneOptions {
+            target: exact(),
+            seen: vec![],
+            undo: true,
+            json: true,
+        };
+        done(&hub, &ui, Path::new("."), seen, true).await.unwrap();
+        done(&hub, &ui, Path::new("."), clear, true).await.unwrap();
+        assert_eq!(
+            writes(&hub),
+            [
+                Call::SetDone {
+                    scope: ReviewScope::Version(VERSION),
+                    change: CompletionChange::Acknowledge(SeenReviews::new([REVIEW]).unwrap()),
+                },
+                Call::SetDone {
+                    scope: ReviewScope::Version(VERSION),
+                    change: CompletionChange::Clear,
+                },
+            ]
+        );
+
+        let unseen = DoneOptions {
+            target: exact(),
+            seen: vec![],
+            undo: false,
+            json: true,
+        };
+        let err = done(
+            &hub,
+            &Script::without_terminal(),
+            Path::new("."),
+            unseen,
+            true,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "review_input_required");
+        assert!(err.to_string().contains("--seen-review"), "{err}");
+    }
+
+    /// The example with its one weakness unanswered.
+    fn unanswered() -> ReviewSnapshot {
+        let mut s = ready();
+        if let ReviewContents::Full(reviews) = &mut s.contents {
+            reviews[0].findings[0].responses.clear();
+        }
+        s
+    }
+
+    #[tokio::test]
+    async fn the_walk_asks_writes_previews_posts_then_offers_done() {
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(unanswered()), Ok(ready())])
+            .post_response_replies([Ok(posted(true))])
+            .set_done_replies([Ok(ready().responses_done)]);
+        let ui = Script::new([
+            (
+                "How are you responding to weakness-1?",
+                Reply::Pick("Will address"),
+            ),
+            ("Write the reply", Reply::Discard),
+            (
+                "How are you responding to weakness-1?",
+                Reply::Pick("Will address"),
+            ),
+            (
+                "Write the reply",
+                Reply::Compose("We will state it\nin Lemma 2."),
+            ),
+        ])
+        .with_answers([true, true]);
+        let options = RespondOptions {
+            target: exact(),
+            filters: FilterFlags::default(),
+            response_id: None,
+            status: None,
+            body: None,
+            batch: None,
+            json: false,
+        };
+
+        let exit = respond(&hub, &ui, Path::new("."), options, never())
+            .await
+            .unwrap();
+
+        assert_eq!(exit, Exit::Ok);
+        let w = writes(&hub);
+        let Call::PostResponse { new, .. } = &w[0] else {
+            panic!("{w:?}")
+        };
+        assert_eq!(new.body.as_str(), "We will state it\nin Lemma 2.");
+        assert_eq!(new.stance, ResponseStance::WillAddress);
+        assert!(matches!(
+            &w[1],
+            Call::SetDone {
+                change: CompletionChange::Acknowledge(_),
+                ..
+            }
+        ));
+        assert_eq!(
+            *ui.asked.borrow(),
+            [
+                "Post this reply?",
+                "Mark these reviews as read and responses finished?"
+            ]
+        );
+        let transcript = ui.transcript().join("\n");
+        assert!(transcript.contains(POSTED_VISIBLE), "{transcript}");
+        assert!(transcript.contains("── 1 of 1 ──"), "{transcript}");
+    }
+
+    const POSTED_VISIBLE: &str =
+        "This reply may be visible with the review once the version is published.";
+
+    #[tokio::test]
+    async fn a_question_starts_on_clarified_and_stop_ends_the_walk() {
+        let mut s = unanswered();
+        if let ReviewContents::Full(reviews) = &mut s.contents {
+            reviews[0].findings[0].kind = FindingKind::Question;
+        }
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(s)])
+            .post_response_replies([Ok(posted(true))]);
+        let ui = Script::new([
+            ("How are you responding", Reply::Enter),
+            ("Write the reply", Reply::Compose("Because.")),
+        ])
+        .with_answers([true]);
+        let options = RespondOptions {
+            target: exact(),
+            filters: FilterFlags::default(),
+            response_id: None,
+            status: None,
+            body: None,
+            batch: None,
+            json: false,
+        };
+        respond(&hub, &ui, Path::new("."), options, never())
+            .await
+            .unwrap();
+        let Call::PostResponse { new, .. } = &writes(&hub)[0] else {
+            panic!()
+        };
+        assert_eq!(new.stance, ResponseStance::Clarified);
+    }
+
+    #[tokio::test]
+    async fn an_interactive_edit_that_keeps_both_sends_nothing() {
+        let hub = FakeHub::default().reviews_replies([Ok(ready())]);
+        let ui = Script::new([
+            ("Which stance?", Reply::Pick("Keep")),
+            ("The reply?", Reply::Pick("Keep")),
+        ]);
+        let mut options = change(None, None);
+        options.json = false;
+        options.target = TargetFlags::default();
+        options.target.version = Some(VERSION.0);
+        edit(&hub, &ui, Path::new("."), options).await.unwrap();
+        assert!(writes(&hub).is_empty());
+    }
+}

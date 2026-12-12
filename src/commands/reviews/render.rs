@@ -8,8 +8,8 @@ use console::Style;
 
 use super::filter::{self, FindingFilter, FindingView, ResponseState, View};
 use crate::hub::{
-    Evidence, Finding, FindingKind, ReplyStance, Review, ReviewLifecycle, ReviewResponse,
-    ReviewSnapshot, ReviewTarget, Severity,
+    Evidence, Finding, ReplyStance, Review, ReviewLifecycle, ReviewResponse, ReviewSnapshot,
+    ReviewTarget, Severity,
 };
 
 /// How to print: styled or not, and how wide.
@@ -443,6 +443,17 @@ fn finding_detail(page: &Page, out: &mut Vec<String>, finding: &Finding) {
     }
 }
 
+/// One finding in full, with its kind, as `reviews respond` shows it before asking.
+pub fn one_finding(page: &Page, view: &FindingView<'_>) -> Vec<String> {
+    let kind = filter::KIND_ORDER
+        .iter()
+        .find(|(kind, _)| *kind == view.finding.kind)
+        .map_or("Finding", |(_, heading)| heading);
+    let mut out = vec![page.strong(kind), badge_line(page, view, 0)];
+    finding_detail(page, &mut out, view.finding);
+    out
+}
+
 /// `reviews show`: the header, then each review and its findings, grouped by kind.
 pub fn show(
     page: &Page,
@@ -492,15 +503,15 @@ pub fn show(
             if findings.is_empty() {
                 continue;
             }
-            out.push(String::new());
+            if out.last().is_some_and(|l| !l.is_empty()) {
+                out.push(String::new());
+            }
             out.push(page.strong(heading));
             for f in &findings {
                 out.push(badge_line(page, f, id_width));
                 if expand(f) {
                     finding_detail(page, &mut out, f.finding);
-                    if f.finding.kind != FindingKind::Strength || !f.finding.responses.is_empty() {
-                        out.push(String::new());
-                    }
+                    out.push(String::new());
                 }
             }
         }

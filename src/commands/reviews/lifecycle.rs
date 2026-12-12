@@ -259,15 +259,6 @@ pub struct Wait {
     pub jitter: Box<dyn Fn() -> Duration>,
 }
 
-impl Wait {
-    pub fn once() -> Wait {
-        Wait {
-            wait: None,
-            jitter: Box::new(|| Duration::ZERO),
-        }
-    }
-}
-
 /// Up to a second, from the same randomness as response ids.
 pub fn jitter() -> Duration {
     let bits = uuid::Uuid::new_v4().as_u128();

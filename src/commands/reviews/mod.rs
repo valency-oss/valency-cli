@@ -5,6 +5,7 @@ mod filter;
 mod lifecycle;
 mod render;
 mod report;
+mod respond;
 #[cfg(test)]
 mod tests;
 
@@ -15,6 +16,9 @@ use uuid::Uuid;
 pub use error::ReviewError;
 pub use filter::{FilterFlags, KindFlag, Level, SeverityFlag, StateFlag};
 pub use lifecycle::{Wait, jitter};
+pub use respond::{
+    BodySource, ChangeOptions, DoneOptions, RespondOptions, delete, done, edit, respond,
+};
 
 use crate::cli::CliError;
 use crate::exit::Exit;
