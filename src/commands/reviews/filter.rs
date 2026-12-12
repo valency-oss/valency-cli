@@ -70,7 +70,7 @@ pub enum KindFlag {
 }
 
 impl KindFlag {
-    fn kind(self) -> FindingKind {
+    pub(super) fn kind(self) -> FindingKind {
         match self {
             KindFlag::Strength => FindingKind::Strength,
             KindFlag::Weakness => FindingKind::Weakness,

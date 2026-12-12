@@ -6,6 +6,7 @@ mod report;
 mod respond;
 #[cfg(test)]
 mod tests;
+mod walk;
 
 use std::path::Path;
 

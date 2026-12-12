@@ -274,6 +274,11 @@ impl HubError {
     }
 }
 
+pub(crate) fn refusal(status: u16, code: &str, message: &str) -> HubError {
+    let body = json!({ "error": { "code": code, "message": message } });
+    HubError::from_response(status, body.to_string().as_bytes(), None)
+}
+
 impl fmt::Display for HubError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

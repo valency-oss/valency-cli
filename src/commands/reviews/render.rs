@@ -441,6 +441,16 @@ fn finding_detail(page: &Page, out: &mut Vec<String>, finding: &Finding) {
     }
 }
 
+pub fn one_finding(page: &Page, view: &FindingView<'_>) -> Vec<String> {
+    let kind = filter::KIND_ORDER
+        .iter()
+        .find(|(kind, _)| *kind == view.finding.kind)
+        .map_or("Finding", |(_, heading)| heading);
+    let mut out = vec![page.strong(kind), badge_line(page, view, 0, true)];
+    finding_detail(page, &mut out, view.finding);
+    out
+}
+
 pub fn show(
     page: &Page,
     snapshot: &ReviewSnapshot,
