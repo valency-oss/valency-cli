@@ -88,3 +88,33 @@ Once `valency submit` finalizes a draft, `[hub]` stores the work ID and `valency
 ### Archive exceeds size or file-count limit
 
 Single files over 100 MiB, compressed archives over 50 MiB, and folders with more than 1,000 files or folders (`too_many_files`) are rejected before upload. Run `valency submit --dry-run` to see which files are included, then add large data files, logs, or build outputs to `.hubignore`.
+
+## Reviews
+
+### `valency reviews status --wait` exits `75`
+
+The review wasn't ready when the wait ran out, Ctrl-C stopped it, or Hub was rate limiting or unavailable for a minute. `stop.reason` in the JSON says which. Run the command again. Once `target.work_version_id` names a version, pass it as `--version`, with `--request` and `request.id` when the JSON has one, so it keeps waiting on the same review; before that, during an upload, keep the same target flags, such as `--submission`. A review usually takes a few minutes.
+
+### `valency reviews` says there's no target (`review_target_missing`)
+
+Run it in the paper's folder after `valency submit` has written `valency.toml`'s `[hub]` table, or name the target with `--version`, `--submission` or `--work`.
+
+### A write asks for an exact target (`review_exact_target_required`)
+
+Without a terminal, `reviews respond`, `edit`, `delete` and `done` need `--version` or `--submission`, so a repeated command can't reach a newer draft. Take the id from `target` in `valency reviews show --json`.
+
+### `review_response_changed`
+
+The response changed since its revision was read. Read it again with `valency reviews show --finding <id> --json`, check the change, and run the command with its current `revision`.
+
+### `review_target_moved`
+
+The upload was finalized into a version after you read it. The error's `work_version_id` names that version: check with `valency reviews show --version <id>` whether your write landed, and if not, run it again with `--version <id>` and the same response ids.
+
+### `review_write_uncertain`
+
+Hub's answer to a write was lost, or Ctrl-C stopped the command while the write was out, so it may or may not have landed. `retry` and `next` in the error say which recovery applies:
+
+- A post with `--response-id`, or a `--batch` file: run the same command again, unchanged. The same response id replays the post rather than posting it twice.
+- A post without `--response-id` (`response_id_generated: true`): the CLI made the id, so an unchanged command would make another. Run it again with `--response-id` set to the error's `response_id`, and the same `--version` or `--submission`, `--review`, `--finding`, `--status` and reply. The message prints that command without the reply.
+- An edit, a delete or the done mark: read the target with `valency reviews show --version <id> --json` and check whether it landed before running anything again.

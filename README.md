@@ -81,6 +81,8 @@ valency submit
 
 If a run stops partway through, repeat the same command in the same folder to resume. Include `--pdf` again if you used it. To see where the paper stands, run `valency status`.
 
+If you asked for Valency's review, wait for it with `valency reviews status --wait 20m`, read it with `valency reviews show`, and answer its findings with `valency reviews respond`. [Command reference](docs/commands.md#valency-reviews)
+
 ## Automation and CI
 
 `valency skill install` adds the submission workflow to the current project for Codex, Claude Code, and other agents. For scripts, `--json` produces machine-readable output and `init --answers FILE` accepts prepared answers. [CI and AI agents](docs/ci-and-agents.md)
@@ -91,6 +93,7 @@ If a run stops partway through, repeat the same command in the same folder to re
 | --- | --- |
 | Walk through the submission questions and browser review | [Getting started](docs/getting-started.md) |
 | Look up a flag, exit code, or JSON field | [Command reference](docs/commands.md) |
+| Wait for, read, and respond to Valency's review | [`valency reviews`](docs/commands.md#valency-reviews) |
 | Edit the byline, choose the main file, or exclude files | [`valency.toml` and packing](docs/valency-toml.md) |
 | Resolve a token, upload, or installation error | [Troubleshooting](docs/troubleshooting.md) |
 | Build, test, or release the CLI | [Development](docs/development.md) |
