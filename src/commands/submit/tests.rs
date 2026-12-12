@@ -3060,16 +3060,19 @@ mod review_choice {
                         "review_request_id": Uuid::from_u128(0x4e7), "source": "valency_toml" })
             );
             let lines = outcome.lines();
+            let on_its_way = "Valency's review is on its way. Check or wait with: valency reviews status --wait 20m";
             let expected = match choice {
-                ReviewChoice::ReviewAndDoi => [
+                ReviewChoice::ReviewAndDoi => vec![
                     "Valency review requested on the upload.",
                     "DOI preference saved on the upload. Confirm it when you publish on Hub.",
+                    on_its_way,
                 ],
-                ReviewChoice::ReviewOnly => [
+                ReviewChoice::ReviewOnly => vec![
                     "Valency review requested on the upload.",
                     "No DOI preference saved on the upload.",
+                    on_its_way,
                 ],
-                ReviewChoice::Neither => [
+                ReviewChoice::Neither => vec![
                     "No Valency review requested on the upload.",
                     "No DOI preference saved on the upload.",
                 ],
