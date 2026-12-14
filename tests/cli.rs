@@ -74,6 +74,22 @@ fn each_command_says_what_it_writes() {
             &["reviews", "show"],
             "Writes nothing. Reads the target's reviews from Hub, with GETs only",
         ),
+        (
+            &["reviews", "respond"],
+            "Sends Hub the researcher's responses to review findings",
+        ),
+        (
+            &["reviews", "edit"],
+            "Sends Hub a change to one of the researcher's responses",
+        ),
+        (
+            &["reviews", "delete"],
+            "Sends Hub the deletion of one of the researcher's responses",
+        ),
+        (
+            &["reviews", "done"],
+            "Sends Hub the researcher's statement that they read these reviews",
+        ),
     ] {
         let help = help(args);
         assert!(help.contains(writes), "{args:?}:\n{help}");
@@ -88,6 +104,10 @@ fn commands_that_reach_hub_say_what_exit_75_means() {
         &["status"],
         &["reviews", "status"],
         &["reviews", "show"],
+        &["reviews", "respond"],
+        &["reviews", "edit"],
+        &["reviews", "delete"],
+        &["reviews", "done"],
     ] {
         let help = help(args);
         assert!(
@@ -107,10 +127,14 @@ fn yes_belongs_only_to_commands_that_can_replace_data() {
         &["status"],
         &["reviews", "status"],
         &["reviews", "show"],
+        &["reviews", "respond"],
+        &["reviews", "edit"],
     ] {
         assert!(!help(args).contains("--yes"), "{args:?}");
         valency().args(args).arg("--yes").assert().code(2);
     }
+    assert!(help(&["reviews", "delete"]).contains("Delete this response?"));
+    assert!(help(&["reviews", "done"]).contains("--seen-review"));
 }
 
 #[test]

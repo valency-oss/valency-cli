@@ -59,6 +59,8 @@ pub struct ApiError {
     pub cap: Option<i64>,
     pub retry_after: Option<Duration>,
     pub next_review_at: Option<jiff::Timestamp>,
+    pub work_version_id: Option<super::WorkVersionId>,
+    pub review_finding_id: Option<String>,
     pub body: Value,
     /// `token_permission`: VALENCY_TOKEN's hint, so the researcher can find it in Hub.
     pub token_hint: Option<String>,
@@ -291,6 +293,16 @@ impl fmt::Display for HubError {
                 if let Some(at) = &err.next_review_at {
                     write!(f, "\n  next_review_at: {at}")?;
                 }
+                if let Some(version) = &err.work_version_id {
+                    write!(f, "\n  work_version_id: {version}")?;
+                }
+                if let Some(finding) = &err.review_finding_id {
+                    write!(
+                        f,
+                        "\n  review_finding_id: {}",
+                        super::byline::printable(finding)
+                    )?;
+                }
                 for path in &err.paths {
                     write!(f, "\n  {path}")?;
                 }
@@ -421,6 +433,8 @@ impl ApiError {
             cap: wire.cap,
             retry_after: None,
             next_review_at: wire.next_review_at,
+            work_version_id: wire.work_version_id.map(super::WorkVersionId),
+            review_finding_id: wire.review_finding_id,
             body,
             token_hint: None,
         }
@@ -660,6 +674,25 @@ mod tests {
             panic!()
         };
         assert_eq!(retry_after, None);
+    }
+
+    #[test]
+    fn a_review_refusal_prints_the_ids_to_recover_with() {
+        let body = json!({ "error": {
+            "code": "review_finding_not_found", "message": "No such finding.",
+            "review_finding_id": "weak\u{1b}[31mness-9",
+            "work_version_id": "64cc46fe-4739-47ed-9918-38a08c649407",
+        }});
+        let text = HubError::from_response(422, body.to_string().as_bytes(), None).to_string();
+        assert!(
+            text.contains("work_version_id: 64cc46fe-4739-47ed-9918-38a08c649407"),
+            "{text}"
+        );
+        assert!(
+            text.contains("review_finding_id: weak [31mness-9"),
+            "{text}"
+        );
+        assert!(!text.contains('\u{1b}'), "{text}");
     }
 
     #[test]
