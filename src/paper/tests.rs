@@ -614,3 +614,18 @@ fn an_ignored_tex_file_doesnt_make_the_pdf_stale() {
     aged(&dir, "main.pdf", 1800);
     assert_eq!(stale_against(&dir, "main.pdf"), None);
 }
+
+#[test]
+fn the_stale_pdf_setting_comes_from_the_flag_then_valency_toml_then_the_config_file() {
+    use crate::answers::StalePdf::*;
+    assert_eq!(stale_setting(None, None, None), (Ask, StaleFrom::Default));
+    assert_eq!(stale_setting(None, None, Some(Pdf)), (Pdf, StaleFrom::Config));
+    assert_eq!(
+        stale_setting(None, Some(Latex), Some(Pdf)),
+        (Latex, StaleFrom::ValencyToml)
+    );
+    assert_eq!(
+        stale_setting(Some(Stop), Some(Latex), Some(Pdf)),
+        (Stop, StaleFrom::Flag)
+    );
+}

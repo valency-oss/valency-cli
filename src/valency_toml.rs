@@ -119,7 +119,7 @@ pub fn set_authors(path: &Path, authors: &[Author]) -> io::Result<()> {
     write_atomic(path, doc.to_string().as_bytes())
 }
 
-fn parse<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, FileError> {
+pub(crate) fn parse<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, FileError> {
     let text = fs::read_to_string(path).map_err(|source| FileError::Io {
         path: path.to_owned(),
         source,
@@ -188,6 +188,20 @@ pub fn set_hub(path: &Path, hub: &HubPointer) -> io::Result<()> {
 pub fn set_review_choice(path: &Path, choice: ReviewChoice) -> io::Result<()> {
     edit(path, |doc| {
         set_keeping_decor(doc.as_table_mut(), "review_choice", choice.key());
+        Ok(())
+    })
+}
+
+/// Sets `pdf` or `tex` to the chosen file and removes the other, keeping the rest of the file
+/// byte-identical.
+pub fn set_paper(path: &Path, choice: &crate::paper::Choice) -> io::Result<()> {
+    let other = match choice {
+        crate::paper::Choice::Pdf(_) => "tex",
+        crate::paper::Choice::Tex(_) => "pdf",
+    };
+    edit(path, |doc| {
+        doc.remove(other);
+        set_keeping_decor(doc.as_table_mut(), choice.key(), choice.path());
         Ok(())
     })
 }
@@ -583,5 +597,32 @@ mod tests {
         }
         let names: Vec<_> = fs::read_dir(dir.path()).unwrap().collect();
         assert_eq!(names.len(), 1);
+    }
+
+    #[test]
+    fn stale_pdf_is_read_and_a_value_it_doesnt_know_is_refused() {
+        let example = EXAMPLE.replacen("schema_version = 1\n", "schema_version = 1\nstale_pdf = \"latex\"\n", 1);
+        let (_dir, path) = dir_with(&example);
+        assert_eq!(read(&path).unwrap().stale_pdf, Some(crate::answers::StalePdf::Latex));
+        let bad = EXAMPLE.replacen("schema_version = 1\n", "schema_version = 1\nstale_pdf = \"never\"\n", 1);
+        let (_dir, path) = dir_with(&bad);
+        let err = read(&path).unwrap_err().to_string();
+        assert!(err.contains("stale_pdf") || err.contains("unknown variant"), "{err}");
+    }
+
+    #[test]
+    fn set_paper_writes_one_of_pdf_and_tex_and_keeps_the_rest() {
+        use crate::paper::Choice;
+        let original = "# mine\nschema_version = 1\ntex = \"main.tex\"\nlicense = \"CC-BY-4.0\"\n\n[fields]\nprimary = \"x\"\n";
+        let (_dir, path) = dir_with(original);
+        set_paper(&path, &Choice::Pdf("build/main.pdf".into())).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("# mine\nschema_version = 1\n"), "{text}");
+        assert!(text.contains("pdf = \"build/main.pdf\""), "{text}");
+        assert!(!text.contains("tex ="), "{text}");
+        assert!(text.contains("[fields]\nprimary = \"x\"\n"), "{text}");
+        assert_eq!(read_paper(&path).unwrap(), (Some("build/main.pdf".into()), None));
+        set_paper(&path, &Choice::Tex("main.tex".into())).unwrap();
+        assert_eq!(read_paper(&path).unwrap(), (None, Some("main.tex".into())));
     }
 }

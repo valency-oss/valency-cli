@@ -90,6 +90,7 @@ pub fn ask_all(
         r#abstract: None,
         attested: Attested,
         review_choice: Some(review_choice),
+        stale_pdf: None,
         hub: None,
     })
 }

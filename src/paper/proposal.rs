@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use super::{By, Choice, Chosen, Survey, check};
+use crate::answers::StalePdf;
 use crate::archive::{Listing, PackError};
 
 /// A fresh git checkout writes every file within a few seconds, in no set order, so a PDF that
@@ -79,4 +80,36 @@ pub fn newer_tex(root: &Path, listing: &Listing, pdf: &str) -> Result<Option<Str
         }
     }
     Ok(newest.map(|(_, name)| name.to_owned()))
+}
+
+/// Where the `stale_pdf` setting came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StaleFrom {
+    Default,
+    Config,
+    ValencyToml,
+    Flag,
+}
+
+impl StaleFrom {
+    pub fn key(self) -> &'static str {
+        match self {
+            StaleFrom::Default => "default",
+            StaleFrom::Config => "config",
+            StaleFrom::ValencyToml => "valency_toml",
+            StaleFrom::Flag => "flag",
+        }
+    }
+}
+
+/// `--stale-pdf` over valency.toml's `stale_pdf` over the user's config.toml; `ask` without any.
+pub fn stale_setting(
+    flag: Option<StalePdf>,
+    toml: Option<StalePdf>,
+    config: Option<StalePdf>,
+) -> (StalePdf, StaleFrom) {
+    flag.map(|s| (s, StaleFrom::Flag))
+        .or(toml.map(|s| (s, StaleFrom::ValencyToml)))
+        .or(config.map(|s| (s, StaleFrom::Config)))
+        .unwrap_or((StalePdf::Ask, StaleFrom::Default))
 }

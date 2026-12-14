@@ -13,7 +13,7 @@ use crate::archive::{self, Limits, Listing, PackError, Packed, Reason};
 use crate::cli::CliError;
 
 mod proposal;
-pub use proposal::{Matching, STALE_TOLERANCE, matching, newer_tex};
+pub use proposal::{Matching, STALE_TOLERANCE, StaleFrom, matching, newer_tex, stale_setting};
 
 /// How much of a `.tex` file Hub reads to decide whether it is a LaTeX main file.
 pub const HEAD_BYTES: u64 = 65_536;

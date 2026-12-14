@@ -45,6 +45,9 @@ the researcher gives. Keys marked * are required.
                       Hub's weekly allowance of Valency reviews; the DOI is confirmed when
                       the researcher publishes on Hub. Leave it out to leave the upload's
                       choice on Hub as it is.
+  stale_pdf           What submit does when the PDF it would send is older than a .tex file
+                      in the folder: "ask" (the default), "latex", "stop" or "pdf". Needs
+                      valency v0.3.0 or later.
   title, abstract     Only to replace what Hub reads from the paper.
   attested *          true, once the researcher confirms: "I am an author of this work or am
                       authorized to submit it on behalf of an organization on its byline."
@@ -86,6 +89,8 @@ pub struct Answers {
     pub attested: Attested,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_choice: Option<ReviewChoice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_pdf: Option<StalePdf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hub: Option<HubPointer>,
 }
@@ -129,6 +134,32 @@ impl ReviewChoice {
             ReviewChoice::ReviewAndDoi => (true, true),
             ReviewChoice::ReviewOnly => (true, false),
             ReviewChoice::Neither => (false, false),
+        }
+    }
+}
+
+/// What `submit` does when the PDF it would send is older than a `.tex` file in the folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "snake_case")]
+#[value(rename_all = "snake_case")]
+pub enum StalePdf {
+    /// At a terminal, ask whether to send the PDF or the LaTeX source; otherwise stop.
+    Ask,
+    /// Send the folder as LaTeX, and say why the PDF was skipped.
+    Latex,
+    /// Stop before anything is sent.
+    Stop,
+    /// Send the PDF anyway.
+    Pdf,
+}
+
+impl StalePdf {
+    pub fn key(self) -> &'static str {
+        match self {
+            StalePdf::Ask => "ask",
+            StalePdf::Latex => "latex",
+            StalePdf::Stop => "stop",
+            StalePdf::Pdf => "pdf",
         }
     }
 }
