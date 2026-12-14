@@ -470,3 +470,147 @@ fn a_pdf_its_own_pattern_ignores_is_sent_and_not_listed_as_skipped() {
         packed.skipped.iter().map(|s| &s.path).collect::<Vec<_>>()
     );
 }
+
+fn matched(files: &[(&str, &str)]) -> Option<(String, String)> {
+    let dir = folder(files);
+    let listing = list_uncapped(dir.path()).unwrap();
+    let survey = Survey::of(dir.path(), &listing).unwrap();
+    matching(dir.path(), &listing, &survey).map(|m| (m.pdf, m.tex))
+}
+
+fn pair(pdf: &str, tex: &str) -> Option<(String, String)> {
+    Some((pdf.to_owned(), tex.to_owned()))
+}
+
+#[test]
+fn the_matching_pdf_is_the_main_files_name_beside_it_or_in_build_or_out() {
+    assert_eq!(
+        matched(&[("main.tex", ROOT), ("main.pdf", "%PDF")]),
+        pair("main.pdf", "main.tex")
+    );
+    assert_eq!(
+        matched(&[("paper/main.tex", ROOT), ("paper/main.pdf", "%PDF")]),
+        pair("paper/main.pdf", "paper/main.tex")
+    );
+    for pdf in ["build/main.pdf", "out/main.pdf"] {
+        assert_eq!(
+            matched(&[("main.tex", ROOT), (pdf, "%PDF")]),
+            pair(pdf, "main.tex")
+        );
+    }
+    for pdf in ["src/build/main.pdf", "src/out/main.pdf", "build/main.pdf"] {
+        assert_eq!(
+            matched(&[("src/main.tex", ROOT), (pdf, "%PDF")]),
+            pair(pdf, "src/main.tex")
+        );
+    }
+    assert_eq!(
+        matched(&[
+            ("main.tex", ROOT),
+            ("build/main.pdf", "%PDF"),
+            ("main.pdf", "%PDF"),
+        ]),
+        pair("main.pdf", "main.tex"),
+        "the PDF beside the main file comes first"
+    );
+}
+
+#[test]
+fn an_ignored_build_pdf_still_matches() {
+    assert_eq!(
+        matched(&[
+            ("main.tex", ROOT),
+            ("build/main.pdf", "%PDF"),
+            (".gitignore", "build/\n"),
+        ]),
+        pair("build/main.pdf", "main.tex")
+    );
+    assert_eq!(
+        matched(&[
+            ("main.tex", ROOT),
+            ("main.pdf", "%PDF"),
+            (".hubignore", "*.pdf\n"),
+        ]),
+        pair("main.pdf", "main.tex")
+    );
+}
+
+#[test]
+fn other_pdfs_never_match() {
+    assert_eq!(matched(&[("main.tex", ROOT), ("figs/main.pdf", "%PDF")]), None);
+    assert_eq!(matched(&[("main.tex", ROOT), ("paper.pdf", "%PDF")]), None);
+    assert_eq!(matched(&[("src/main.tex", ROOT), ("main.pdf", "%PDF")]), None);
+    assert_eq!(matched(&[("main.tex", "\\section{x}"), ("main.pdf", "%PDF")]), None);
+    assert_eq!(matched(&[("main.tex", ROOT), (".build/main.pdf", "%PDF")]), None);
+    assert_eq!(matched(&[("main.tex", ROOT), ("build/main.pdf/x", "%PDF")]), None);
+}
+
+#[test]
+fn the_matching_pdf_is_for_the_main_file_hub_would_read() {
+    assert_eq!(
+        matched(&[
+            ("main.tex", ROOT),
+            ("v2/draft.tex", ROOT),
+            ("v2/draft.pdf", "%PDF"),
+        ]),
+        None
+    );
+}
+
+fn aged(dir: &TempDir, path: &str, seconds_ago: u64) {
+    let at = std::time::SystemTime::now() - std::time::Duration::from_secs(seconds_ago);
+    fs::File::options()
+        .write(true)
+        .open(dir.path().join(path))
+        .unwrap()
+        .set_modified(at)
+        .unwrap();
+}
+
+fn stale_against(dir: &TempDir, pdf: &str) -> Option<String> {
+    let listing = list_uncapped(dir.path()).unwrap();
+    newer_tex(dir.path(), &listing, pdf).unwrap()
+}
+
+#[test]
+fn a_pdf_older_than_a_tex_file_is_stale() {
+    let dir = folder(&[
+        ("main.tex", ROOT),
+        ("sections/intro.tex", "\\section{Intro}"),
+        ("build/main.pdf", "%PDF"),
+        (".gitignore", "build/\n"),
+    ]);
+    aged(&dir, "build/main.pdf", 3600);
+    aged(&dir, "main.tex", 1800);
+    aged(&dir, "sections/intro.tex", 60);
+    assert_eq!(
+        stale_against(&dir, "build/main.pdf").as_deref(),
+        Some("sections/intro.tex"),
+        "names the newest .tex file"
+    );
+}
+
+#[test]
+fn a_pdf_within_the_tolerance_or_newer_is_not_stale() {
+    let dir = folder(&[("main.tex", ROOT), ("main.pdf", "%PDF")]);
+    aged(&dir, "main.tex", 100);
+    aged(&dir, "main.pdf", 100 + STALE_TOLERANCE.as_secs() - 1);
+    assert_eq!(stale_against(&dir, "main.pdf"), None);
+    aged(&dir, "main.pdf", 50);
+    assert_eq!(stale_against(&dir, "main.pdf"), None);
+    aged(&dir, "main.pdf", 100 + STALE_TOLERANCE.as_secs() + 2);
+    assert_eq!(stale_against(&dir, "main.pdf").as_deref(), Some("main.tex"));
+}
+
+#[test]
+fn an_ignored_tex_file_doesnt_make_the_pdf_stale() {
+    let dir = folder(&[
+        ("main.tex", ROOT),
+        ("main.pdf", "%PDF"),
+        ("scratch/notes.tex", "x"),
+        (".hubignore", "scratch/\n"),
+    ]);
+    aged(&dir, "main.tex", 3600);
+    aged(&dir, "main.pdf", 1800);
+    assert_eq!(stale_against(&dir, "main.pdf"), None);
+}
