@@ -872,3 +872,30 @@ fn a_capitalised_word_doesnt_hide_a_pdf_of_that_name() {
         offered(&["draft.pdf", "paper.pdf", "supplement.pdf"], "main.tex")
     );
 }
+
+#[test]
+fn only_a_plain_file_name_matches_in_another_case() {
+    let doc = |body: &str| {
+        format!("\\documentclass{{article}}\\begin{{document}}{body}\\end{{document}}")
+    };
+    assert_eq!(
+        proposed(&[
+            ("main.tex", &doc("\\textsc{Paper}\\mybox{Draft}")),
+            ("paper.pdf", "%PDF"),
+            ("draft.pdf", "%PDF"),
+        ]),
+        offered(&["draft.pdf", "paper.pdf"], "main.tex"),
+        "a word under a command in neither list"
+    );
+    for body in ["\\mybox{Diagram.pdf}", "\\mybox{./Diagram}"] {
+        assert_eq!(
+            proposed(&[
+                ("main.tex", &doc(body)),
+                ("diagram.pdf", "%PDF"),
+                ("paper.pdf", "%PDF"),
+            ]),
+            offered(&["paper.pdf"], "main.tex"),
+            "{body}"
+        );
+    }
+}

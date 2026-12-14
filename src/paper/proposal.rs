@@ -258,7 +258,6 @@ const GRAPHICS: &[&str] = &[
     "adjincludegraphics",
     "plotone",
     "plottwo",
-    "graphicspath",
 ];
 
 /// The command a `{...}` group starting at `start` follows, skipping `[...]` options and `*`.
