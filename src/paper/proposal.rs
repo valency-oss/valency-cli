@@ -118,19 +118,19 @@ pub fn proposal(root: &Path, listing: &Listing, survey: &Survey) -> Option<Propo
         }
     }
     let figures = figures(root, listing, dir.unwrap_or(""));
-    pdfs.retain(|pdf| !figures.contains(&pdf.to_ascii_lowercase()));
+    pdfs.retain(|pdf| !figures.contains(pdf));
     (!pdfs.is_empty()).then(|| Proposal {
         pdfs,
         tex: Some(tex.clone()),
     })
 }
 
-/// Bytes of each `.tex` file read for its figures.
-const FIGURE_SCAN_BYTES: u64 = 1 << 20;
+/// Bytes of each `.tex` file read for the files it names.
+const FIGURE_SCAN_BYTES: u64 = 16 << 20;
 
-/// The files, lowercased, that `\includegraphics`, `\includepdf` or `\includepdfmerge` in any
-/// `.tex` file name, resolved from the main file's folder and each `\graphicspath` folder, with
-/// `.pdf` added when the name has no extension.
+/// The files any `.tex` file names in a brace argument, such as `\includegraphics{plot}`,
+/// `\plotone{f1.pdf}` or `\includepdfmerge{a.pdf,1-3}`: each comma-separated name resolved
+/// from the main file's folder and each `\graphicspath` folder, also with `.pdf` added.
 fn figures(root: &Path, listing: &Listing, base: &str) -> Vec<String> {
     let mut names = Vec::new();
     let mut folders = vec![String::new()];
@@ -145,11 +145,17 @@ fn figures(root: &Path, listing: &Listing, base: &str) -> Vec<String> {
             continue;
         }
         let text = uncommented(&String::from_utf8_lossy(&bytes));
-        for command in ["includegraphics", "includepdf", "includepdfmerge"] {
-            names.extend(arguments(&text, command));
-        }
         for paths in arguments(&text, "graphicspath") {
             folders.extend(groups(&paths));
+        }
+        for argument in innermost_groups(&text) {
+            names.extend(
+                argument
+                    .split(',')
+                    .map(|name| name.trim().trim_matches('"').trim())
+                    .filter(|name| !name.is_empty() && !name.contains('\\'))
+                    .map(str::to_owned),
+            );
         }
     }
     let mut out = Vec::new();
@@ -164,11 +170,35 @@ fn figures(root: &Path, listing: &Listing, base: &str) -> Vec<String> {
             let Some(path) = normalized(&joined) else {
                 continue;
             };
-            let path = path.to_ascii_lowercase();
-            if !path.ends_with(".pdf") {
+            if !path.to_ascii_lowercase().ends_with(".pdf") {
                 out.push(format!("{path}.pdf"));
             }
             out.push(path);
+        }
+    }
+    out
+}
+
+/// The text of each `{...}` group that holds no other group.
+fn innermost_groups(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut open: Vec<(usize, bool)> = Vec::new();
+    for (i, c) in text.char_indices() {
+        match c {
+            '{' => {
+                if let Some(outer) = open.last_mut() {
+                    outer.1 = true;
+                }
+                open.push((i, false));
+            }
+            '}' => {
+                if let Some((start, nested)) = open.pop()
+                    && !nested
+                {
+                    out.push(&text[start + 1..i]);
+                }
+            }
+            _ => {}
         }
     }
     out

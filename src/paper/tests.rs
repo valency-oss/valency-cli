@@ -759,3 +759,56 @@ fn the_stale_pdf_setting_comes_from_the_flag_then_valency_toml_then_the_config_f
         (Stop, StaleFrom::Flag)
     );
 }
+
+#[test]
+fn a_pdf_any_brace_argument_names_is_a_figure() {
+    let including = |body: &str| {
+        format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n")
+    };
+    for body in [
+        "\\plotone{diagram.pdf}",
+        "\\newcommand{\\fig}[1]{\\includegraphics{#1}}\\fig{diagram}",
+        "\\includepdfmerge{appendix.pdf,1-3,diagram,2}",
+        "\\includegraphics[0,0][50,50]{diagram}",
+        "\\includegraphics{\"diagram.pdf\"}",
+    ] {
+        assert_eq!(
+            proposed(&[
+                ("main.tex", &including(body)),
+                ("diagram.pdf", "%PDF"),
+                ("paper.pdf", "%PDF"),
+            ]),
+            offered(&["paper.pdf"], "main.tex"),
+            "{body}"
+        );
+    }
+    let far = format!(
+        "{}\\includegraphics{{diagram}}",
+        "% padding\n".repeat(120_000)
+    );
+    assert_eq!(
+        proposed(&[
+            ("main.tex", &including(&far)),
+            ("diagram.pdf", "%PDF"),
+            ("paper.pdf", "%PDF"),
+        ]),
+        offered(&["paper.pdf"], "main.tex"),
+        "past the first MiB"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_figure_name_matches_only_its_own_spelling() {
+    assert_eq!(
+        proposed(&[
+            (
+                "main.tex",
+                "\\documentclass{article}\\begin{document}\\includegraphics{plot.pdf}\\end{document}"
+            ),
+            ("plot.pdf", "%PDF"),
+            ("Plot.pdf", "%PDF"),
+        ]),
+        offered(&["Plot.pdf"], "main.tex")
+    );
+}

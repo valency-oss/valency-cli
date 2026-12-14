@@ -544,15 +544,9 @@ impl Survey {
             .top_level_pdfs()
             .find(|p| p[..p.len() - ".pdf".len()] == *stem)
         {
-            let choose = if chosen.is_some() {
-                String::new()
-            } else {
-                format!("To confirm the LaTeX is the paper, pass --tex {root}. ")
-            };
             out.push(format!(
-                "{pdf} goes to Hub as a file beside {root}, which Hub reads as the paper. \
-                 {choose}To leave {pdf} out, add it to .hubignore; to send only the PDF, pass \
-                 --pdf {pdf}."
+                "{pdf} goes to Hub as a file beside {root}, which Hub reads as the paper. To \
+                 leave {pdf} out, add it to .hubignore; to send only the PDF, pass --pdf {pdf}."
             ));
         }
         out

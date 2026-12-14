@@ -4349,4 +4349,32 @@ mod prefer_pdf {
         assert!(sent.contains(&"main.tex".to_owned()) && sent.contains(&"diagram.pdf".to_owned()));
         assert_eq!(saved(&dir), (None, None));
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn finishing_an_upload_already_sent_neither_asks_nor_stops_on_the_paper() {
+        for extra in ["pdf = \"main.pdf\"\n", ""] {
+            let dir = stale(extra);
+            let toml = dir.path().join("valency.toml");
+            let text = fs::read_to_string(&toml).unwrap();
+            fs::write(&toml, format!("{text}{}", submission_pointer())).unwrap();
+            let hub = finishes(FakeHub::default())
+                .submission_replies(states([ReadyToFinalize, ReadyToFinalize, Finalized]))
+                .review_choice_replies([Ok(fake::receipt(ReviewChoice::Neither))]);
+
+            let outcome = run_with(
+                &hub,
+                &dir,
+                &Script::answering([true]),
+                SubmitOptions::default(),
+            )
+            .await
+            .unwrap();
+
+            assert!(
+                matches!(outcome, Outcome::Finalized { .. }),
+                "{extra}: {outcome:?}"
+            );
+            assert!(hub.created().is_empty(), "{extra}");
+        }
+    }
 }

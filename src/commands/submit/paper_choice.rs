@@ -53,16 +53,25 @@ pub fn assess(
     )
 }
 
+impl Assessment {
+    /// The file to send with no question asked and no stop.
+    pub fn unchecked(self) -> Option<Chosen> {
+        match self {
+            Assessment::Settled(chosen) => chosen,
+            Assessment::Proposed(_) => None,
+            Assessment::Stale { chosen, .. } => Some(chosen),
+        }
+    }
+}
+
 pub fn decide(
     root: &Path,
     toml: &Path,
     ui: &impl Ui,
     interactive: bool,
-    flag: Option<Choice>,
-    answers: &Answers,
+    assessment: Assessment,
     stale: (StalePdf, StaleFrom),
 ) -> Result<Option<Chosen>, CliError> {
-    let assessment = assess(root, flag, answers)?;
     if !matches!(assessment, Assessment::Settled(_)) {
         ui.esc_cancels();
     }
@@ -99,7 +108,7 @@ pub fn newer_than_source(root: &Path, pdf: &str) -> Result<Option<String>, CliEr
 }
 
 pub fn ask_which(ui: &impl Ui, root: &Path, proposal: &Proposal) -> Result<Choice, CliError> {
-    let help = format!("{WHY_PDF} valency.toml saves the choice as pdf or tex.");
+    let help = question_help(proposal);
     let mut choices: Vec<Choice> = proposal.pdfs.iter().cloned().map(Choice::Pdf).collect();
     choices.extend(proposal.tex.clone().map(Choice::Tex));
     let mut options: Vec<String> = choices.iter().map(option).collect();
@@ -109,6 +118,16 @@ pub fn ask_which(ui: &impl Ui, root: &Path, proposal: &Proposal) -> Result<Choic
         return ask_another(ui, root);
     }
     Ok(choices.swap_remove(picked))
+}
+
+pub fn question_help(proposal: &Proposal) -> String {
+    match proposal.tex {
+        Some(_) => format!("{WHY_PDF} valency.toml saves the choice as pdf or tex."),
+        None => {
+            "With no .tex files, Hub reads only a lone PDF. valency.toml saves the choice as pdf."
+                .to_owned()
+        }
+    }
 }
 
 pub const ANOTHER_FILE: &str = "Another file…";

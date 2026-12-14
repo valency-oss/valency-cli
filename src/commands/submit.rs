@@ -369,23 +369,27 @@ pub async fn submit(
     let pointer = Pointer::from_toml(answers.hub.as_ref()).with_work(work)?;
     tokio::pin!(interrupt);
     let stale = paper::stale_setting(stale_pdf, answers.stale_pdf, config_stale_pdf);
-    let decided = match paper_choice::decide(
-        root,
-        &toml,
-        ui,
-        ask && ui.is_terminal(),
-        paper,
-        &answers,
-        stale,
-    ) {
-        Err(CliError::Prompt(PromptError::Cancelled)) => {
-            return Ok(Outcome::Stopped {
-                review_url: None,
-                why: Stop::Interrupted,
-            });
-        }
-        decided => decided?,
-    };
+    let mut assessment = paper_choice::assess(root, paper, &answers)?;
+    // An upload Hub already has is finished with the files it holds, so the choice can't apply.
+    if !matches!(assessment, paper_choice::Assessment::Settled(_))
+        && pointer.submission.is_some()
+        && matches!(
+            read(hub, pointer, work).await?,
+            Remote::Submission(s) if s.state != SubmissionState::AwaitingUpload
+        )
+    {
+        assessment = paper_choice::Assessment::Settled(assessment.unchecked());
+    }
+    let decided =
+        match paper_choice::decide(root, &toml, ui, ask && ui.is_terminal(), assessment, stale) {
+            Err(CliError::Prompt(PromptError::Cancelled)) => {
+                return Ok(Outcome::Stopped {
+                    review_url: None,
+                    why: Stop::Interrupted,
+                });
+            }
+            decided => decided?,
+        };
     let folder = root.to_owned();
     ui.activity("Packing your paper...");
     let (packed, chosen, tex_is_hubs_pick) = tokio::select! {

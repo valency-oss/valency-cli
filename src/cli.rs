@@ -115,7 +115,7 @@ works with any Hub.
 With no pdf or tex in valency.toml, a folder needs a choice when a PDF could be the paper beside
 its LaTeX main file: one named after it (main.pdf for main.tex, beside it or in a build/ or out/
 folder there or at the folder's top), or any PDF at the folder's top level, ignored or not,
-unless the LaTeX includes it as a figure (\\includegraphics, \\includepdf). So does a folder
+unless the LaTeX names it in a brace argument, as \\includegraphics{plot} does. So does a folder
 with several PDFs and no .tex file. At a terminal, submit asks which file is the paper, with a
 PDF selected (prefer submitting PDFs over LaTeX files where possible), or \"Another file…\" for a
 path. It saves the answer as pdf or tex. With --yes, --json or no terminal, it stops before

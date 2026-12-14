@@ -170,7 +170,7 @@ Prefer submitting PDFs over LaTeX files where possible. When a PDF in the folder
 1. One named after it: `d/X.pdf`, or `X.pdf` in a `build/` or `out/` folder beside `X.tex` or at the top of the paper folder, whichever is found first.
 2. Every other PDF at the top of the paper folder, by name. A preprint laid out as `paper.pdf` with its source in `build/main.tex` offers `paper.pdf`.
 
-A PDF counts even when `.gitignore` or `.hubignore` lists it. Hidden PDFs and PDFs in other folders never count. Neither does a PDF that the LaTeX includes as a figure or an inserted page: any `.tex` file that `\includegraphics`, `\includepdf` or `\includepdfmerge` names it, with or without `.pdf`, from the main file's folder or a `\graphicspath` folder. Commented-out lines don't count. valency reads the first 1 MiB of each `.tex` file for this, and doesn't follow macros that build file names.
+A PDF counts even when `.gitignore` or `.hubignore` lists it. Hidden PDFs and PDFs in other folders never count. Neither does a PDF that the LaTeX source names, as a figure or an inserted page: any brace argument in a `.tex` file that `submit` would send, such as `\includegraphics{plot}`, `\includepdf{appendix.pdf}`, `\plotone{f1.pdf}` or a macro of your own, with or without `.pdf`, and with comma-separated names split. Names resolve from the main file's folder and each `\graphicspath` folder, and match the file name exactly, case included. Commented-out lines don't count. valency reads the first 16 MiB of each `.tex` file for this, and doesn't follow macros that build file names.
 
 With neither `pdf` nor `tex` set and a PDF offered:
 

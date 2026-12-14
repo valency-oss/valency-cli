@@ -9,7 +9,7 @@ use crate::answers::{Answers, HubPointer};
 use crate::archive::{self, Limits};
 use crate::authors_book::AuthorsBook;
 use crate::cli::CliError;
-use crate::commands::submit::paper_choice::{self, WHY_PDF};
+use crate::commands::submit::paper_choice;
 use crate::commands::{authors, dir_arg, shell_arg, skill};
 use crate::hub::{HubApi, WhoAmI, WorkId};
 use crate::output::outln;
@@ -387,7 +387,7 @@ fn ask_paper(
         Ok(None) if !paper::needs_choice(survey, matching) => return Ok(None),
         Ok(None) if let Some(proposal) = matching => (
             Reading::Pdf(proposal.pdfs[0].clone()),
-            format!("{WHY_PDF} valency.toml records the choice as pdf or tex."),
+            paper_choice::question_help(proposal),
         ),
         Ok(None) => (
             survey.reading(),
