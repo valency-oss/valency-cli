@@ -1,0 +1,463 @@
+use std::fmt;
+
+use uuid::Uuid;
+
+use super::{SubmissionId, WorkId};
+
+macro_rules! uuid_id {
+    ($($name:ident),*) => {$(
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub struct $name(pub Uuid);
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+    )*};
+}
+
+uuid_id!(ReviewId, ResponseId, ReviewRequestId, WorkVersionId);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FindingId(String);
+
+impl FindingId {
+    pub fn parse(raw: &str) -> Result<FindingId, String> {
+        if raw.trim().is_empty() {
+            return Err("a finding id can't be empty".into());
+        }
+        if raw.contains('\0') {
+            return Err("a finding id can't hold a NUL character".into());
+        }
+        Ok(FindingId(raw.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for FindingId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ResponseRevision(String);
+
+impl ResponseRevision {
+    pub fn from_wire(raw: &str) -> Option<ResponseRevision> {
+        let raw = raw.trim();
+        let raw = raw.strip_prefix("W/").unwrap_or(raw);
+        let bare = raw
+            .strip_prefix('"')
+            .and_then(|r| r.strip_suffix('"'))
+            .unwrap_or(raw);
+        let safe = |b: u8| (0x21..=0x7e).contains(&b) && !matches!(b, b'"' | b',' | b'\\');
+        if bare.is_empty() || bare == "*" || !bare.bytes().all(safe) {
+            return None;
+        }
+        Some(ResponseRevision(bare.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ResponseRevision {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewSelector {
+    Work(WorkKey),
+    Version(WorkVersionId),
+    Submission(SubmissionId),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkKey(String);
+
+impl WorkKey {
+    pub fn parse(raw: &str) -> Result<WorkKey, String> {
+        let raw = raw.trim();
+        if raw.is_empty()
+            || raw.len() > 100
+            || !raw
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            return Err(format!(
+                "{raw:?} isn't a work id: give its UUID or its Hub identifier, such as W_7h3pd2qa"
+            ));
+        }
+        Ok(WorkKey(raw.to_owned()))
+    }
+}
+
+impl fmt::Display for WorkKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewReadView {
+    Full,
+    Status,
+}
+
+impl ReviewReadView {
+    pub fn key(self) -> &'static str {
+        match self {
+            ReviewReadView::Full => "full",
+            ReviewReadView::Status => "status",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewTarget {
+    Upload(SubmissionId),
+    Version {
+        work: WorkId,
+        version: WorkVersionId,
+        number: Option<i64>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewLifecycle {
+    Upload,
+    Draft,
+    Published,
+    Retracted,
+    Replaced,
+    Unknown,
+}
+
+impl ReviewLifecycle {
+    pub fn key(self) -> &'static str {
+        match self {
+            ReviewLifecycle::Upload => "upload",
+            ReviewLifecycle::Draft => "draft",
+            ReviewLifecycle::Published => "published",
+            ReviewLifecycle::Retracted => "retracted",
+            ReviewLifecycle::Replaced => "replaced",
+            ReviewLifecycle::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReviewSnapshot {
+    pub target: ReviewTarget,
+    pub lifecycle: ReviewLifecycle,
+    pub title: Option<String>,
+    pub review_url: Option<String>,
+    pub author_team: bool,
+    pub pre_request: ReviewPreparation,
+    pub request: Option<ReviewRequest>,
+    pub contents: ReviewContents,
+    pub responses_done: Option<ResponsesDone>,
+    pub responses_pending: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReviewContents {
+    Headers(Vec<ReviewId>),
+    Full(Vec<Review>),
+}
+
+impl ReviewSnapshot {
+    pub fn review_ids(&self) -> Vec<ReviewId> {
+        match &self.contents {
+            ReviewContents::Headers(ids) => ids.clone(),
+            ReviewContents::Full(reviews) => reviews.iter().map(|r| r.id).collect(),
+        }
+    }
+
+    pub fn reviews(&self) -> Option<&[Review]> {
+        match &self.contents {
+            ReviewContents::Headers(_) => None,
+            ReviewContents::Full(reviews) => Some(reviews),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReviewPreparation {
+    pub status: PreparationStatus,
+    pub requested_at: Option<jiff::Timestamp>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreparationStatus {
+    None,
+    AwaitingUpload,
+    AwaitingParse,
+    AwaitingRequest,
+    UploadFailed,
+    RequestUnavailable,
+    NotVisible,
+    Unknown,
+}
+
+impl PreparationStatus {
+    pub fn key(self) -> &'static str {
+        match self {
+            PreparationStatus::None => "none",
+            PreparationStatus::AwaitingUpload => "awaiting_upload",
+            PreparationStatus::AwaitingParse => "awaiting_parse",
+            PreparationStatus::AwaitingRequest => "awaiting_request",
+            PreparationStatus::UploadFailed => "upload_failed",
+            PreparationStatus::RequestUnavailable => "request_unavailable",
+            PreparationStatus::NotVisible => "not_visible",
+            PreparationStatus::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReviewRequest {
+    pub id: ReviewRequestId,
+    pub stage: RequestStage,
+    pub review: Option<ReviewId>,
+    pub failure: Option<FailureKind>,
+    pub requested_at: jiff::Timestamp,
+    pub sent_at: Option<jiff::Timestamp>,
+    pub finished_at: Option<jiff::Timestamp>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestStage {
+    Requested,
+    Sent,
+    Running,
+    Delivering,
+    Done,
+    Failed,
+    Cancelled,
+    Unknown,
+}
+
+impl RequestStage {
+    pub fn key(self) -> &'static str {
+        match self {
+            RequestStage::Requested => "requested",
+            RequestStage::Sent => "sent",
+            RequestStage::Running => "running",
+            RequestStage::Delivering => "delivering",
+            RequestStage::Done => "done",
+            RequestStage::Failed => "failed",
+            RequestStage::Cancelled => "cancelled",
+            RequestStage::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureKind {
+    Budget,
+    Other,
+    Unknown,
+}
+
+impl FailureKind {
+    pub fn key(self) -> &'static str {
+        match self {
+            FailureKind::Budget => "budget",
+            FailureKind::Other => "other",
+            FailureKind::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Review {
+    pub id: ReviewId,
+    pub received_at: jiff::Timestamp,
+    pub referees: Vec<Referee>,
+    pub work_summary: Option<String>,
+    pub work_summary_claims: Vec<String>,
+    pub opinion: Option<Opinion>,
+    pub findings: Vec<Finding>,
+    pub unmatched_responses: Vec<ReviewResponse>,
+    pub accepts_responses: bool,
+    pub viewer_can_respond: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Referee {
+    pub referee_type: String,
+    pub system: Option<String>,
+    pub system_version: Option<String>,
+    pub materials: Vec<String>,
+    pub retrieval_used: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Opinion {
+    pub opinion_summary: Option<String>,
+    pub stance: Option<String>,
+    pub recommendation: Option<String>,
+    pub revision_requirement: Option<String>,
+    pub rationale: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Finding {
+    pub id: FindingId,
+    pub kind: FindingKind,
+    pub title: Option<String>,
+    pub text: String,
+    pub severity: Option<Severity>,
+    pub tags: Vec<String>,
+    pub probability: Option<f64>,
+    pub evidence: Vec<Evidence>,
+    pub addresses: Vec<String>,
+    pub suggested_edits: Vec<SuggestedEdit>,
+    pub answerable: bool,
+    pub responses: Vec<ReviewResponse>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum FindingKind {
+    Strength,
+    Weakness,
+    Question,
+    Change,
+    Comment,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Severity {
+    Critical,
+    Major,
+    Minor,
+    Trivial,
+    Info,
+    Other(String),
+}
+
+impl Severity {
+    pub fn parse(raw: &str) -> Severity {
+        match raw {
+            "critical" => Severity::Critical,
+            "major" => Severity::Major,
+            "minor" => Severity::Minor,
+            "trivial" => Severity::Trivial,
+            "info" => Severity::Info,
+            other => Severity::Other(other.to_owned()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Evidence {
+    pub quote: Option<String>,
+    pub text_anchor: Option<String>,
+    pub section: Option<String>,
+    pub page: Option<i64>,
+    pub label: Option<String>,
+    pub figure: Option<String>,
+    pub table: Option<String>,
+    pub equation: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SuggestedEdit {
+    pub original: Option<String>,
+    pub replacement: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ResponseStance {
+    Addressed,
+    WillAddress,
+    Clarified,
+    Disputed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyStance {
+    Known(ResponseStance),
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReviewResponse {
+    pub id: ResponseId,
+    pub finding_id: String,
+    pub stance: ReplyStance,
+    pub body: String,
+    pub author_name: Option<String>,
+    pub created_at: jiff::Timestamp,
+    pub updated_at: Option<jiff::Timestamp>,
+    pub viewer_can_edit: bool,
+    pub revision: Option<ResponseRevision>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResponsesDone {
+    pub done_at: jiff::Timestamp,
+    pub done_by: String,
+    pub covers_latest: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wire_revision_is_one_opaque_tag() {
+        for wire in ["\"v2-opaque-tag\"", "W/\"v2-opaque-tag\""] {
+            assert_eq!(
+                ResponseRevision::from_wire(wire).unwrap().as_str(),
+                "v2-opaque-tag",
+                "{wire:?}"
+            );
+        }
+        for bad_wire in [
+            "",
+            "\"\"",
+            "*",
+            "W/*",
+            "W/\"\"",
+            "W/\"a\", W/\"b\"",
+            "\"a\",\"b\"",
+            "has space",
+            "\"tab\there\"",
+        ] {
+            assert!(
+                ResponseRevision::from_wire(bad_wire).is_none(),
+                "{bad_wire:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_nul_character_is_refused_in_a_finding_id() {
+        assert!(FindingId::parse("weakness\0-1").is_err());
+    }
+
+    #[test]
+    fn a_work_key_is_one_safe_path_segment() {
+        for good in [
+            "W_7h3pd2qa",
+            "W_7h3pd2qa_v2",
+            "0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d",
+        ] {
+            assert!(WorkKey::parse(good).is_ok(), "{good}");
+        }
+        for bad in ["", "W/../x", "W_a?b", "W a", "W_%2F"] {
+            assert!(WorkKey::parse(bad).is_err(), "{bad}");
+        }
+    }
+}

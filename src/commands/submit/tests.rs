@@ -3060,16 +3060,19 @@ mod review_choice {
                         "review_request_id": Uuid::from_u128(0x4e7), "source": "valency_toml" })
             );
             let lines = outcome.lines();
+            let on_its_way = "Valency's review is on its way. Check or wait with: valency reviews status --wait 20m";
             let expected = match choice {
-                ReviewChoice::ReviewAndDoi => [
+                ReviewChoice::ReviewAndDoi => vec![
                     "Valency review requested on the upload.",
                     "DOI preference saved on the upload. Confirm it when you publish on Hub.",
+                    on_its_way,
                 ],
-                ReviewChoice::ReviewOnly => [
+                ReviewChoice::ReviewOnly => vec![
                     "Valency review requested on the upload.",
                     "No DOI preference saved on the upload.",
+                    on_its_way,
                 ],
-                ReviewChoice::Neither => [
+                ReviewChoice::Neither => vec![
                     "No Valency review requested on the upload.",
                     "No DOI preference saved on the upload.",
                 ],
@@ -3232,10 +3235,7 @@ mod review_choice {
     #[tokio::test(start_paused = true)]
     async fn a_404_on_an_open_upload_stops_before_finalize() {
         let dir = choosing(ReviewChoice::ReviewAndDoi, "");
-        let no_route = HubError::Unexpected {
-            status: 404,
-            detail: r#"{"detail":"Not Found"}"#.into(),
-        };
+        let no_route = HubError::unexpected(404, r#"{"detail":"Not Found"}"#);
         let hub = saves(FakeHub::default())
             .review_choice_replies([Err(no_route)])
             .submission_replies(states([AwaitingUpload, ReadyToFinalize]));
