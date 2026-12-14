@@ -28,6 +28,13 @@ const SUBMISSION: &str = "7c1e2f0a-5b0d-4c61-9a59-2f4d8f0e6b10";
 const LIMIT: &str = "Hub reads the paper only after the upload, so a dry run can't tell whether \
                      Hub will find a duplicate or fail to parse it.";
 
+const PROPOSED: &str = "build/main.pdf is the PDF built from main.tex. Hub reads PDFs more \
+                        reliably than LaTeX source. With no pdf or tex in valency.toml, submit at \
+                        a terminal would ask which file is the paper, with build/main.pdf first, \
+                        and save the answer; without one (--yes, --json, CI) it would stop before \
+                        sending anything (paper_choice_needed). To choose now, set pdf or tex in \
+                        valency.toml, or pass --pdf build/main.pdf or --tex main.tex.";
+
 const NO_REVIEW_CHOICE: &str = "No review or DOI choice is saved in valency.toml, so this run \
                                 leaves the upload's choices on Hub as they are. To choose for one \
                                 run, pass --review-choice; for every upload from this folder, run \
@@ -65,9 +72,12 @@ async fn hub(status: u16, body: Option<&Value>) -> MockServer {
 }
 
 fn dry_run(dir: &TempDir, server: &MockServer, json: bool) -> std::process::Output {
+    let home = TempDir::new().unwrap();
     let mut cmd = Command::cargo_bin("valency").unwrap();
     cmd.current_dir(dir.path())
         .args(["submit", "--dry-run"])
+        .env("HOME", home.path())
+        .env("APPDATA", home.path())
         .env("VALENCY_HUB_URL", server.uri())
         .env("VALENCY_TOKEN", "tok_good");
     if json {
@@ -102,6 +112,7 @@ async fn lists_the_files_then_says_what_submit_would_do_when_hub_accepts() {
         lines[7..],
         [
             "Hub will read this as LaTeX (main.tex).",
+            PROPOSED,
             "Hub accepts the answers.",
             "Would submit this folder as a new paper.",
             LIMIT,
@@ -202,11 +213,23 @@ async fn the_author_book_and_config_folder_are_left_alone() {
 }
 
 fn dry_run_with(dir: &TempDir, server: &MockServer, args: &[&str]) -> std::process::Output {
+    let home = TempDir::new().unwrap();
+    dry_run_home(dir, server, args, &home)
+}
+
+fn dry_run_home(
+    dir: &TempDir,
+    server: &MockServer,
+    args: &[&str],
+    home: &TempDir,
+) -> std::process::Output {
     Command::cargo_bin("valency")
         .unwrap()
         .current_dir(dir.path())
         .args(["submit", "--dry-run"])
         .args(args)
+        .env("HOME", home.path())
+        .env("APPDATA", home.path())
         .env("VALENCY_HUB_URL", server.uri())
         .env("VALENCY_TOKEN", "tok_good")
         .output()
@@ -296,6 +319,7 @@ async fn hubs_refusal_is_printed_per_field_and_exits_1() {
         lines[7..],
         [
             "Hub will read this as LaTeX (main.tex).",
+            PROPOSED,
             "Some answers need fixing (answers_invalid).",
             "  authors[1].email: Co-authors need an email (missing).",
             "Ask the researcher for the email of each co-author errors[].path names, add them \
@@ -397,7 +421,7 @@ async fn a_non_utf8_file_name_fails_with_its_code() {
 }
 
 #[tokio::test]
-async fn it_says_how_hub_will_read_the_paper_and_warns_of_a_built_pdf_beside_it() {
+async fn a_built_pdf_beside_its_main_file_is_proposed_in_place_of_a_warning() {
     let dir = folder();
     fs::write(dir.path().join("main.pdf"), "%PDF").unwrap();
     let server = hub(204, None).await;
@@ -406,9 +430,7 @@ async fn it_says_how_hub_will_read_the_paper_and_warns_of_a_built_pdf_beside_it(
 
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let warning = "main.pdf goes to Hub as a file beside main.tex, which Hub reads as the paper. \
-                   To confirm the LaTeX is the paper, pass --tex main.tex. To leave main.pdf \
-                   out, add it to .hubignore; to send only the PDF, pass --pdf main.pdf.";
+    let proposed = PROPOSED.replace("build/main.pdf", "main.pdf");
     assert_eq!(
         body["paper"],
         json!({
@@ -416,13 +438,15 @@ async fn it_says_how_hub_will_read_the_paper_and_warns_of_a_built_pdf_beside_it(
             "main_file": "main.tex",
             "chosen_by": null,
             "applies": true,
-            "warnings": [warning],
-            "message": format!("Hub will read this as LaTeX (main.tex).\n{warning}"),
+            "warnings": [],
+            "proposed": { "pdf": "main.pdf", "tex": "main.tex", "message": proposed },
+            "stale": null,
+            "message": format!("Hub will read this as LaTeX (main.tex).\n{proposed}"),
         })
     );
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(
-        stderr.contains("Hub will read this as LaTeX (main.tex).\nmain.pdf goes to Hub"),
+        stderr.contains("Hub will read this as LaTeX (main.tex).\nmain.pdf is the PDF built"),
         "{stderr}"
     );
 }
@@ -816,4 +840,153 @@ async fn the_review_choice_flag_is_planned_with_its_source_and_the_file_stays_as
         json!({ "choice": "neither", "source": "flag", "applies": true, "message": message })
     );
     assert_eq!(fs::read_to_string(&toml).unwrap(), text);
+}
+
+fn age(dir: &TempDir, path: &str, seconds_ago: u64) {
+    let at = std::time::SystemTime::now() - std::time::Duration::from_secs(seconds_ago);
+    fs::File::options()
+        .write(true)
+        .open(dir.path().join(path))
+        .unwrap()
+        .set_modified(at)
+        .unwrap();
+}
+
+fn saving(dir: &TempDir, line: &str) {
+    let toml = dir.path().join("valency.toml");
+    let text = fs::read_to_string(&toml).unwrap().replacen(
+        "schema_version = 1\n",
+        &format!("schema_version = 1\n{line}\n"),
+        1,
+    );
+    fs::write(toml, text).unwrap();
+}
+
+#[tokio::test]
+async fn with_no_choice_it_says_submit_would_propose_the_built_pdf() {
+    let dir = folder();
+    let server = hub(204, None).await;
+
+    let out = dry_run(&dir, &server, true);
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let proposed = &body["paper"]["proposed"];
+    assert_eq!(
+        (&proposed["pdf"], &proposed["tex"]),
+        (&json!("build/main.pdf"), &json!("main.tex"))
+    );
+    let message = proposed["message"].as_str().unwrap();
+    for part in [
+        "build/main.pdf is the PDF built from main.tex.",
+        "Hub reads PDFs more reliably than LaTeX source",
+        "paper_choice_needed",
+        "--pdf build/main.pdf",
+    ] {
+        assert!(message.contains(part), "{part}: {message}");
+    }
+    assert_eq!(body["paper"]["stale"], Value::Null);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains(message), "{stderr}");
+}
+
+#[tokio::test]
+async fn a_saved_pdf_older_than_the_source_says_what_the_setting_will_do() {
+    let dir = folder();
+    saving(&dir, "pdf = \"build/main.pdf\"");
+    age(&dir, "build/main.pdf", 3600);
+    let server = hub(204, None).await;
+
+    let out = dry_run(&dir, &server, true);
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let stale = &body["paper"]["stale"];
+    assert_eq!(
+        (
+            &stale["pdf"],
+            &stale["newer_tex"],
+            &stale["setting"],
+            &stale["setting_from"]
+        ),
+        (
+            &json!("build/main.pdf"),
+            &json!("main.tex"),
+            &json!("ask"),
+            &json!("default")
+        )
+    );
+    let message = stale["message"].as_str().unwrap();
+    assert!(
+        message.contains("build/main.pdf is older than main.tex"),
+        "{message}"
+    );
+    assert!(message.contains("pdf_stale"), "{message}");
+    assert_eq!(body["paper"]["format"], "pdf");
+}
+
+#[tokio::test]
+async fn latex_lists_the_folder_in_place_of_the_stale_pdf() {
+    let dir = folder();
+    saving(&dir, "pdf = \"build/main.pdf\"");
+    age(&dir, "build/main.pdf", 3600);
+    let server = hub(204, None).await;
+
+    let out = dry_run_with(&dir, &server, &["--json", "--stale-pdf", "latex"]);
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let files: Vec<_> = body["archive"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(files, ["main.tex"]);
+    assert_eq!(body["paper"]["format"], "latex");
+    assert_eq!(body["paper"]["stale"]["setting_from"], "flag");
+    let message = body["paper"]["stale"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("Would send the LaTeX source, not build/main.pdf"),
+        "{message}"
+    );
+}
+
+#[tokio::test]
+async fn the_users_config_file_sets_stale_pdf_under_valency_toml() {
+    let dir = folder();
+    saving(&dir, "pdf = \"build/main.pdf\"");
+    age(&dir, "build/main.pdf", 3600);
+    let home = TempDir::new().unwrap();
+    let config = home.path().join(".config/valency");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("config.toml"), "stale_pdf = \"pdf\"\n").unwrap();
+    fs::create_dir_all(home.path().join("valency")).unwrap();
+    fs::write(
+        home.path().join("valency/config.toml"),
+        "stale_pdf = \"pdf\"\n",
+    )
+    .unwrap();
+    let server = hub(204, None).await;
+
+    let out = dry_run_home(&dir, &server, &["--json"], &home);
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        (
+            &body["paper"]["stale"]["setting"],
+            &body["paper"]["stale"]["setting_from"]
+        ),
+        (&json!("pdf"), &json!("config"))
+    );
+
+    saving(&dir, "stale_pdf = \"stop\"");
+    let out = dry_run_home(&dir, &server, &["--json"], &home);
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        (
+            &body["paper"]["stale"]["setting"],
+            &body["paper"]["stale"]["setting_from"]
+        ),
+        (&json!("stop"), &json!("valency_toml"))
+    );
 }

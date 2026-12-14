@@ -13,7 +13,7 @@ use crate::archive::{self, Limits, Listing, PackError, Packed, Reason};
 use crate::cli::CliError;
 
 mod proposal;
-pub use proposal::{Matching, STALE_TOLERANCE, StaleFrom, matching, newer_tex, stale_setting};
+pub use proposal::{Matching, StaleFrom, matching, newer_tex, stale_setting};
 
 /// How much of a `.tex` file Hub reads to decide whether it is a LaTeX main file.
 pub const HEAD_BYTES: u64 = 65_536;
@@ -315,6 +315,7 @@ pub fn check(root: &Path, listing: &Listing, chosen: &Chosen) -> Result<Choice, 
     Ok(choice.with_path(name))
 }
 
+#[cfg(test)]
 /// The archive `submit` sends, and the file chosen as the paper, checked. `--pdf` sends only
 /// that PDF, at the archive's top level, so any Hub reads the archive as that PDF.
 pub fn pack(
@@ -514,6 +515,11 @@ impl Survey {
                  choose another, pass --tex FILE or set tex in valency.toml.",
                 self.roots.len()
             ));
+        }
+        // With no choice, a PDF of the same name beside a main file at the top level is the
+        // PDF built from it, which submit proposes in place of this warning.
+        if chosen.is_none() && !root.contains('/') {
+            return out;
         }
         let stem = root.rsplit('/').next().unwrap_or(root);
         let stem = &stem[..stem.len() - ".tex".len()];

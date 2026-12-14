@@ -537,12 +537,27 @@ fn an_ignored_build_pdf_still_matches() {
 
 #[test]
 fn other_pdfs_never_match() {
-    assert_eq!(matched(&[("main.tex", ROOT), ("figs/main.pdf", "%PDF")]), None);
+    assert_eq!(
+        matched(&[("main.tex", ROOT), ("figs/main.pdf", "%PDF")]),
+        None
+    );
     assert_eq!(matched(&[("main.tex", ROOT), ("paper.pdf", "%PDF")]), None);
-    assert_eq!(matched(&[("src/main.tex", ROOT), ("main.pdf", "%PDF")]), None);
-    assert_eq!(matched(&[("main.tex", "\\section{x}"), ("main.pdf", "%PDF")]), None);
-    assert_eq!(matched(&[("main.tex", ROOT), (".build/main.pdf", "%PDF")]), None);
-    assert_eq!(matched(&[("main.tex", ROOT), ("build/main.pdf/x", "%PDF")]), None);
+    assert_eq!(
+        matched(&[("src/main.tex", ROOT), ("main.pdf", "%PDF")]),
+        None
+    );
+    assert_eq!(
+        matched(&[("main.tex", "\\section{x}"), ("main.pdf", "%PDF")]),
+        None
+    );
+    assert_eq!(
+        matched(&[("main.tex", ROOT), (".build/main.pdf", "%PDF")]),
+        None
+    );
+    assert_eq!(
+        matched(&[("main.tex", ROOT), ("build/main.pdf/x", "%PDF")]),
+        None
+    );
 }
 
 #[test]
@@ -594,11 +609,19 @@ fn a_pdf_older_than_a_tex_file_is_stale() {
 fn a_pdf_within_the_tolerance_or_newer_is_not_stale() {
     let dir = folder(&[("main.tex", ROOT), ("main.pdf", "%PDF")]);
     aged(&dir, "main.tex", 100);
-    aged(&dir, "main.pdf", 100 + STALE_TOLERANCE.as_secs() - 1);
+    aged(
+        &dir,
+        "main.pdf",
+        100 + proposal::STALE_TOLERANCE.as_secs() - 1,
+    );
     assert_eq!(stale_against(&dir, "main.pdf"), None);
     aged(&dir, "main.pdf", 50);
     assert_eq!(stale_against(&dir, "main.pdf"), None);
-    aged(&dir, "main.pdf", 100 + STALE_TOLERANCE.as_secs() + 2);
+    aged(
+        &dir,
+        "main.pdf",
+        100 + proposal::STALE_TOLERANCE.as_secs() + 2,
+    );
     assert_eq!(stale_against(&dir, "main.pdf").as_deref(), Some("main.tex"));
 }
 
@@ -619,7 +642,10 @@ fn an_ignored_tex_file_doesnt_make_the_pdf_stale() {
 fn the_stale_pdf_setting_comes_from_the_flag_then_valency_toml_then_the_config_file() {
     use crate::answers::StalePdf::*;
     assert_eq!(stale_setting(None, None, None), (Ask, StaleFrom::Default));
-    assert_eq!(stale_setting(None, None, Some(Pdf)), (Pdf, StaleFrom::Config));
+    assert_eq!(
+        stale_setting(None, None, Some(Pdf)),
+        (Pdf, StaleFrom::Config)
+    );
     assert_eq!(
         stale_setting(None, Some(Latex), Some(Pdf)),
         (Latex, StaleFrom::ValencyToml)

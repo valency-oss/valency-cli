@@ -12,6 +12,66 @@ use crate::valency_toml;
 
 pub const WHY_PDF: &str = "Hub reads PDFs more reliably than LaTeX source.";
 
+/// What the folder and the choices made so far mean for the file `submit` sends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Assessment {
+    /// Send this, or the folder for Hub to find the paper in: `--pdf` or `--tex`, a saved `tex`,
+    /// a saved PDF that is current, or a folder with no PDF built from its main file.
+    Settled(Option<Chosen>),
+    /// No choice, and the PDF built from the main file is there: the researcher chooses.
+    /// `newer`: the PDF is older than this `.tex` file.
+    Proposed {
+        matching: Matching,
+        newer: Option<String>,
+    },
+    /// The PDF valency.toml chose is older than `newer`, a `.tex` file in the folder.
+    Stale { chosen: Chosen, newer: String },
+}
+
+/// Reads the folder; asks nothing and writes nothing.
+pub fn assess(
+    root: &Path,
+    flag: Option<Choice>,
+    answers: &Answers,
+) -> Result<Assessment, CliError> {
+    let chosen = match paper::chosen(flag, answers).map_err(CliError::Paper)? {
+        // `--pdf` confirms the PDF for this run.
+        Some(chosen) if chosen.by == By::Flag => return Ok(Assessment::Settled(Some(chosen))),
+        Some(
+            chosen @ Chosen {
+                choice: Choice::Tex(_),
+                ..
+            },
+        ) => return Ok(Assessment::Settled(Some(chosen))),
+        chosen => chosen,
+    };
+    let listing = paper::list_uncapped(root)?;
+    let survey = Survey::of(root, &listing)?;
+    let Some(chosen) = chosen else {
+        return Ok(match paper::matching(root, &listing, &survey) {
+            Some(matching) => Assessment::Proposed {
+                newer: paper::newer_tex(root, &listing, &matching.pdf)?,
+                matching,
+            },
+            None => Assessment::Settled(None),
+        });
+    };
+    let chosen = Chosen {
+        choice: paper::check(root, &listing, &chosen).map_err(CliError::Paper)?,
+        by: chosen.by,
+    };
+    // With no LaTeX main file there is no source to send instead.
+    if survey.roots.is_empty() {
+        return Ok(Assessment::Settled(Some(chosen)));
+    }
+    Ok(
+        match paper::newer_tex(root, &listing, chosen.choice.path())? {
+            Some(newer) => Assessment::Stale { chosen, newer },
+            None => Assessment::Settled(Some(chosen)),
+        },
+    )
+}
+
 /// The file to send, once the researcher has confirmed it where the folder needs that. `None`
 /// sends the folder for Hub to find the paper in, as with no choice at all.
 pub fn decide(
@@ -23,26 +83,13 @@ pub fn decide(
     answers: &Answers,
     stale: (StalePdf, StaleFrom),
 ) -> Result<Option<Chosen>, CliError> {
-    let chosen = match paper::chosen(flag, answers).map_err(CliError::Paper)? {
-        // `--pdf` confirms the PDF for this run.
-        Some(chosen) if chosen.by == By::Flag => return Ok(Some(chosen)),
-        Some(chosen @ Chosen {
-            choice: Choice::Tex(_),
-            ..
-        }) => return Ok(Some(chosen)),
-        Some(chosen) => chosen,
-        None => {
-            let listing = paper::list_uncapped(root)?;
-            let survey = Survey::of(root, &listing)?;
-            let Some(matching) = paper::matching(root, &listing, &survey) else {
-                return Ok(None);
-            };
-            if !interactive {
-                return Err(CliError::PaperChoiceNeeded {
-                    pdf: matching.pdf,
-                    tex: matching.tex,
-                });
-            }
+    match assess(root, flag, answers)? {
+        Assessment::Settled(chosen) => Ok(chosen),
+        Assessment::Proposed { matching, .. } if !interactive => Err(CliError::PaperChoiceNeeded {
+            pdf: matching.pdf,
+            tex: matching.tex,
+        }),
+        Assessment::Proposed { matching, newer } => {
             let choice = ask_which(ui, &matching)?;
             valency_toml::set_paper(toml, &choice).map_err(|source| CliError::TomlWrite {
                 path: toml.to_owned(),
@@ -52,13 +99,13 @@ pub fn decide(
                 choice,
                 by: By::ValencyToml,
             };
-            if let Choice::Tex(_) = chosen.choice {
-                return Ok(Some(chosen));
+            match (&chosen.choice, newer) {
+                (Choice::Pdf(_), Some(newer)) => when_stale(ui, interactive, chosen, &newer, stale),
+                _ => Ok(Some(chosen)),
             }
-            chosen
         }
-    };
-    check_stale(root, ui, interactive, chosen, stale)
+        Assessment::Stale { chosen, newer } => when_stale(ui, interactive, chosen, &newer, stale),
+    }
 }
 
 /// The prompt `init` and `submit` share: the PDF first and selected.
@@ -90,27 +137,37 @@ pub fn setting_named(setting: StalePdf, from: StaleFrom) -> String {
     }
 }
 
-/// A PDF chosen in valency.toml, or at the prompt, against the LaTeX source beside it. With no
-/// LaTeX main file there is no source to send instead, so there's nothing to check.
-fn check_stale(
-    root: &Path,
+/// What a dry run says `submit` would do with a stale PDF.
+pub fn stale_message(pdf: &str, newer: &str, (setting, from): (StalePdf, StaleFrom)) -> String {
+    let named = setting_named(setting, from);
+    match setting {
+        StalePdf::Ask => format!(
+            "{pdf} is older than {newer}, so it may not match the LaTeX source. At a terminal, \
+             submit would ask whether to send it anyway or the LaTeX source; without one (--yes, \
+             --json, CI) it would stop before sending anything (pdf_stale). {named}."
+        ),
+        StalePdf::Stop => format!(
+            "{pdf} is older than {newer}, so submit would stop before sending anything \
+             (pdf_stale): {named}. Rebuild the PDF, or choose with --pdf or --tex."
+        ),
+        StalePdf::Latex => format!(
+            "Would send the LaTeX source, not {pdf}: it is older than {newer}, so it may not \
+             match the source ({named})."
+        ),
+        StalePdf::Pdf => {
+            format!("Would send {pdf} although it is older than {newer} ({named}).")
+        }
+    }
+}
+
+fn when_stale(
     ui: &impl Ui,
     interactive: bool,
     chosen: Chosen,
+    newer: &str,
     (setting, from): (StalePdf, StaleFrom),
 ) -> Result<Option<Chosen>, CliError> {
-    let listing = paper::list_uncapped(root)?;
-    let chosen = Chosen {
-        choice: paper::check(root, &listing, &chosen).map_err(CliError::Paper)?,
-        by: chosen.by,
-    };
-    if Survey::of(root, &listing)?.roots.is_empty() {
-        return Ok(Some(chosen));
-    }
     let pdf = chosen.choice.path().to_owned();
-    let Some(newer) = paper::newer_tex(root, &listing, &pdf)? else {
-        return Ok(Some(chosen));
-    };
     let named = setting_named(setting, from);
     let send_pdf = match setting {
         StalePdf::Pdf => true,
@@ -127,15 +184,15 @@ fn check_stale(
                 &options,
                 1,
             )?;
-            picked == 0
+            return Ok((picked == 0).then_some(chosen));
         }
         StalePdf::Ask | StalePdf::Stop => {
-            return Err(CliError::PdfStale { pdf, newer });
+            return Err(CliError::PdfStale {
+                pdf,
+                newer: newer.to_owned(),
+            });
         }
     };
-    if setting == StalePdf::Ask {
-        return Ok(send_pdf.then_some(chosen));
-    }
     if send_pdf {
         ui.say(&format!(
             "Sending {pdf} although it is older than {newer} ({named})."
@@ -148,4 +205,16 @@ fn check_stale(
         ));
         Ok(None)
     }
+}
+
+/// What a dry run says `submit` would do with a proposed PDF.
+pub fn proposal_message(matching: &Matching) -> String {
+    let Matching { pdf, tex } = matching;
+    format!(
+        "{pdf} is the PDF built from {tex}. {WHY_PDF} With no pdf or tex in valency.toml, \
+         submit at a terminal would ask which file is the paper, with {pdf} first, and save the \
+         answer; without one (--yes, --json, CI) it would stop before sending anything \
+         (paper_choice_needed). To choose now, set pdf or tex in valency.toml, or pass --pdf \
+         {pdf} or --tex {tex}."
+    )
 }

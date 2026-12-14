@@ -1048,10 +1048,18 @@ async fn command(mut cli: Cli) -> Exit {
             tex,
             version_note,
             review_choice,
+            stale_pdf,
             ..
         } => {
             let work = work.map(WorkId);
-            let paper = paper_flag(pdf, tex);
+            let paper = commands::submit::dry_run::PaperFlags {
+                choice: paper_flag(pdf, tex),
+                stale_pdf,
+                config_stale_pdf: match crate::config::stale_pdf() {
+                    Ok(setting) => setting,
+                    Err(err) => return report(&CliError::Config(err), cli.json, false).await,
+                },
+            };
             let dry_run = match Hub::from_env() {
                 Ok(hub) => {
                     commands::submit::dry_run::dry_run(

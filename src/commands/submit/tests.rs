@@ -3760,11 +3760,18 @@ mod prefer_pdf {
         assert_eq!(err.code(), "paper_choice_needed");
         assert!(hub.calls().is_empty(), "{:?}", hub.calls());
         let text = err.to_string();
-        assert!(text.contains("main.tex") && text.contains("main.pdf"), "{text}");
+        assert!(
+            text.contains("main.tex") && text.contains("main.pdf"),
+            "{text}"
+        );
         let next = err.next();
         assert_eq!(next.who, crate::next::Who::Researcher);
         assert!(!next.retry);
-        assert!(next.step.contains("pdf or tex in valency.toml"), "{}", next.step);
+        assert!(
+            next.step.contains("pdf or tex in valency.toml"),
+            "{}",
+            next.step
+        );
         assert!(next.step.contains("--pdf"), "{}", next.step);
         let json = err.json();
         assert_eq!(
@@ -3913,7 +3920,11 @@ mod prefer_pdf {
             text.contains("Sending the LaTeX source, not main.pdf: it is older than"),
             "{text}"
         );
-        assert_eq!(saved(&dir), (Some("main.pdf".into()), None), "the choice stays");
+        assert_eq!(
+            saved(&dir),
+            (Some("main.pdf".into()), None),
+            "the choice stays"
+        );
     }
 
     #[tokio::test(start_paused = true)]

@@ -601,13 +601,27 @@ mod tests {
 
     #[test]
     fn stale_pdf_is_read_and_a_value_it_doesnt_know_is_refused() {
-        let example = EXAMPLE.replacen("schema_version = 1\n", "schema_version = 1\nstale_pdf = \"latex\"\n", 1);
+        let example = EXAMPLE.replacen(
+            "schema_version = 1\n",
+            "schema_version = 1\nstale_pdf = \"latex\"\n",
+            1,
+        );
         let (_dir, path) = dir_with(&example);
-        assert_eq!(read(&path).unwrap().stale_pdf, Some(crate::answers::StalePdf::Latex));
-        let bad = EXAMPLE.replacen("schema_version = 1\n", "schema_version = 1\nstale_pdf = \"never\"\n", 1);
+        assert_eq!(
+            read(&path).unwrap().stale_pdf,
+            Some(crate::answers::StalePdf::Latex)
+        );
+        let bad = EXAMPLE.replacen(
+            "schema_version = 1\n",
+            "schema_version = 1\nstale_pdf = \"never\"\n",
+            1,
+        );
         let (_dir, path) = dir_with(&bad);
         let err = read(&path).unwrap_err().to_string();
-        assert!(err.contains("stale_pdf") || err.contains("unknown variant"), "{err}");
+        assert!(
+            err.contains("stale_pdf") || err.contains("unknown variant"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -621,7 +635,10 @@ mod tests {
         assert!(text.contains("pdf = \"build/main.pdf\""), "{text}");
         assert!(!text.contains("tex ="), "{text}");
         assert!(text.contains("[fields]\nprimary = \"x\"\n"), "{text}");
-        assert_eq!(read_paper(&path).unwrap(), (Some("build/main.pdf".into()), None));
+        assert_eq!(
+            read_paper(&path).unwrap(),
+            (Some("build/main.pdf".into()), None)
+        );
         set_paper(&path, &Choice::Tex("main.tex".into())).unwrap();
         assert_eq!(read_paper(&path).unwrap(), (None, Some("main.tex".into())));
     }

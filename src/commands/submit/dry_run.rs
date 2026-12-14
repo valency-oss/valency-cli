@@ -4,17 +4,18 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use super::paper_choice::{Assessment, assess, proposal_message, stale_message};
 use super::{
     ChoiceSource, Gone, NO_REVIEW_CHOICE, Outcome, Pointer, Remote, Step, next_step, read,
     review_choice_of, short,
 };
-use crate::answers::ReviewChoice;
+use crate::answers::{ReviewChoice, StalePdf};
 use crate::archive::{self, Limits, Packed};
 use crate::cli::CliError;
 use crate::exit::Exit;
 use crate::hub::{HubApi, WorkId};
 use crate::output::{err, errln, outln};
-use crate::paper::{self, By, Choice, Chosen, Survey};
+use crate::paper::{self, By, Choice, Chosen, StaleFrom, Survey};
 use crate::valency_toml;
 
 const NOT_SENT: &str = "This run sends no files, so how Hub reads them applies only to a new \
@@ -198,13 +199,24 @@ impl Plan {
     }
 }
 
+/// The flags and settings that choose which file is the paper.
+#[derive(Debug, Default)]
+pub struct PaperFlags {
+    /// `--pdf` or `--tex`.
+    pub choice: Option<Choice>,
+    /// `--stale-pdf`.
+    pub stale_pdf: Option<StalePdf>,
+    /// `stale_pdf` in the user's config.toml.
+    pub config_stale_pdf: Option<StalePdf>,
+}
+
 /// Writes nothing: the only requests are GETs of what `[hub]` points at, and Hub's `check`.
 pub async fn dry_run(
     hub: &impl HubApi,
     root: &Path,
     json: bool,
     work: Option<WorkId>,
-    paper: Option<Choice>,
+    paper: PaperFlags,
     version_note: Option<&str>,
     review_choice: Option<ReviewChoice>,
 ) -> Result<Exit, CliError> {
@@ -213,7 +225,27 @@ pub async fn dry_run(
         version_note,
     )?;
     let pointer = Pointer::from_toml(answers.hub.as_ref()).with_work(work)?;
-    let (packed, chosen) = paper::pack(root, paper, &answers)?;
+    let stale = paper::stale_setting(paper.stale_pdf, answers.stale_pdf, paper.config_stale_pdf);
+    let (send, proposed, stale_json) = match assess(root, paper.choice, &answers)? {
+        Assessment::Settled(chosen) => (chosen, Value::Null, Value::Null),
+        Assessment::Proposed { matching, newer } => {
+            let stale_json = newer.map_or(Value::Null, |newer| {
+                stale_json(&matching.pdf, &newer, stale, "If you choose the PDF: ")
+            });
+            let proposed = json!({
+                "pdf": matching.pdf,
+                "tex": matching.tex,
+                "message": proposal_message(&matching),
+            });
+            (None, proposed, stale_json)
+        }
+        Assessment::Stale { chosen, newer } => {
+            let stale_json = stale_json(chosen.choice.path(), &newer, stale, "");
+            let send = (stale.0 != StalePdf::Latex).then_some(chosen);
+            (send, Value::Null, stale_json)
+        }
+    };
+    let (packed, chosen) = paper::pack_chosen(root, send)?;
     // A chosen PDF is the whole reading, and nothing beside it is sent to warn about.
     let survey = match chosen.as_ref().map(|c| &c.choice) {
         Some(Choice::Pdf(_)) => Survey::default(),
@@ -229,6 +261,15 @@ pub async fn dry_run(
         _ => None,
     };
     let mut paper = paper_json(&survey, chosen.as_ref(), ignored);
+    let mut message = paper["message"].as_str().expect("a string").to_owned();
+    for note in [&proposed, &stale_json] {
+        if let Some(line) = note["message"].as_str() {
+            message = format!("{message}\n{line}");
+        }
+    }
+    paper["message"] = json!(message);
+    paper["proposed"] = proposed;
+    paper["stale"] = stale_json;
     errln!("{}", paper["message"].as_str().expect("a string"));
     let remote = read(hub, pointer, work).await?;
     if let (Some(_), Remote::Work(removed)) = (work, &remote)
@@ -314,6 +355,16 @@ fn review_choice_json(choice: Option<(ReviewChoice, ChoiceSource)>, plan: &Plan)
         "source": choice.map(|(_, s)| s.key()),
         "applies": choice.is_some() && plan.sends_answers(),
         "message": message,
+    })
+}
+
+fn stale_json(pdf: &str, newer: &str, stale: (StalePdf, StaleFrom), lead: &str) -> Value {
+    json!({
+        "pdf": pdf,
+        "newer_tex": newer,
+        "setting": stale.0.key(),
+        "setting_from": stale.1.key(),
+        "message": format!("{lead}{}", stale_message(pdf, newer, stale)),
     })
 }
 
@@ -423,9 +474,17 @@ mod tests {
         let dir = folder(Some(""));
         let hub = FakeHub::default().check_replies([Ok(())]);
 
-        let exit = dry_run(&hub, dir.path(), false, None, None, None, None)
-            .await
-            .unwrap();
+        let exit = dry_run(
+            &hub,
+            dir.path(),
+            false,
+            None,
+            PaperFlags::default(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
 
         assert_eq!(exit, Exit::Ok);
         assert_eq!(hub.calls(), [Call::Check(None)]);
@@ -438,9 +497,17 @@ mod tests {
             .work_replies([Ok(work(None))])
             .check_replies([Ok(())]);
 
-        dry_run(&hub, dir.path(), true, None, None, None, None)
-            .await
-            .unwrap();
+        dry_run(
+            &hub,
+            dir.path(),
+            true,
+            None,
+            PaperFlags::default(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
 
         assert_eq!(hub.calls(), [Call::Work(WORK), Call::Check(Some(WORK))]);
     }
@@ -453,9 +520,17 @@ mod tests {
             .work_replies([Ok(work(None))])
             .check_replies([Ok(())]);
 
-        let exit = dry_run(&hub, dir.path(), true, Some(WORK), None, None, None)
-            .await
-            .unwrap();
+        let exit = dry_run(
+            &hub,
+            dir.path(),
+            true,
+            Some(WORK),
+            PaperFlags::default(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
 
         assert_eq!(exit, Exit::Ok);
         assert_eq!(hub.calls(), [Call::Work(WORK), Call::Check(Some(WORK))]);
@@ -480,9 +555,17 @@ mod tests {
             let dir = folder(Some(""));
             let hub = FakeHub::default().work_replies([reply]);
 
-            let err = dry_run(&hub, dir.path(), true, Some(WORK), None, None, None)
-                .await
-                .unwrap_err();
+            let err = dry_run(
+                &hub,
+                dir.path(),
+                true,
+                Some(WORK),
+                PaperFlags::default(),
+                None,
+                None,
+            )
+            .await
+            .unwrap_err();
 
             assert_eq!(err.code(), code);
             assert_eq!(hub.calls(), [Call::Work(WORK)]);
@@ -500,9 +583,17 @@ mod tests {
             .work_replies([Ok(removed)])
             .check_replies([Ok(())]);
 
-        dry_run(&hub, dir.path(), false, None, None, None, None)
-            .await
-            .unwrap();
+        dry_run(
+            &hub,
+            dir.path(),
+            false,
+            None,
+            PaperFlags::default(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
 
         assert_eq!(hub.calls(), [Call::Work(WORK), Call::Check(None)]);
     }
@@ -555,9 +646,17 @@ mod tests {
             let before = fs::read(&toml).unwrap();
             let hub = hub.check_replies([Ok(())]);
 
-            let exit = dry_run(&hub, dir.path(), true, None, None, None, None)
-                .await
-                .unwrap();
+            let exit = dry_run(
+                &hub,
+                dir.path(),
+                true,
+                None,
+                PaperFlags::default(),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
 
             assert_eq!(exit, expected, "{pointer} {:?}", hub.calls());
             let calls = hub.calls();
@@ -673,9 +772,17 @@ mod tests {
         }});
         let hub = FakeHub::default().check_replies([Err(fake::api_error_body(422, refusal))]);
 
-        let err = dry_run(&hub, dir.path(), false, None, None, None, None)
-            .await
-            .unwrap_err();
+        let err = dry_run(
+            &hub,
+            dir.path(),
+            false,
+            None,
+            PaperFlags::default(),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
 
         assert_eq!(Exit::from(&err), Exit::Error);
         assert_eq!(
@@ -699,9 +806,17 @@ mod tests {
             .submission_replies([Err(fake::api_error(404, "not_found"))])
             .check_replies([Err(fake::api_error_body(422, refusal))]);
 
-        let err = dry_run(&hub, dir.path(), false, None, None, None, None)
-            .await
-            .unwrap_err();
+        let err = dry_run(
+            &hub,
+            dir.path(),
+            false,
+            None,
+            PaperFlags::default(),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
 
         assert_eq!(err.code(), "answers_invalid");
         assert_eq!(
@@ -715,9 +830,17 @@ mod tests {
         let dir = folder(None);
         let hub = FakeHub::default();
 
-        let err = dry_run(&hub, dir.path(), false, None, None, None, None)
-            .await
-            .unwrap_err();
+        let err = dry_run(
+            &hub,
+            dir.path(),
+            false,
+            None,
+            PaperFlags::default(),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
 
         assert_eq!(Exit::from(&err), Exit::Error);
         assert!(err.next().step.starts_with("Run valency init"), "{err}");
@@ -734,9 +857,17 @@ mod tests {
         .unwrap();
         let hub = FakeHub::default();
 
-        let err = dry_run(&hub, dir.path(), false, None, None, None, None)
-            .await
-            .unwrap_err();
+        let err = dry_run(
+            &hub,
+            dir.path(),
+            false,
+            None,
+            PaperFlags::default(),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
 
         assert_eq!(Exit::from(&err), Exit::Error);
         let message = err.to_string();
