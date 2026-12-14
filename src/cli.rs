@@ -106,8 +106,10 @@ folder and has Hub read that main file; or set pdf or tex in valency.toml. The f
 that run. --pdf may name a PDF an ignore file lists, such as build/main.pdf, and the dry run
 says so; --tex can't, since the folder is sent as it is. The archive sent decides whether
 anything changed, so switching between --pdf and the folder asks to send a new version. Choosing
-another main file for unchanged files changes nothing on Hub. A Hub that can't take --tex stops
-the run before anything is sent (main_file_unsupported); --pdf works with any Hub.
+another main file for unchanged files changes nothing on Hub. A Hub that can't take --tex gets
+the folder without the main file named when Hub would pick that file itself (the shortest path);
+for another main file, it stops the run before anything is sent (main_file_unsupported). --pdf
+works with any Hub.
 
 With no pdf or tex in valency.toml, a folder that holds the PDF built from the LaTeX main file
 (main.pdf for main.tex, beside it or in a build/ or out/ folder there or at the folder's top,
