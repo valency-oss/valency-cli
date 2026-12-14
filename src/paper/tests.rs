@@ -857,3 +857,18 @@ fn a_figure_named_in_another_case_is_left_out_when_no_pdf_has_its_spelling() {
         offered(&["paper.pdf"], "main.tex")
     );
 }
+
+#[test]
+fn a_capitalised_word_doesnt_hide_a_pdf_of_that_name() {
+    let doc = "\\documentclass{article}\\date{Draft}\\begin{document}\\textbf{Paper}\
+               \\subsubsection{Supplement}\\end{document}";
+    assert_eq!(
+        proposed(&[
+            ("main.tex", doc),
+            ("draft.pdf", "%PDF"),
+            ("paper.pdf", "%PDF"),
+            ("supplement.pdf", "%PDF"),
+        ]),
+        offered(&["draft.pdf", "paper.pdf", "supplement.pdf"], "main.tex")
+    );
+}

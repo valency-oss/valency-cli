@@ -119,10 +119,10 @@ pub fn proposal(root: &Path, listing: &Listing, survey: &Survey) -> Option<Propo
     }
     // A name matches its own spelling, or any spelling when no offered PDF has its own.
     let mut hidden = Vec::new();
-    for figure in figures(root, listing, dir.unwrap_or("")) {
+    for (figure, file_like) in figures(root, listing, dir.unwrap_or("")) {
         if pdfs.contains(&figure) {
             hidden.push(figure);
-        } else {
+        } else if file_like {
             hidden.extend(
                 pdfs.iter()
                     .filter(|p| p.eq_ignore_ascii_case(&figure))
@@ -144,7 +144,8 @@ const FIGURE_SCAN_BYTES: u64 = 16 << 20;
 /// The files any `.tex` file names in a brace argument, such as `\includegraphics{plot}`,
 /// `\plotone{f1.pdf}` or `\includepdfmerge{a.pdf,1-3}`: each comma-separated name resolved
 /// from the main file's folder and each `\graphicspath` folder, also with `.pdf` added.
-fn figures(root: &Path, listing: &Listing, base: &str) -> Vec<String> {
+/// Each name, and whether it is plainly a file name, which may then match in any case.
+fn figures(root: &Path, listing: &Listing, base: &str) -> Vec<(String, bool)> {
     let mut names = Vec::new();
     let mut folders = vec![String::new()];
     for (name, rel) in listing.files() {
@@ -165,17 +166,23 @@ fn figures(root: &Path, listing: &Listing, base: &str) -> Vec<String> {
             if command.is_some_and(|c| NOT_FILES.contains(&c)) {
                 continue;
             }
+            let graphics = command.is_some_and(|c| GRAPHICS.contains(&c));
             names.extend(
                 argument
                     .split(',')
                     .map(|name| name.trim().trim_matches('"').trim())
                     .filter(|name| !name.is_empty() && !name.contains('\\'))
-                    .map(str::to_owned),
+                    .map(|name| {
+                        let file_like = graphics
+                            || name.contains('/')
+                            || name.to_ascii_lowercase().ends_with(".pdf");
+                        (name.to_owned(), file_like)
+                    }),
             );
         }
     }
     let mut out = Vec::new();
-    for name in &names {
+    for (name, file_like) in &names {
         for folder in &folders {
             let joined = [base, folder.as_str(), name.as_str()]
                 .iter()
@@ -187,9 +194,9 @@ fn figures(root: &Path, listing: &Listing, base: &str) -> Vec<String> {
                 continue;
             };
             if !path.to_ascii_lowercase().ends_with(".pdf") {
-                out.push(format!("{path}.pdf"));
+                out.push((format!("{path}.pdf"), *file_like));
             }
-            out.push(path);
+            out.push((path, *file_like));
         }
     }
     out
@@ -212,6 +219,9 @@ const NOT_FILES: &[&str] = &[
     "cite",
     "citep",
     "citet",
+    "citeauthor",
+    "parencite",
+    "textcite",
     "nocite",
     "bibliography",
     "bibliographystyle",
@@ -220,14 +230,35 @@ const NOT_FILES: &[&str] = &[
     "input",
     "include",
     "includeonly",
-    "newcommand",
-    "renewcommand",
     "title",
     "author",
+    "date",
+    "part",
+    "chapter",
     "section",
     "subsection",
-    "chapter",
+    "subsubsection",
+    "paragraph",
     "caption",
+    "footnote",
+    "textbf",
+    "textit",
+    "emph",
+    "texttt",
+    "url",
+];
+
+/// Commands whose arguments are file names.
+const GRAPHICS: &[&str] = &[
+    "includegraphics",
+    "includepdf",
+    "includepdfmerge",
+    "includesvg",
+    "includestandalone",
+    "adjincludegraphics",
+    "plotone",
+    "plottwo",
+    "graphicspath",
 ];
 
 /// The command a `{...}` group starting at `start` follows, skipping `[...]` options and `*`.

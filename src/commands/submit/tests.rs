@@ -4377,4 +4377,35 @@ mod prefer_pdf {
             assert!(hub.created().is_empty(), "{extra}");
         }
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_rate_limit_on_the_resume_check_stops_before_any_question() {
+        let dir = built("");
+        let toml = dir.path().join("valency.toml");
+        let text = fs::read_to_string(&toml).unwrap();
+        fs::write(&toml, format!("{text}{}", submission_pointer())).unwrap();
+        let hub = FakeHub::default()
+            .submission_replies([Err(HubError::RateLimited { retry_after: None })]);
+
+        let outcome = run_with(
+            &hub,
+            &dir,
+            &Script::default(),
+            SubmitOptions {
+                ask: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            outcome,
+            Outcome::Stopped {
+                review_url: None,
+                why: Stop::RateLimited
+            }
+        );
+        assert_eq!(saved(&dir), (None, None));
+    }
 }
