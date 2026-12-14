@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::paper_choice::{Assessment, assess, proposal_message, stale_message};
+use super::paper_choice::{Assessment, assess, newer_than_source, proposal_message, stale_message};
 use super::{
     ChoiceSource, Gone, NO_REVIEW_CHOICE, Outcome, Pointer, Remote, Step, next_step, read,
     review_choice_of, short,
@@ -15,7 +15,7 @@ use crate::cli::CliError;
 use crate::exit::Exit;
 use crate::hub::{HubApi, WorkId};
 use crate::output::{err, errln, outln};
-use crate::paper::{self, BuiltPdf, By, Choice, Chosen, StaleFrom, Survey};
+use crate::paper::{self, By, Choice, Chosen, Proposal, StaleFrom, Survey};
 use crate::valency_toml;
 
 const NOT_SENT: &str = "This run sends no files, so how Hub reads them applies only to a new \
@@ -222,19 +222,24 @@ pub async fn dry_run(
     )?;
     let pointer = Pointer::from_toml(answers.hub.as_ref()).with_work(work)?;
     let stale = paper::stale_setting(paper.stale_pdf, answers.stale_pdf, paper.config_stale_pdf);
-    let mut built = None;
+    let mut offered = None;
     let (send, proposed, stale_json) = match assess(root, paper.choice, &answers)? {
         Assessment::Settled(chosen) => (chosen, Value::Null, Value::Null),
-        Assessment::Proposed { matching, newer } => {
-            built = Some(matching.clone());
-            let stale_json = newer.map_or(Value::Null, |newer| {
-                stale_json(&matching.pdf, &newer, stale, "If you choose the PDF: ")
-            });
+        Assessment::Proposed(proposal) => {
+            let stale_json = match proposal.recommended() {
+                Some(pdf) => match newer_than_source(root, pdf)? {
+                    Some(newer) => stale_json(pdf, &newer, stale, "If you choose the PDF: "),
+                    None => Value::Null,
+                },
+                None => Value::Null,
+            };
             let proposed = json!({
-                "pdf": matching.pdf,
-                "tex": matching.tex,
-                "message": proposal_message(&matching),
+                "pdfs": proposal.pdfs,
+                "recommended": proposal.recommended(),
+                "tex": proposal.tex,
+                "message": proposal_message(&proposal),
             });
+            offered = Some(proposal);
             (None, proposed, stale_json)
         }
         Assessment::Stale { chosen, newer } => {
@@ -244,9 +249,9 @@ pub async fn dry_run(
         }
     };
     // Over Hub's limits, the folder can't go as LaTeX, but the PDF alone may.
-    let (packed, chosen) = match (paper::pack_chosen(root, send), built) {
-        (Err(CliError::Pack(_)), Some(BuiltPdf { pdf, tex })) => {
-            return Err(CliError::PaperChoiceNeeded { pdf, tex });
+    let (packed, chosen) = match (paper::pack_chosen(root, send), offered) {
+        (Err(CliError::Pack(_)), Some(Proposal { pdfs, tex })) => {
+            return Err(CliError::PaperChoiceNeeded { pdfs, tex });
         }
         (packed, _) => packed?,
     };
@@ -385,7 +390,7 @@ fn paper_json(survey: &Survey, chosen: Option<&Chosen>, ignored: Option<String>)
     let mut out = reading.json();
     out["chosen_by"] = json!(chosen.map(|c| match c.by {
         By::Flag => "flag",
-        By::ValencyToml | By::Answers => "valency_toml",
+        By::ValencyToml | By::Answers | By::Prompt => "valency_toml",
     }));
     out["warnings"] = json!(warnings);
     out["message"] = json!(message);

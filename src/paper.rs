@@ -14,7 +14,7 @@ use crate::cli::CliError;
 
 mod proposal;
 pub use proposal::{
-    BuiltPdf, StaleFrom, built_pdf, candidates, needs_choice, newer_tex, stale_setting,
+    Proposal, StaleFrom, candidates, needs_choice, newer_tex, proposal, stale_setting,
 };
 
 /// How much of a `.tex` file Hub reads to decide whether it is a LaTeX main file.
@@ -63,6 +63,8 @@ pub enum By {
     ValencyToml,
     /// `init --answers`.
     Answers,
+    /// Typed at the paper question.
+    Prompt,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +87,7 @@ impl PaperError {
             By::Flag => format!("--{} {}", choice.key(), choice.path()),
             By::ValencyToml => format!("{} = \"{}\" in valency.toml", choice.key(), choice.path()),
             By::Answers => format!("\"{}\": \"{}\" in the answers", choice.key(), choice.path()),
+            By::Prompt => choice.path().to_owned(),
         };
         PaperError {
             named,
@@ -193,6 +196,16 @@ pub fn list_uncapped(root: &Path) -> Result<Listing, PackError> {
             ..Limits::HUB
         },
     )
+}
+
+/// A file typed at the paper question, checked as `--pdf` or `--tex` would be.
+pub fn check_typed(root: &Path, choice: Choice) -> Result<Result<Choice, PaperError>, PackError> {
+    let listing = listing_for(root, &choice)?;
+    let chosen = Chosen {
+        choice,
+        by: By::Prompt,
+    };
+    Ok(check(root, &listing, &chosen))
 }
 
 fn listing_for(root: &Path, choice: &Choice) -> Result<Listing, PackError> {
@@ -473,12 +486,6 @@ impl Survey {
         !self.roots.is_empty()
     }
 
-    /// With no choice, a PDF named after a top-level main file is its built PDF, which submit
-    /// proposes in place of the warning about a PDF beside it.
-    fn proposes_its_built_pdf(root: &str) -> bool {
-        !root.contains('/')
-    }
-
     /// Whether a researcher should choose: a LaTeX main file and a PDF at the top level,
     /// several LaTeX main files, or several PDFs and no `.tex` file.
     pub fn ambiguous(&self) -> bool {
@@ -527,7 +534,8 @@ impl Survey {
                 self.roots.len()
             ));
         }
-        if chosen.is_none() && Self::proposes_its_built_pdf(root) {
+        // With no choice, submit offers a PDF beside the main file in place of this warning.
+        if chosen.is_none() {
             return out;
         }
         let stem = root.rsplit('/').next().unwrap_or(root);

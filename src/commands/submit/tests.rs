@@ -3806,10 +3806,10 @@ mod prefer_pdf {
         let asked = lines.iter().position(|l| l == "? Which file is the paper?");
         let asked = asked.expect("asked");
         assert!(
-            lines[asked + 1].contains("Hub reads PDFs more reliably than LaTeX source"),
+            lines[asked + 1].contains("Prefer submitting PDFs over LaTeX files where possible."),
             "{lines:?}"
         );
-        assert_eq!(lines[asked + 2], "> main.pdf: the PDF built from main.tex");
+        assert_eq!(lines[asked + 2], "> main.pdf: this PDF alone");
         assert_eq!(saved(&dir), (Some("main.pdf".into()), None));
         assert_eq!(sent_files(&hub), ["main.pdf"]);
     }
@@ -4101,5 +4101,252 @@ mod prefer_pdf {
         assert_eq!(created.len(), 2);
         assert_eq!(created[1].get("main_file"), None, "{}", created[1]);
         assert_eq!(created[1].get("declared_format"), None, "{}", created[1]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_stale_question_preselects_the_pdf() {
+        let dir = stale("pdf = \"main.pdf\"\n");
+        let hub = finishing();
+        let ui = Script::new([("main.pdf is older than main.tex", Reply::Enter)]);
+
+        run_with(
+            &hub,
+            &dir,
+            &ui,
+            SubmitOptions {
+                ask: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(sent_files(&hub), ["main.pdf"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_to_rebuild_at_the_stale_question_sends_nothing() {
+        let dir = stale("pdf = \"main.pdf\"\n");
+        let hub = FakeHub::default();
+        let ui = Script::new([("main.pdf is older than", Reply::Pick("Stop to rebuild"))]);
+
+        let outcome = run_with(
+            &hub,
+            &dir,
+            &ui,
+            SubmitOptions {
+                ask: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        assert!(matches!(outcome, Outcome::Stopped { .. }), "{outcome:?}");
+        assert!(hub.calls().is_empty());
+        assert!(
+            ui.transcript().join("\n").contains("Rebuild main.pdf"),
+            "{:?}",
+            ui.transcript()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn another_file_takes_a_path_checked_like_pdf_and_saves_it() {
+        let dir = built("");
+        fs::create_dir(dir.path().join("drafts")).unwrap();
+        fs::write(dir.path().join("drafts/v2.pdf"), "%PDF-1.7 v2").unwrap();
+        let hub = finishing();
+        let ui = Script::new([
+            ("Which file is the paper?", Reply::Pick("Another file")),
+            ("Path to the paper", Reply::Type("drafts/missing.pdf")),
+            ("Path to the paper", Reply::Type("refs.bib")),
+            ("Path to the paper", Reply::Type("drafts/v2.pdf")),
+        ]);
+
+        run_with(
+            &hub,
+            &dir,
+            &ui,
+            SubmitOptions {
+                ask: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let text = ui.transcript().join("\n");
+        assert!(text.contains("no such file"), "{text}");
+        assert!(text.contains("a .pdf or a .tex file"), "{text}");
+        assert_eq!(saved(&dir), (Some("drafts/v2.pdf".into()), None));
+        assert_eq!(sent_files(&hub), ["v2.pdf"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn with_several_pdfs_the_first_is_preselected() {
+        let dir = built("");
+        fs::write(dir.path().join("slides.pdf"), "%PDF").unwrap();
+        let hub = finishing();
+        let ui = Script::new([("Which file is the paper?", Reply::Enter)]);
+
+        run_with(
+            &hub,
+            &dir,
+            &ui,
+            SubmitOptions {
+                ask: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let lines = ui.transcript();
+        let asked = lines
+            .iter()
+            .position(|l| l == "? Which file is the paper?")
+            .unwrap();
+        assert_eq!(lines[asked + 2], "> main.pdf: this PDF alone");
+        assert_eq!(saved(&dir), (Some("main.pdf".into()), None));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unattended_with_several_pdfs_lists_them_all() {
+        let dir = built("");
+        fs::write(dir.path().join("slides.pdf"), "%PDF").unwrap();
+        let err = run_with(
+            &FakeHub::default(),
+            &dir,
+            &Script::default(),
+            SubmitOptions::default(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "paper_choice_needed");
+        assert_eq!(
+            err.json()["error"]["candidates"],
+            json!([{ "pdf": "main.pdf" }, { "pdf": "slides.pdf" }, { "tex": "main.tex" }])
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pdf_only_folder_sends_its_one_pdf_and_asks_among_several() {
+        let dir = folder("");
+        fs::remove_file(dir.path().join("main.tex")).unwrap();
+        fs::remove_file(dir.path().join("sections/intro.tex")).unwrap();
+        fs::write(dir.path().join("paper.pdf"), "%PDF").unwrap();
+        let hub = finishing();
+        run_with(&hub, &dir, &Script::default(), SubmitOptions::default())
+            .await
+            .unwrap();
+        assert!(sent_files(&hub).contains(&"paper.pdf".to_owned()));
+        assert_eq!(saved(&dir), (None, None));
+    }
+
+    fn pdfs_only(names: &[&str]) -> TempDir {
+        let dir = folder("");
+        fs::remove_file(dir.path().join("main.tex")).unwrap();
+        fs::remove_file(dir.path().join("sections/intro.tex")).unwrap();
+        for name in names {
+            fs::write(dir.path().join(name), "%PDF").unwrap();
+        }
+        dir
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn several_pdfs_and_no_tex_stop_unattended_and_ask_at_a_terminal() {
+        let dir = pdfs_only(&["draft.pdf", "paper.pdf"]);
+        let err = run_with(
+            &FakeHub::default(),
+            &dir,
+            &Script::default(),
+            SubmitOptions::default(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "paper_choice_needed");
+        assert_eq!(
+            err.json()["error"]["candidates"],
+            json!([{ "pdf": "draft.pdf" }, { "pdf": "paper.pdf" }])
+        );
+
+        let hub = finishing();
+        let ui = Script::new([("Which file is the paper?", Reply::Pick("paper.pdf"))]);
+        run_with(
+            &hub,
+            &dir,
+            &ui,
+            SubmitOptions {
+                ask: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved(&dir), (Some("paper.pdf".into()), None));
+        assert_eq!(sent_files(&hub), ["paper.pdf"]);
+    }
+
+    fn tree(files: &[(&str, &str)]) -> TempDir {
+        let dir = folder("");
+        fs::remove_file(dir.path().join(".gitignore")).unwrap();
+        fs::remove_file(dir.path().join("main.tex")).unwrap();
+        fs::remove_file(dir.path().join("sections/intro.tex")).unwrap();
+        for (path, body) in files {
+            let path = dir.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, body).unwrap();
+        }
+        dir
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_preprint_with_its_source_under_build_offers_paper_pdf() {
+        let dir = tree(&[
+            ("paper.pdf", "%PDF"),
+            (
+                "build/main.tex",
+                "\\documentclass{article}\\graphicspath{{figures/}}\\begin{document}\n\
+                 \\includegraphics{plot}\n\\end{document}\n",
+            ),
+            ("build/figures/plot.pdf", "%PDF"),
+        ]);
+
+        let err = run_with(
+            &FakeHub::default(),
+            &dir,
+            &Script::default(),
+            SubmitOptions::default(),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(err.code(), "paper_choice_needed");
+        assert_eq!(
+            err.json()["error"]["candidates"],
+            json!([{ "pdf": "paper.pdf", "recommended": true }, { "tex": "build/main.tex" }])
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_top_level_figure_the_latex_includes_is_not_offered() {
+        let dir = tree(&[
+            (
+                "main.tex",
+                "\\documentclass{article}\\begin{document}\n\\includegraphics{diagram}\n\
+                 \\end{document}\n",
+            ),
+            ("diagram.pdf", "%PDF"),
+        ]);
+        let hub = finishing();
+
+        run_with(&hub, &dir, &Script::default(), SubmitOptions::default())
+            .await
+            .unwrap();
+
+        let sent = sent_files(&hub);
+        assert!(sent.contains(&"main.tex".to_owned()) && sent.contains(&"diagram.pdf".to_owned()));
+        assert_eq!(saved(&dir), (None, None));
     }
 }

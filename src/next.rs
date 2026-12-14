@@ -315,10 +315,10 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
             false,
         ),
         "paper_choice_needed" => researcher(
-            "Ask the researcher which file is the paper: the PDF built from the LaTeX main file \
-             (recommended: Hub reads PDFs more reliably than LaTeX source), or the LaTeX main \
-             file. error.candidates lists both. Save the answer as pdf or tex in valency.toml, or \
-             pass --pdf or --tex for one run, then run the command again.",
+            "Ask the researcher which file is the paper: one of the PDFs, or the LaTeX main file. \
+             error.candidates lists them, PDFs first; prefer submitting PDFs over LaTeX files \
+             where possible. Save the answer as pdf or tex in valency.toml, or pass --pdf or \
+             --tex for one run, then run the command again.",
             false,
         ),
         "pdf_stale" => researcher(

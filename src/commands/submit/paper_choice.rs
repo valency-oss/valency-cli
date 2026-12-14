@@ -2,23 +2,17 @@ use std::path::Path;
 
 use crate::answers::{Answers, StalePdf};
 use crate::cli::CliError;
-use crate::paper::{self, BuiltPdf, By, Choice, Chosen, StaleFrom, Survey};
+use crate::paper::{self, By, Choice, Chosen, Proposal, StaleFrom, Survey};
 use crate::ui::Ui;
 use crate::valency_toml;
 
-pub const WHY_PDF: &str = "Hub reads PDFs more reliably than LaTeX source.";
+pub const WHY_PDF: &str = "Prefer submitting PDFs over LaTeX files where possible.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Assessment {
     Settled(Option<Chosen>),
-    Proposed {
-        matching: BuiltPdf,
-        newer: Option<String>,
-    },
-    Stale {
-        chosen: Chosen,
-        newer: String,
-    },
+    Proposed(Proposal),
+    Stale { chosen: Chosen, newer: String },
 }
 
 pub fn assess(
@@ -39,11 +33,8 @@ pub fn assess(
     let listing = paper::list_uncapped(root)?;
     let survey = Survey::of(root, &listing)?;
     let Some(chosen) = chosen else {
-        return Ok(match paper::built_pdf(root, &listing, &survey) {
-            Some(matching) => Assessment::Proposed {
-                newer: paper::newer_tex(root, &listing, &matching.pdf)?,
-                matching,
-            },
+        return Ok(match paper::proposal(root, &listing, &survey) {
+            Some(proposal) => Assessment::Proposed(proposal),
             None => Assessment::Settled(None),
         });
     };
@@ -77,12 +68,11 @@ pub fn decide(
     }
     match assessment {
         Assessment::Settled(chosen) => Ok(chosen),
-        Assessment::Proposed { matching, .. } if !interactive => Err(CliError::PaperChoiceNeeded {
-            pdf: matching.pdf,
-            tex: matching.tex,
-        }),
-        Assessment::Proposed { matching, newer } => {
-            let choice = ask_which(ui, &matching)?;
+        Assessment::Proposed(Proposal { pdfs, tex }) if !interactive => {
+            Err(CliError::PaperChoiceNeeded { pdfs, tex })
+        }
+        Assessment::Proposed(proposal) => {
+            let choice = ask_which(ui, root, &proposal)?;
             valency_toml::set_paper(toml, &choice).map_err(|source| CliError::TomlWrite {
                 path: toml.to_owned(),
                 source,
@@ -91,30 +81,86 @@ pub fn decide(
                 choice,
                 by: By::ValencyToml,
             };
-            match (&chosen.choice, newer) {
-                (Choice::Pdf(_), Some(newer)) => when_stale(ui, interactive, chosen, &newer, stale),
-                _ => Ok(Some(chosen)),
+            let newer = match &chosen.choice {
+                Choice::Pdf(pdf) => newer_than_source(root, pdf)?,
+                Choice::Tex(_) => None,
+            };
+            match newer {
+                Some(newer) => when_stale(ui, interactive, chosen, &newer, stale),
+                None => Ok(Some(chosen)),
             }
         }
         Assessment::Stale { chosen, newer } => when_stale(ui, interactive, chosen, &newer, stale),
     }
 }
 
-pub fn ask_which(ui: &impl Ui, matching: &BuiltPdf) -> Result<Choice, CliError> {
-    let BuiltPdf { pdf, tex } = matching;
-    let help = format!(
-        "{pdf} is the PDF built from {tex}. {WHY_PDF} valency.toml saves the choice as pdf or tex."
-    );
-    let options = [
-        format!("{pdf}: the PDF built from {tex}"),
-        format!("{tex}: LaTeX, sending the folder"),
-    ];
+pub fn newer_than_source(root: &Path, pdf: &str) -> Result<Option<String>, CliError> {
+    Ok(paper::newer_tex(root, &paper::list_uncapped(root)?, pdf)?)
+}
+
+pub fn ask_which(ui: &impl Ui, root: &Path, proposal: &Proposal) -> Result<Choice, CliError> {
+    let help = format!("{WHY_PDF} valency.toml saves the choice as pdf or tex.");
+    let mut choices: Vec<Choice> = proposal.pdfs.iter().cloned().map(Choice::Pdf).collect();
+    choices.extend(proposal.tex.clone().map(Choice::Tex));
+    let mut options: Vec<String> = choices.iter().map(option).collect();
+    options.push(ANOTHER_FILE.to_owned());
     let picked = ui.select("Which file is the paper?", &help, &options, 0)?;
-    Ok(if picked == 0 {
-        Choice::Pdf(pdf.clone())
-    } else {
-        Choice::Tex(tex.clone())
-    })
+    if picked == choices.len() {
+        return ask_another(ui, root);
+    }
+    Ok(choices.swap_remove(picked))
+}
+
+pub const ANOTHER_FILE: &str = "Another file…";
+
+/// A path the researcher types, checked as `--pdf` or `--tex` would check it, until one passes.
+pub fn ask_another(ui: &impl Ui, root: &Path) -> Result<Choice, CliError> {
+    loop {
+        let typed = ui.text(
+            "Path to the paper, from the folder",
+            "A PDF, sent alone, or a LaTeX main file (.tex), which sends the folder.",
+            "",
+            |typed| {
+                if typed.trim().is_empty() {
+                    Err("Type a path, or press Esc to stop.".to_owned())
+                } else {
+                    Ok(())
+                }
+            },
+        )?;
+        let typed = typed.trim().to_owned();
+        let lower = typed.to_ascii_lowercase();
+        let choice = if lower.ends_with(".pdf") {
+            Choice::Pdf(typed)
+        } else if lower.ends_with(".tex") {
+            Choice::Tex(typed)
+        } else {
+            ui.say(&format!(
+                "{typed}: give a .pdf or a .tex file, by its path in the folder."
+            ));
+            continue;
+        };
+        match paper::check_typed(root, choice)? {
+            Ok(choice) => return Ok(choice),
+            Err(err) => ui.say(&err.to_string()),
+        }
+    }
+}
+
+pub fn option(choice: &Choice) -> String {
+    match choice {
+        Choice::Tex(tex) => format!("{tex}: LaTeX, sending the folder"),
+        Choice::Pdf(pdf) => format!("{pdf}: this PDF alone"),
+    }
+}
+
+/// `a.pdf`, `a.pdf or b.pdf`, `a.pdf, b.pdf or c.pdf`.
+pub fn either(pdfs: &[String]) -> String {
+    match pdfs {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+    }
 }
 
 pub fn setting_named(setting: StalePdf, from: StaleFrom) -> String {
@@ -165,14 +211,21 @@ fn when_stale(
             let options = [
                 format!("Send {pdf} anyway"),
                 "Send the LaTeX source, the folder, instead".to_owned(),
+                "Stop to rebuild the PDF".to_owned(),
             ];
             let picked = ui.select(
                 &format!("{pdf} is older than {newer}. Which should submit send?"),
-                "The PDF may not match the source. To send it up to date, stop here (Esc), \
-                 rebuild it, and run submit again.",
+                "The PDF may not match the LaTeX source.",
                 &options,
-                1,
+                0,
             )?;
+            if picked == 2 {
+                ui.say(&format!(
+                    "Stopped before anything was sent. Rebuild {pdf}, then run valency submit \
+                     again."
+                ));
+                return Err(CliError::Prompt(crate::ui::PromptError::Cancelled));
+            }
             return Ok((picked == 0).then_some(chosen));
         }
         StalePdf::Ask | StalePdf::Stop => {
@@ -196,13 +249,24 @@ fn when_stale(
     }
 }
 
-pub fn proposal_message(matching: &BuiltPdf) -> String {
-    let BuiltPdf { pdf, tex } = matching;
+pub fn proposal_message(proposal: &Proposal) -> String {
+    let Proposal { pdfs, tex } = proposal;
+    let pdf = either(pdfs);
+    let Some(tex) = tex else {
+        return format!(
+            "{pdf} could each be the paper, and with no .tex files Hub reads only a lone PDF. \
+             With no pdf in valency.toml, submit at a terminal would ask which, and save the \
+             answer; without one (--yes, --json, CI) it would stop before sending anything \
+             (paper_choice_needed). To choose now, set pdf in valency.toml, or pass --pdf {}.",
+            pdfs[0]
+        );
+    };
     format!(
-        "{pdf} is the PDF built from {tex}. {WHY_PDF} With no pdf or tex in valency.toml, \
-         submit at a terminal would ask which file is the paper, with {pdf} first, and save the \
-         answer; without one (--yes, --json, CI) it would stop before sending anything \
-         (paper_choice_needed). To choose now, set pdf or tex in valency.toml, or pass --pdf \
-         {pdf} or --tex {tex}."
+        "{pdf} could be the paper in place of the LaTeX main file {tex}. {WHY_PDF} With no pdf or \
+         tex in valency.toml, submit at a terminal would ask which file is the paper, PDF first, \
+         and save the answer; without one (--yes, --json, CI) it would stop before sending \
+         anything (paper_choice_needed). To choose now, set pdf or tex in valency.toml, or pass \
+         --pdf {} or --tex {tex}.",
+        pdfs[0]
     )
 }

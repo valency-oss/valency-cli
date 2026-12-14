@@ -376,7 +376,7 @@ async fn an_ignored_built_pdf_is_a_recommended_candidate() {
     let out = run.questions(&server, Some("tok_good"), false);
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(
-        stderr.contains("  pdf build/main.pdf (recommended: the PDF built from main.tex)"),
+        stderr.contains("  pdf build/main.pdf (recommended)"),
         "{stderr}"
     );
 }

@@ -198,17 +198,10 @@ fn the_candidates_are_the_main_files_then_the_pdfs_that_compete_with_them() {
 }
 
 #[test]
-fn a_built_pdf_beside_its_source_is_a_warning_with_the_ways_out() {
+fn a_built_pdf_beside_a_chosen_main_file_is_a_warning_with_the_ways_out() {
     let dir = folder(&[("src/main.tex", ROOT), ("main.pdf", "%PDF")]);
     let survey = survey(&dir);
-    assert_eq!(
-        survey.warnings(None),
-        [
-            "main.pdf goes to Hub as a file beside src/main.tex, which Hub reads as the paper. \
-             To confirm the LaTeX is the paper, pass --tex src/main.tex. To leave main.pdf out, \
-             add it to .hubignore; to send only the PDF, pass --pdf main.pdf."
-        ]
-    );
+    assert!(survey.warnings(None).is_empty(), "submit offers it instead");
     let tex = Chosen {
         choice: Choice::Tex("src/main.tex".into()),
         by: By::Flag,
@@ -471,105 +464,216 @@ fn a_pdf_its_own_pattern_ignores_is_sent_and_not_listed_as_skipped() {
     );
 }
 
-fn matched(files: &[(&str, &str)]) -> Option<(String, String)> {
+fn proposed(files: &[(&str, &str)]) -> Option<(Vec<String>, String)> {
     let dir = folder(files);
     let listing = list_uncapped(dir.path()).unwrap();
     let survey = Survey::of(dir.path(), &listing).unwrap();
-    built_pdf(dir.path(), &listing, &survey).map(|m| (m.pdf, m.tex))
+    proposal(dir.path(), &listing, &survey).map(|p| (p.pdfs, p.tex.unwrap()))
 }
 
-fn pair(pdf: &str, tex: &str) -> Option<(String, String)> {
-    Some((pdf.to_owned(), tex.to_owned()))
+fn offered(pdfs: &[&str], tex: &str) -> Option<(Vec<String>, String)> {
+    Some((pdfs.iter().map(|p| p.to_string()).collect(), tex.to_owned()))
 }
 
 #[test]
-fn the_matching_pdf_is_the_main_files_name_beside_it_or_in_build_or_out() {
+fn the_same_named_pdf_is_found_beside_the_main_file_or_in_build_or_out() {
     assert_eq!(
-        matched(&[("main.tex", ROOT), ("main.pdf", "%PDF")]),
-        pair("main.pdf", "main.tex")
+        proposed(&[("main.tex", ROOT), ("main.pdf", "%PDF")]),
+        offered(&["main.pdf"], "main.tex")
     );
     assert_eq!(
-        matched(&[("paper/main.tex", ROOT), ("paper/main.pdf", "%PDF")]),
-        pair("paper/main.pdf", "paper/main.tex")
+        proposed(&[("paper/main.tex", ROOT), ("paper/main.pdf", "%PDF")]),
+        offered(&["paper/main.pdf"], "paper/main.tex")
     );
     for pdf in ["build/main.pdf", "out/main.pdf"] {
         assert_eq!(
-            matched(&[("main.tex", ROOT), (pdf, "%PDF")]),
-            pair(pdf, "main.tex")
+            proposed(&[("main.tex", ROOT), (pdf, "%PDF")]),
+            offered(&[pdf], "main.tex")
         );
     }
     for pdf in ["src/build/main.pdf", "src/out/main.pdf", "build/main.pdf"] {
         assert_eq!(
-            matched(&[("src/main.tex", ROOT), (pdf, "%PDF")]),
-            pair(pdf, "src/main.tex")
+            proposed(&[("src/main.tex", ROOT), (pdf, "%PDF")]),
+            offered(&[pdf], "src/main.tex")
         );
     }
     assert_eq!(
-        matched(&[
-            ("main.tex", ROOT),
-            ("build/main.pdf", "%PDF"),
-            ("main.pdf", "%PDF"),
+        proposed(&[
+            ("src/main.tex", ROOT),
+            ("src/build/main.pdf", "%PDF"),
+            ("src/main.pdf", "%PDF"),
         ]),
-        pair("main.pdf", "main.tex"),
-        "the PDF beside the main file comes first"
+        offered(&["src/main.pdf"], "src/main.tex"),
+        "only the first same-named PDF"
     );
 }
 
 #[test]
-fn an_ignored_build_pdf_still_matches() {
+fn every_top_level_pdf_is_offered_after_the_same_named_one() {
     assert_eq!(
-        matched(&[
+        proposed(&[
+            ("main.tex", ROOT),
+            ("slides.pdf", "%PDF"),
+            ("build/main.pdf", "%PDF"),
+            ("appendix.pdf", "%PDF"),
+        ]),
+        offered(
+            &["build/main.pdf", "appendix.pdf", "slides.pdf"],
+            "main.tex"
+        )
+    );
+    assert_eq!(
+        proposed(&[("src/main.tex", ROOT), ("paper.pdf", "%PDF")]),
+        offered(&["paper.pdf"], "src/main.tex")
+    );
+}
+
+#[test]
+fn a_preprint_with_its_source_under_build_offers_the_top_level_pdf() {
+    let preprint = [
+        ("paper.pdf", "%PDF"),
+        (
+            "build/main.tex",
+            "\\documentclass{article}\n\\graphicspath{{figures/}}\n\\begin{document}\n\
+             \\includegraphics[width=\\linewidth]{plot}\n\\end{document}\n",
+        ),
+        ("build/figures/plot.pdf", "%PDF"),
+        ("build/refs.bib", "@article{x}"),
+    ];
+    assert_eq!(
+        proposed(&preprint),
+        offered(&["paper.pdf"], "build/main.tex")
+    );
+}
+
+#[test]
+fn a_top_level_pdf_the_latex_includes_is_never_offered() {
+    let including = |body: &str| {
+        format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n")
+    };
+    for body in [
+        "\\includegraphics{diagram.pdf}",
+        "\\includegraphics[scale=0.5]{diagram}",
+        "\\includegraphics*{./diagram}",
+        "\\includepdf[pages=-]{diagram}",
+    ] {
+        assert_eq!(
+            proposed(&[
+                ("main.tex", &including(body)),
+                ("diagram.pdf", "%PDF"),
+                ("main.pdf", "%PDF"),
+            ]),
+            offered(&["main.pdf"], "main.tex"),
+            "{body}"
+        );
+    }
+    assert_eq!(
+        proposed(&[
+            ("main.tex", &including("\\input{sections/figs}")),
+            ("sections/figs.tex", "\\includegraphics{diagram}"),
+            ("diagram.pdf", "%PDF"),
+        ]),
+        None,
+        "an included figure in any .tex file"
+    );
+    assert_eq!(
+        proposed(&[
+            (
+                "build/main.tex",
+                &including("\\graphicspath{{../}}\\includegraphics{diagram}")
+            ),
+            ("diagram.pdf", "%PDF"),
+        ]),
+        None,
+        "through graphicspath"
+    );
+    assert_eq!(
+        proposed(&[
+            (
+                "build/main.tex",
+                &including("\\includegraphics{../diagram}")
+            ),
+            ("diagram.pdf", "%PDF"),
+        ]),
+        None,
+        "relative to the main file's folder"
+    );
+    assert_eq!(
+        proposed(&[
+            ("main.tex", &including("% \\includegraphics{diagram}")),
+            ("diagram.pdf", "%PDF"),
+        ]),
+        offered(&["diagram.pdf"], "main.tex"),
+        "a commented-out include doesn't count"
+    );
+}
+
+#[test]
+fn an_ignored_pdf_is_still_offered() {
+    assert_eq!(
+        proposed(&[
             ("main.tex", ROOT),
             ("build/main.pdf", "%PDF"),
             (".gitignore", "build/\n"),
         ]),
-        pair("build/main.pdf", "main.tex")
+        offered(&["build/main.pdf"], "main.tex")
     );
     assert_eq!(
-        matched(&[
+        proposed(&[
             ("main.tex", ROOT),
-            ("main.pdf", "%PDF"),
+            ("paper.pdf", "%PDF"),
             (".hubignore", "*.pdf\n"),
         ]),
-        pair("main.pdf", "main.tex")
+        offered(&["paper.pdf"], "main.tex")
     );
 }
 
 #[test]
-fn other_pdfs_never_match() {
+fn other_pdfs_are_never_offered() {
     assert_eq!(
-        matched(&[("main.tex", ROOT), ("figs/main.pdf", "%PDF")]),
-        None
-    );
-    assert_eq!(matched(&[("main.tex", ROOT), ("paper.pdf", "%PDF")]), None);
-    assert_eq!(
-        matched(&[("src/main.tex", ROOT), ("main.pdf", "%PDF")]),
+        proposed(&[("main.tex", ROOT), ("figs/paper.pdf", "%PDF")]),
         None
     );
     assert_eq!(
-        matched(&[("main.tex", "\\section{x}"), ("main.pdf", "%PDF")]),
+        proposed(&[("main.tex", "\\section{x}"), ("main.pdf", "%PDF")]),
+        None,
+        "no LaTeX main file"
+    );
+    assert_eq!(
+        proposed(&[("main.tex", ROOT), (".build/main.pdf", "%PDF")]),
         None
     );
     assert_eq!(
-        matched(&[("main.tex", ROOT), (".build/main.pdf", "%PDF")]),
+        proposed(&[("main.tex", ROOT), (".draft.pdf", "%PDF")]),
         None
     );
     assert_eq!(
-        matched(&[("main.tex", ROOT), ("build/main.pdf/x", "%PDF")]),
+        proposed(&[("main.tex", ROOT), ("build/main.pdf/x", "%PDF")]),
         None
     );
-}
-
-#[test]
-fn the_matching_pdf_is_for_the_main_file_hub_would_read() {
     assert_eq!(
-        matched(&[
+        proposed(&[
             ("main.tex", ROOT),
             ("v2/draft.tex", ROOT),
             ("v2/draft.pdf", "%PDF"),
         ]),
-        None
+        None,
+        "only for the main file Hub would read"
     );
+}
+
+#[test]
+fn only_a_single_offered_pdf_is_recommended() {
+    let one = Proposal {
+        pdfs: vec!["paper.pdf".into()],
+        tex: Some("main.tex".into()),
+    };
+    assert_eq!(one.recommended(), Some("paper.pdf"));
+    let two = Proposal {
+        pdfs: vec!["main.pdf".into(), "slides.pdf".into()],
+        tex: Some("main.tex".into()),
+    };
+    assert_eq!(two.recommended(), None);
 }
 
 fn aged(dir: &TempDir, path: &str, seconds_ago: u64) {

@@ -234,7 +234,7 @@ fn before_upload(root: &Path, dir: Option<&Path>) -> Result<Status, CliError> {
         Ok(Some(choice)) => choice.reading(),
         Ok(None) => {
             let survey = Survey::of(root, &listing)?;
-            if paper::needs_choice(&survey, paper::built_pdf(root, &listing, &survey).as_ref()) {
+            if paper::needs_choice(&survey, paper::proposal(root, &listing, &survey).as_ref()) {
                 return Ok(init(
                     "Multiple possible manuscripts in this folder.\n\nChoose the paper to submit:",
                 ));

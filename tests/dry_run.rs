@@ -28,12 +28,13 @@ const SUBMISSION: &str = "7c1e2f0a-5b0d-4c61-9a59-2f4d8f0e6b10";
 const LIMIT: &str = "Hub reads the paper only after the upload, so a dry run can't tell whether \
                      Hub will find a duplicate or fail to parse it.";
 
-const PROPOSED: &str = "build/main.pdf is the PDF built from main.tex. Hub reads PDFs more \
-                        reliably than LaTeX source. With no pdf or tex in valency.toml, submit at \
-                        a terminal would ask which file is the paper, with build/main.pdf first, \
-                        and save the answer; without one (--yes, --json, CI) it would stop before \
-                        sending anything (paper_choice_needed). To choose now, set pdf or tex in \
-                        valency.toml, or pass --pdf build/main.pdf or --tex main.tex.";
+const PROPOSED: &str = "build/main.pdf could be the paper in place of the LaTeX main file \
+                        main.tex. Prefer submitting PDFs over LaTeX files where possible. With no \
+                        pdf or tex in valency.toml, submit at a terminal would ask which file is \
+                        the paper, PDF first, and save the answer; without one (--yes, --json, \
+                        CI) it would stop before sending anything (paper_choice_needed). To \
+                        choose now, set pdf or tex in valency.toml, or pass --pdf build/main.pdf \
+                        or --tex main.tex.";
 
 const NO_REVIEW_CHOICE: &str = "No review or DOI choice is saved in valency.toml, so this run \
                                 leaves the upload's choices on Hub as they are. To choose for one \
@@ -439,14 +440,19 @@ async fn a_built_pdf_beside_its_main_file_is_proposed_in_place_of_a_warning() {
             "chosen_by": null,
             "applies": true,
             "warnings": [],
-            "proposed": { "pdf": "main.pdf", "tex": "main.tex", "message": proposed },
+            "proposed": {
+                "pdfs": ["main.pdf"],
+                "recommended": "main.pdf",
+                "tex": "main.tex",
+                "message": proposed,
+            },
             "stale": null,
             "message": format!("Hub will read this as LaTeX (main.tex).\n{proposed}"),
         })
     );
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(
-        stderr.contains("Hub will read this as LaTeX (main.tex).\nmain.pdf is the PDF built"),
+        stderr.contains("Hub will read this as LaTeX (main.tex).\nmain.pdf could be the paper"),
         "{stderr}"
     );
 }
@@ -873,13 +879,21 @@ async fn with_no_choice_it_says_submit_would_propose_the_built_pdf() {
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
     let proposed = &body["paper"]["proposed"];
     assert_eq!(
-        (&proposed["pdf"], &proposed["tex"]),
-        (&json!("build/main.pdf"), &json!("main.tex"))
+        (
+            &proposed["pdfs"],
+            &proposed["recommended"],
+            &proposed["tex"]
+        ),
+        (
+            &json!(["build/main.pdf"]),
+            &json!("build/main.pdf"),
+            &json!("main.tex")
+        )
     );
     let message = proposed["message"].as_str().unwrap();
     for part in [
-        "build/main.pdf is the PDF built from main.tex.",
-        "Hub reads PDFs more reliably than LaTeX source",
+        "build/main.pdf could be the paper in place of the LaTeX main file main.tex.",
+        "Prefer submitting PDFs over LaTeX files where possible.",
         "paper_choice_needed",
         "--pdf build/main.pdf",
     ] {
@@ -988,5 +1002,27 @@ async fn the_users_config_file_sets_stale_pdf_under_valency_toml() {
             &body["paper"]["stale"]["setting_from"]
         ),
         (&json!("stop"), &json!("valency_toml"))
+    );
+}
+
+#[tokio::test]
+async fn several_pdfs_are_offered_with_none_recommended() {
+    let dir = folder();
+    fs::write(dir.path().join("slides.pdf"), "%PDF").unwrap();
+    let server = hub(204, None).await;
+
+    let out = dry_run(&dir, &server, true);
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let proposed = &body["paper"]["proposed"];
+    assert_eq!(proposed["pdfs"], json!(["build/main.pdf", "slides.pdf"]));
+    assert_eq!(proposed["recommended"], Value::Null);
+    assert!(
+        proposed["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("build/main.pdf or slides.pdf could be the paper"),
+        "{proposed}"
     );
 }

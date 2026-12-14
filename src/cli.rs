@@ -1132,8 +1132,8 @@ pub enum CliError {
         tex: String,
     },
     PaperChoiceNeeded {
-        pdf: String,
-        tex: String,
+        pdfs: Vec<String>,
+        tex: Option<String>,
     },
     PdfStale {
         pdf: String,
@@ -1240,7 +1240,7 @@ impl CliError {
             CliError::Pack(PackError::ChangedWhilePacked { .. }) => next::FILE_CHANGED,
             CliError::Update(err) => err.next(),
             CliError::Paper(err) => match err.by {
-                crate::paper::By::Flag => next::PAPER_FLAG,
+                crate::paper::By::Flag | crate::paper::By::Prompt => next::PAPER_FLAG,
                 crate::paper::By::ValencyToml => next::PAPER_TOML,
                 crate::paper::By::Answers => next::PAPER_ANSWERS,
             },
@@ -1307,11 +1307,16 @@ impl CliError {
         error.insert("code".into(), self.code().into());
         error.insert("message".into(), message.into());
         match self {
-            CliError::PaperChoiceNeeded { pdf, tex } => {
-                error.insert(
-                    "candidates".into(),
-                    serde_json::json!([{ "pdf": pdf, "recommended": true }, { "tex": tex }]),
-                );
+            CliError::PaperChoiceNeeded { pdfs, tex } => {
+                let mut candidates: Vec<serde_json::Value> = pdfs
+                    .iter()
+                    .map(|pdf| match pdfs.len() {
+                        1 => serde_json::json!({ "pdf": pdf, "recommended": true }),
+                        _ => serde_json::json!({ "pdf": pdf }),
+                    })
+                    .collect();
+                candidates.extend(tex.iter().map(|tex| serde_json::json!({ "tex": tex })));
+                error.insert("candidates".into(), candidates.into());
             }
             CliError::PdfStale { pdf, newer } => {
                 error.insert("pdf".into(), pdf.as_str().into());
@@ -1476,12 +1481,23 @@ impl fmt::Display for CliError {
                 "This Hub can't take {tex} as the LaTeX main file (main_file_unsupported), so \
                  nothing was sent. It would pick the main file itself."
             ),
-            CliError::PaperChoiceNeeded { pdf, tex } => write!(
-                f,
-                "This folder has a LaTeX main file, {tex}, and the PDF built from it, {pdf}, and \
-                 valency.toml doesn't say which is the paper, so nothing was sent \
-                 (paper_choice_needed). Hub reads PDFs more reliably than LaTeX source."
-            ),
+            CliError::PaperChoiceNeeded { pdfs, tex } => {
+                let pdfs = commands::submit::paper_choice::either(pdfs);
+                match tex {
+                    Some(tex) => write!(
+                        f,
+                        "This folder has a LaTeX main file, {tex}, and {pdfs} could be the paper \
+                         too. valency.toml doesn't say which is the paper, so nothing was sent \
+                         (paper_choice_needed). {}",
+                        commands::submit::paper_choice::WHY_PDF,
+                    ),
+                    None => write!(
+                        f,
+                        "{pdfs} could each be the paper, and valency.toml doesn't say which, so \
+                         nothing was sent (paper_choice_needed)."
+                    ),
+                }
+            }
             CliError::PdfStale { pdf, newer } => write!(
                 f,
                 "{pdf} is older than {newer}, so it may not match the LaTeX source, and nothing \
@@ -2216,8 +2232,8 @@ mod tests {
                 source: io(),
             },
             CliError::PaperChoiceNeeded {
-                pdf: "main.pdf".into(),
-                tex: "main.tex".into(),
+                pdfs: vec!["main.pdf".into()],
+                tex: Some("main.tex".into()),
             },
             CliError::PdfStale {
                 pdf: "main.pdf".into(),

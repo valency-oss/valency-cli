@@ -9,11 +9,11 @@ use crate::answers::{Answers, HubPointer};
 use crate::archive::{self, Limits};
 use crate::authors_book::AuthorsBook;
 use crate::cli::CliError;
-use crate::commands::submit::paper_choice::WHY_PDF;
+use crate::commands::submit::paper_choice::{self, WHY_PDF};
 use crate::commands::{authors, dir_arg, shell_arg, skill};
 use crate::hub::{HubApi, WhoAmI, WorkId};
 use crate::output::outln;
-use crate::paper::{self, BuiltPdf, Choice, Reading, Survey};
+use crate::paper::{self, Choice, Proposal, Reading, Survey};
 use crate::prompts;
 use crate::ui::Ui;
 use crate::valency_toml;
@@ -228,14 +228,14 @@ pub async fn init(
             let entries = book.as_ref().map_or(&[][..], AuthorsBook::entries);
             let listing = paper::list_uncapped(root)?;
             let survey = Survey::of(root, &listing)?;
-            let matching = paper::built_pdf(root, &listing, &survey);
+            let matching = paper::proposal(root, &listing, &survey);
             let saved = if path.exists() {
                 let (pdf, tex) = valency_toml::read_paper(&path)?;
                 paper::saved_choice(root, &listing, pdf.as_deref(), tex.as_deref())
             } else {
                 Ok(None)
             };
-            let chosen = ask_paper(ui, &survey, matching.as_ref(), saved)?;
+            let chosen = ask_paper(ui, root, &survey, matching.as_ref(), saved)?;
             let reading = chosen
                 .as_ref()
                 .map_or_else(|| survey.reading(), Choice::reading);
@@ -255,7 +255,7 @@ pub async fn init(
                 _ => ui.say(&reading.line()),
             }
             ui.activity("Preparing the author list...");
-            let draft_from = BuiltPdf::draft_source(matching.as_ref(), chosen.as_ref());
+            let draft_from = Proposal::draft_source(matching.as_ref(), chosen.as_ref());
             let draft = authors::draft(hub, root, &me.user, entries, draft_from.as_ref()).await?;
             let saved_choice = path
                 .exists()
@@ -377,23 +377,18 @@ fn show_next_steps(
 
 fn ask_paper(
     ui: &impl Ui,
+    root: &Path,
     survey: &Survey,
-    matching: Option<&BuiltPdf>,
+    matching: Option<&Proposal>,
     saved: Result<Option<Choice>, paper::PaperError>,
 ) -> Result<Option<Choice>, CliError> {
     let mut candidates = paper::candidates(survey, matching);
     let (preferred, help) = match saved {
-        Ok(None) if matching.is_some() => {
-            let BuiltPdf { pdf, tex } = matching.expect("checked");
-            (
-                Reading::Pdf(pdf.clone()),
-                format!(
-                    "{pdf} is the PDF built from {tex}. {WHY_PDF} valency.toml records the choice \
-                     as pdf or tex."
-                ),
-            )
-        }
-        Ok(None) if !survey.ambiguous() => return Ok(None),
+        Ok(None) if !paper::needs_choice(survey, matching) => return Ok(None),
+        Ok(None) if let Some(proposal) = matching => (
+            Reading::Pdf(proposal.pdfs[0].clone()),
+            format!("{WHY_PDF} valency.toml records the choice as pdf or tex."),
+        ),
         Ok(None) => (
             survey.reading(),
             "This folder could be read more than one way. valency.toml records the choice as pdf or tex.".to_owned(),
@@ -427,18 +422,13 @@ fn ask_paper(
         .iter()
         .position(|c| c.reading() == preferred)
         .unwrap_or(0);
-    let options: Vec<String> = candidates
-        .iter()
-        .map(|choice| match (choice, matching) {
-            (Choice::Pdf(pdf), Some(matching)) if *pdf == matching.pdf => {
-                format!("{pdf}: the PDF built from {}", matching.tex)
-            }
-            (Choice::Tex(tex), _) => format!("{tex}: LaTeX, sending the folder"),
-            (Choice::Pdf(pdf), _) => format!("{pdf}: this PDF alone"),
-        })
-        .collect();
+    let mut options: Vec<String> = candidates.iter().map(paper_choice::option).collect();
+    options.push(paper_choice::ANOTHER_FILE.to_owned());
     let picked = ui.select("Which file is the paper?", &help, &options, cursor)?;
-    Ok(Some(candidates[picked].clone()))
+    match candidates.get(picked) {
+        Some(choice) => Ok(Some(choice.clone())),
+        None => paper_choice::ask_another(ui, root).map(Some),
+    }
 }
 
 /// The archive's own file list decides, so `.hubignore`, `.gitignore` and hidden names count.
@@ -1851,13 +1841,10 @@ mod tests {
             .position(|l| l == "? Which file is the paper?")
             .expect("asked");
         assert!(
-            lines[asked + 1].contains("Hub reads PDFs more reliably than LaTeX source"),
+            lines[asked + 1].contains("Prefer submitting PDFs over LaTeX files where possible."),
             "{lines:?}"
         );
-        assert_eq!(
-            lines[asked + 2],
-            "> build/main.pdf: the PDF built from main.tex"
-        );
+        assert_eq!(lines[asked + 2], "> build/main.pdf: this PDF alone");
         let text = lines.join("\n");
         assert!(text.contains("Found 1 author in main.tex."), "{text}");
         assert!(!text.contains(prompts::PDF_AUTHORS), "{text}");
@@ -1910,5 +1897,26 @@ mod tests {
             valency_toml::read(&folder.toml()).unwrap().stale_pdf,
             Some(crate::answers::StalePdf::Latex)
         );
+    }
+
+    #[tokio::test]
+    async fn another_file_at_the_paper_question_takes_a_typed_path() {
+        let mut folder = Folder::new();
+        fs::write(folder.root().join("main.tex"), ROOT_TEX).unwrap();
+        fs::write(folder.root().join("main.pdf"), "%PDF").unwrap();
+        fs::create_dir(folder.root().join("final")).unwrap();
+        fs::write(folder.root().join("final/camera-ready.pdf"), "%PDF").unwrap();
+        let hub = terminal_hub().check_replies([Ok(())]);
+        let mut replies = vec![
+            ("Which file is the paper?", Pick("Another file")),
+            ("Path to the paper", Type("final/camera-ready.pdf")),
+        ];
+        replies.extend(interview_replies());
+        let ui = Script::new(replies);
+
+        folder.init(&hub, &ui, None, false, "").await.unwrap();
+
+        let written = valency_toml::read(&folder.toml()).unwrap();
+        assert_eq!(written.pdf.as_deref(), Some("final/camera-ready.pdf"));
     }
 }

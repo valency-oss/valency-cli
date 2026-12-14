@@ -1192,7 +1192,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
         if let Some(Chosen { choice, by }) = &self.paper {
             let named = match by {
                 By::Flag => format!("--{} {}", choice.key(), choice.path()),
-                By::ValencyToml | By::Answers => {
+                By::ValencyToml | By::Answers | By::Prompt => {
                     format!("{} = \"{}\" in valency.toml", choice.key(), choice.path())
                 }
             };
