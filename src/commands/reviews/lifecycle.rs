@@ -134,8 +134,7 @@ impl ReviewState {
         }
     }
 
-    /// What to do next, whether the same command can succeed later, and who acts.
-    pub fn next(self) -> (Option<&'static str>, bool, Who) {
+    pub fn next(self, show: bool) -> (Option<&'static str>, bool, Who) {
         match self {
             ReviewState::NotRequested => (
                 Some("Ask for a review during submission, or check the review options on Hub."),
@@ -156,8 +155,9 @@ impl ReviewState {
             | ReviewState::Sent
             | ReviewState::Running
             | ReviewState::Delivering => (Some(KEEP_CHECKING), true, Who::Agent),
+            ReviewState::Ready if show => (None, false, Who::Agent),
             ReviewState::Ready => (
-                Some("Read the findings on Hub, at review_url."),
+                Some("Run valency reviews show for this target to read the findings."),
                 false,
                 Who::Agent,
             ),
