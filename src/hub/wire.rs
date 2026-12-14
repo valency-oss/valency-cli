@@ -609,11 +609,6 @@ This is the *only* sanctioned grouping of FailureCode. A client that
 needs a coarser outcome than the code enum reads this; it
 does not switch on codes, and it does not define a parallel class.
 
-Full disposition-mapping rationale lives in the valency-hub repo at
-docs/specs/2026-07-20-single-shot-submission-and-arxiv-staging-ingestion-design.md
-§ 2.3 (this package is cloned into other repos, so the spec is named
-by repo + path rather than assumed local).
-
 The axis is *what makes the submission succeed next time*, not whose
 fault the failure was — the two don't always coincide, and conflating
 them produces copy that misattributes blame.
