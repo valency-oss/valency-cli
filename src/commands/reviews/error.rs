@@ -126,7 +126,9 @@ pub const ONE_RESPONSE: &str = "once --status, --body, --body-file or --response
                                 the rest of the response comes from flags too";
 pub const WITH_YES: &str = "with --yes nothing is asked, so every input is a flag";
 pub const WITH_JSON: &str = "with --json nothing is asked, so every input is a flag";
-pub const FLAGS_ONLY: &str = "this command takes every input as a flag";
+pub const STDIN_BODY: &str = "with the reply read from stdin nothing is asked, so every input is \
+                              a flag";
+pub const NO_REVISION: &str = "Hub sent no revision for this response";
 
 const TARGET: Next = agent(
     "Run it in the paper's folder, whose valency.toml has a [hub] table once valency submit has \
