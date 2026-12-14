@@ -1,41 +1,32 @@
-//! Which file `submit` sends when the folder holds a LaTeX main file and the PDF built from it:
-//! the researcher confirms the PDF, and a PDF older than its source is sent only as `stale_pdf`
-//! says.
-
 use std::path::Path;
 
 use crate::answers::{Answers, StalePdf};
 use crate::cli::CliError;
-use crate::paper::{self, By, Choice, Chosen, Matching, StaleFrom, Survey};
+use crate::paper::{self, BuiltPdf, By, Choice, Chosen, StaleFrom, Survey};
 use crate::ui::Ui;
 use crate::valency_toml;
 
 pub const WHY_PDF: &str = "Hub reads PDFs more reliably than LaTeX source.";
 
-/// What the folder and the choices made so far mean for the file `submit` sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Assessment {
-    /// Send this, or the folder for Hub to find the paper in: `--pdf` or `--tex`, a saved `tex`,
-    /// a saved PDF that is current, or a folder with no PDF built from its main file.
     Settled(Option<Chosen>),
-    /// No choice, and the PDF built from the main file is there: the researcher chooses.
-    /// `newer`: the PDF is older than this `.tex` file.
     Proposed {
-        matching: Matching,
+        matching: BuiltPdf,
         newer: Option<String>,
     },
-    /// The PDF valency.toml chose is older than `newer`, a `.tex` file in the folder.
-    Stale { chosen: Chosen, newer: String },
+    Stale {
+        chosen: Chosen,
+        newer: String,
+    },
 }
 
-/// Reads the folder; asks nothing and writes nothing.
 pub fn assess(
     root: &Path,
     flag: Option<Choice>,
     answers: &Answers,
 ) -> Result<Assessment, CliError> {
     let chosen = match paper::chosen(flag, answers).map_err(CliError::Paper)? {
-        // `--pdf` confirms the PDF for this run.
         Some(chosen) if chosen.by == By::Flag => return Ok(Assessment::Settled(Some(chosen))),
         Some(
             chosen @ Chosen {
@@ -48,7 +39,7 @@ pub fn assess(
     let listing = paper::list_uncapped(root)?;
     let survey = Survey::of(root, &listing)?;
     let Some(chosen) = chosen else {
-        return Ok(match paper::matching(root, &listing, &survey) {
+        return Ok(match paper::built_pdf(root, &listing, &survey) {
             Some(matching) => Assessment::Proposed {
                 newer: paper::newer_tex(root, &listing, &matching.pdf)?,
                 matching,
@@ -60,8 +51,7 @@ pub fn assess(
         choice: paper::check(root, &listing, &chosen).map_err(CliError::Paper)?,
         by: chosen.by,
     };
-    // With no LaTeX main file there is no source to send instead.
-    if survey.roots.is_empty() {
+    if !survey.has_main_file() {
         return Ok(Assessment::Settled(Some(chosen)));
     }
     Ok(
@@ -72,8 +62,6 @@ pub fn assess(
     )
 }
 
-/// The file to send, once the researcher has confirmed it where the folder needs that. `None`
-/// sends the folder for Hub to find the paper in, as with no choice at all.
 pub fn decide(
     root: &Path,
     toml: &Path,
@@ -112,9 +100,8 @@ pub fn decide(
     }
 }
 
-/// The prompt `init` and `submit` share: the PDF first and selected.
-pub fn ask_which(ui: &impl Ui, matching: &Matching) -> Result<Choice, CliError> {
-    let Matching { pdf, tex } = matching;
+pub fn ask_which(ui: &impl Ui, matching: &BuiltPdf) -> Result<Choice, CliError> {
+    let BuiltPdf { pdf, tex } = matching;
     let help = format!(
         "{pdf} is the PDF built from {tex}. {WHY_PDF} valency.toml saves the choice as pdf or tex."
     );
@@ -130,7 +117,6 @@ pub fn ask_which(ui: &impl Ui, matching: &Matching) -> Result<Choice, CliError> 
     })
 }
 
-/// How the setting was given, for the line that says what it did.
 pub fn setting_named(setting: StalePdf, from: StaleFrom) -> String {
     let key = setting.key();
     match from {
@@ -141,7 +127,6 @@ pub fn setting_named(setting: StalePdf, from: StaleFrom) -> String {
     }
 }
 
-/// What a dry run says `submit` would do with a stale PDF.
 pub fn stale_message(pdf: &str, newer: &str, (setting, from): (StalePdf, StaleFrom)) -> String {
     let named = setting_named(setting, from);
     match setting {
@@ -211,9 +196,8 @@ fn when_stale(
     }
 }
 
-/// What a dry run says `submit` would do with a proposed PDF.
-pub fn proposal_message(matching: &Matching) -> String {
-    let Matching { pdf, tex } = matching;
+pub fn proposal_message(matching: &BuiltPdf) -> String {
+    let BuiltPdf { pdf, tex } = matching;
     format!(
         "{pdf} is the PDF built from {tex}. {WHY_PDF} With no pdf or tex in valency.toml, \
          submit at a terminal would ask which file is the paper, with {pdf} first, and save the \

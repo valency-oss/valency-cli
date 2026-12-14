@@ -138,7 +138,6 @@ impl ReviewChoice {
     }
 }
 
-/// What `submit` does when the PDF it would send is older than a `.tex` file in the folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]
 #[value(rename_all = "snake_case")]

@@ -12,8 +12,6 @@ pub fn file(name: &str) -> io::Result<PathBuf> {
 
 pub const CONFIG_FILE: &str = "config.toml";
 
-/// `stale_pdf` in the user's `config.toml`, beside `authors.json`. No file, or no home folder
-/// to find it in, sets nothing.
 pub fn stale_pdf() -> Result<Option<StalePdf>, FileError> {
     match file(CONFIG_FILE) {
         Ok(path) => stale_pdf_at(&path),

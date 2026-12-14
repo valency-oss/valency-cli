@@ -3683,7 +3683,6 @@ mod prefer_pdf {
     use super::*;
     use crate::answers::StalePdf;
 
-    /// The fixture paper, with the PDF built from main.tex beside it.
     fn built(toml_extra: &str) -> TempDir {
         let dir = folder("");
         fs::write(dir.path().join("main.pdf"), "%PDF-1.7 built").unwrap();
@@ -3707,7 +3706,6 @@ mod prefer_pdf {
             .unwrap();
     }
 
-    /// main.pdf an hour older than main.tex.
     fn stale(toml_extra: &str) -> TempDir {
         let dir = built(toml_extra);
         age(&dir, "main.pdf", 3600);

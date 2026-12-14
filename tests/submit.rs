@@ -45,16 +45,15 @@ fn folder(hub: &str) -> TempDir {
     dir
 }
 
-/// No config.toml from the machine running the tests: it would change what submit does.
-fn no_home() -> std::path::PathBuf {
+fn home_without_config() -> std::path::PathBuf {
     std::env::temp_dir().join("valency-submit-tests-no-home")
 }
 
 fn valency(server: &MockServer, dir: &TempDir, args: &[&str]) -> Process {
     let mut cmd = Process::cargo_bin("valency").unwrap();
     cmd.args(args)
-        .env("HOME", no_home())
-        .env("APPDATA", no_home())
+        .env("HOME", home_without_config())
+        .env("APPDATA", home_without_config())
         .current_dir(dir.path())
         .env("VALENCY_HUB_URL", server.uri())
         .env("VALENCY_TOKEN", "tok_test")
@@ -378,8 +377,8 @@ fn the_answer_flags_need_the_work_they_are_about() {
     let out = Process::cargo_bin("valency")
         .unwrap()
         .args(["submit", "--answer-duplicate", "new-version"])
-        .env("HOME", no_home())
-        .env("APPDATA", no_home())
+        .env("HOME", home_without_config())
+        .env("APPDATA", home_without_config())
         .current_dir(dir.path())
         .stdin(Stdio::null())
         .output()
@@ -589,8 +588,8 @@ async fn dir_runs_each_paper_of_a_repo_from_its_root() {
     let run = |args: &[&str]| {
         let mut cmd = Process::cargo_bin("valency").unwrap();
         cmd.args(args)
-            .env("HOME", no_home())
-            .env("APPDATA", no_home())
+            .env("HOME", home_without_config())
+            .env("APPDATA", home_without_config())
             .current_dir(repo.path())
             .env("VALENCY_HUB_URL", server.uri())
             .env("VALENCY_TOKEN", "tok_test")
@@ -654,8 +653,8 @@ fn a_dir_that_isnt_a_folder_is_a_usage_error() {
         let out = Process::cargo_bin("valency")
             .unwrap()
             .args(args)
-            .env("HOME", no_home())
-            .env("APPDATA", no_home())
+            .env("HOME", home_without_config())
+            .env("APPDATA", home_without_config())
             .current_dir(repo.path())
             .env("VALENCY_TOKEN", "tok_test")
             .env("VALENCY_HUB_URL", "http://127.0.0.1:9")

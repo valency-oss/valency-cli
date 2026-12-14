@@ -200,8 +200,6 @@ pub fn set_review_choice(path: &Path, choice: ReviewChoice) -> io::Result<()> {
     })
 }
 
-/// Sets `pdf` or `tex` to the chosen file and removes the other, keeping the rest of the file
-/// byte-identical.
 pub fn set_paper(path: &Path, choice: &crate::paper::Choice) -> io::Result<()> {
     let other = match choice {
         crate::paper::Choice::Pdf(_) => "tex",

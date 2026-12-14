@@ -234,8 +234,7 @@ fn before_upload(root: &Path, dir: Option<&Path>) -> Result<Status, CliError> {
         Ok(Some(choice)) => choice.reading(),
         Ok(None) => {
             let survey = Survey::of(root, &listing)?;
-            // submit won't send a folder with the PDF built from its main file unchosen.
-            if survey.ambiguous() || paper::matching(root, &listing, &survey).is_some() {
+            if paper::needs_choice(&survey, paper::built_pdf(root, &listing, &survey).as_ref()) {
                 return Ok(init(
                     "Multiple possible manuscripts in this folder.\n\nChoose the paper to submit:",
                 ));

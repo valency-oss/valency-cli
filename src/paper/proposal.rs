@@ -1,6 +1,3 @@
-//! The PDF built from the LaTeX main file Hub would read, which `init` and `submit` propose as
-//! the paper, and whether it is older than the LaTeX source.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -14,16 +11,41 @@ use crate::archive::{Listing, PackError};
 pub const STALE_TOLERANCE: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Matching {
-    /// As the archive names it.
+pub struct BuiltPdf {
     pub pdf: String,
-    /// The LaTeX main file Hub would read.
     pub tex: String,
 }
 
-/// For main file `d/X.tex`: `d/X.pdf`, else `X.pdf` in a `build/` or `out/` folder beside it or
-/// at the folder root. An ignore file doesn't hide it, as with `--pdf`.
-pub fn matching(root: &Path, listing: &Listing, survey: &Survey) -> Option<Matching> {
+impl BuiltPdf {
+    pub fn is(&self, choice: &Choice) -> bool {
+        matches!(choice, Choice::Pdf(pdf) if *pdf == self.pdf)
+    }
+
+    /// Hub drafts a byline only from LaTeX, and this PDF has its main file's.
+    pub fn draft_source(built: Option<&BuiltPdf>, choice: Option<&Choice>) -> Option<Choice> {
+        match (built, choice) {
+            (Some(built), Some(choice)) if built.is(choice) => Some(Choice::Tex(built.tex.clone())),
+            _ => choice.cloned(),
+        }
+    }
+}
+
+/// The survey's candidates, with the built PDF first.
+pub fn candidates(survey: &Survey, built: Option<&BuiltPdf>) -> Vec<Choice> {
+    let mut candidates = survey.candidates();
+    if let Some(built) = built {
+        let first = Choice::Pdf(built.pdf.clone());
+        candidates.retain(|c| *c != first);
+        candidates.insert(0, first);
+    }
+    candidates
+}
+
+pub fn needs_choice(survey: &Survey, built: Option<&BuiltPdf>) -> bool {
+    survey.ambiguous() || built.is_some()
+}
+
+pub fn built_pdf(root: &Path, listing: &Listing, survey: &Survey) -> Option<BuiltPdf> {
     let tex = survey.roots.first()?;
     let (dir, file) = match tex.rsplit_once('/') {
         Some((dir, file)) => (Some(dir), file),
@@ -50,15 +72,13 @@ pub fn matching(root: &Path, listing: &Listing, survey: &Survey) -> Option<Match
             by: By::ValencyToml,
         };
         let checked = check(root, listing, &chosen).ok()?;
-        Some(Matching {
+        Some(BuiltPdf {
             pdf: checked.path().to_owned(),
             tex: tex.clone(),
         })
     })
 }
 
-/// The newest `.tex` file `submit` would send with the folder that is newer than `pdf`, beyond
-/// the tolerance.
 pub fn newer_tex(root: &Path, listing: &Listing, pdf: &str) -> Result<Option<String>, PackError> {
     let modified = |rel: &Path| {
         fs::metadata(root.join(rel))
@@ -82,7 +102,6 @@ pub fn newer_tex(root: &Path, listing: &Listing, pdf: &str) -> Result<Option<Str
     Ok(newest.map(|(_, name)| name.to_owned()))
 }
 
-/// Where the `stale_pdf` setting came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StaleFrom {
     Default,
@@ -102,7 +121,6 @@ impl StaleFrom {
     }
 }
 
-/// `--stale-pdf` over valency.toml's `stale_pdf` over the user's config.toml; `ask` without any.
 pub fn stale_setting(
     flag: Option<StalePdf>,
     toml: Option<StalePdf>,

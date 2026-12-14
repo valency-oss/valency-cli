@@ -13,7 +13,9 @@ use crate::archive::{self, Limits, Listing, PackError, Packed, Reason};
 use crate::cli::CliError;
 
 mod proposal;
-pub use proposal::{Matching, StaleFrom, matching, newer_tex, stale_setting};
+pub use proposal::{
+    BuiltPdf, StaleFrom, built_pdf, candidates, needs_choice, newer_tex, stale_setting,
+};
 
 /// How much of a `.tex` file Hub reads to decide whether it is a LaTeX main file.
 pub const HEAD_BYTES: u64 = 65_536;
@@ -326,7 +328,6 @@ pub fn pack(
     pack_chosen(root, chosen(flag, answers).map_err(CliError::Paper)?)
 }
 
-/// As `pack`, with the choice already made: `None` sends the folder for Hub to find the paper.
 pub fn pack_chosen(
     root: &Path,
     chosen: Option<Chosen>,
@@ -468,6 +469,16 @@ impl Survey {
         }
     }
 
+    pub fn has_main_file(&self) -> bool {
+        !self.roots.is_empty()
+    }
+
+    /// With no choice, a PDF named after a top-level main file is its built PDF, which submit
+    /// proposes in place of the warning about a PDF beside it.
+    fn proposes_its_built_pdf(root: &str) -> bool {
+        !root.contains('/')
+    }
+
     /// Whether a researcher should choose: a LaTeX main file and a PDF at the top level,
     /// several LaTeX main files, or several PDFs and no `.tex` file.
     pub fn ambiguous(&self) -> bool {
@@ -516,9 +527,7 @@ impl Survey {
                 self.roots.len()
             ));
         }
-        // With no choice, a PDF of the same name beside a main file at the top level is the
-        // PDF built from it, which submit proposes in place of this warning.
-        if chosen.is_none() && !root.contains('/') {
+        if chosen.is_none() && Self::proposes_its_built_pdf(root) {
             return out;
         }
         let stem = root.rsplit('/').next().unwrap_or(root);

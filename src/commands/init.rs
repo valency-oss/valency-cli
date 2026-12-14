@@ -13,7 +13,7 @@ use crate::commands::submit::paper_choice::WHY_PDF;
 use crate::commands::{authors, dir_arg, shell_arg, skill};
 use crate::hub::{HubApi, WhoAmI, WorkId};
 use crate::output::outln;
-use crate::paper::{self, Choice, Matching, Reading, Survey};
+use crate::paper::{self, BuiltPdf, Choice, Reading, Survey};
 use crate::prompts;
 use crate::ui::Ui;
 use crate::valency_toml;
@@ -228,7 +228,7 @@ pub async fn init(
             let entries = book.as_ref().map_or(&[][..], AuthorsBook::entries);
             let listing = paper::list_uncapped(root)?;
             let survey = Survey::of(root, &listing)?;
-            let matching = paper::matching(root, &listing, &survey);
+            let matching = paper::built_pdf(root, &listing, &survey);
             let saved = if path.exists() {
                 let (pdf, tex) = valency_toml::read_paper(&path)?;
                 paper::saved_choice(root, &listing, pdf.as_deref(), tex.as_deref())
@@ -255,13 +255,7 @@ pub async fn init(
                 _ => ui.say(&reading.line()),
             }
             ui.activity("Preparing the author list...");
-            // The PDF built from a main file has its byline, which Hub drafts from the source.
-            let draft_from = match (&chosen, &matching) {
-                (Some(Choice::Pdf(pdf)), Some(matching)) if *pdf == matching.pdf => {
-                    Some(Choice::Tex(matching.tex.clone()))
-                }
-                _ => chosen.clone(),
-            };
+            let draft_from = BuiltPdf::draft_source(matching.as_ref(), chosen.as_ref());
             let draft = authors::draft(hub, root, &me.user, entries, draft_from.as_ref()).await?;
             let saved_choice = path
                 .exists()
@@ -381,23 +375,16 @@ fn show_next_steps(
     ui.success(&message);
 }
 
-/// The PDF built from the main file, when there is one, comes first, and is selected unless
-/// valency.toml already chose.
 fn ask_paper(
     ui: &impl Ui,
     survey: &Survey,
-    matching: Option<&Matching>,
+    matching: Option<&BuiltPdf>,
     saved: Result<Option<Choice>, paper::PaperError>,
 ) -> Result<Option<Choice>, CliError> {
-    let mut candidates = survey.candidates();
-    if let Some(matching) = matching {
-        let built = Choice::Pdf(matching.pdf.clone());
-        candidates.retain(|c| *c != built);
-        candidates.insert(0, built);
-    }
+    let mut candidates = paper::candidates(survey, matching);
     let (preferred, help) = match saved {
         Ok(None) if matching.is_some() => {
-            let Matching { pdf, tex } = matching.expect("checked");
+            let BuiltPdf { pdf, tex } = matching.expect("checked");
             (
                 Reading::Pdf(pdf.clone()),
                 format!(

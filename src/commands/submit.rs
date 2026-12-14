@@ -299,9 +299,7 @@ pub struct SubmitOptions {
     pub version_note: Option<String>,
     /// `--review-choice`: the review choice for this run, over valency.toml's.
     pub review_choice: Option<ReviewChoice>,
-    /// `--stale-pdf`: over valency.toml's `stale_pdf`.
     pub stale_pdf: Option<StalePdf>,
-    /// `stale_pdf` in the user's config.toml, under valency.toml's.
     pub config_stale_pdf: Option<StalePdf>,
     /// The researcher may be asked: no `--yes`, no `--json`, and stdout is a terminal. The
     /// `Ui` says whether stdin and stderr are.
@@ -628,7 +626,6 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 Err(HubError::Api(err)) if predates_paper_choice(&err) => match declared {
                     // An archive of one PDF at its top level reads as that PDF on any Hub.
                     Some(Choice::Pdf(_)) => declared = None,
-                    // The main file Hub would pick itself reads the same without naming it.
                     Some(Choice::Tex(tex)) if self.hub_picks(tex)? => declared = None,
                     Some(Choice::Tex(tex)) => {
                         return Err(CliError::MainFileUnsupported { tex: tex.clone() });
@@ -666,7 +663,6 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
         Ok(None)
     }
 
-    /// Whether Hub, with no main file named, would read the folder as LaTeX with `tex`.
     fn hub_picks(&self, tex: &str) -> Result<bool, CliError> {
         let root = self.toml.parent().unwrap_or(Path::new("."));
         let survey = paper::Survey::of(

@@ -475,7 +475,7 @@ fn matched(files: &[(&str, &str)]) -> Option<(String, String)> {
     let dir = folder(files);
     let listing = list_uncapped(dir.path()).unwrap();
     let survey = Survey::of(dir.path(), &listing).unwrap();
-    matching(dir.path(), &listing, &survey).map(|m| (m.pdf, m.tex))
+    built_pdf(dir.path(), &listing, &survey).map(|m| (m.pdf, m.tex))
 }
 
 fn pair(pdf: &str, tex: &str) -> Option<(String, String)> {

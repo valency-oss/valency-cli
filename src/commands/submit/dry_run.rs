@@ -199,14 +199,10 @@ impl Plan {
     }
 }
 
-/// The flags and settings that choose which file is the paper.
 #[derive(Debug, Default)]
 pub struct PaperFlags {
-    /// `--pdf` or `--tex`.
     pub choice: Option<Choice>,
-    /// `--stale-pdf`.
     pub stale_pdf: Option<StalePdf>,
-    /// `stale_pdf` in the user's config.toml.
     pub config_stale_pdf: Option<StalePdf>,
 }
 

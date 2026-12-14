@@ -661,17 +661,14 @@ pub enum CliError {
     MainFileUnsupported {
         tex: String,
     },
-    /// A LaTeX main file and the PDF built from it, no choice saved, and no one to ask.
     PaperChoiceNeeded {
         pdf: String,
         tex: String,
     },
-    /// The PDF to send is older than `newer`, and `stale_pdf` says to stop.
     PdfStale {
         pdf: String,
         newer: String,
     },
-    /// The user's config.toml can't be read.
     Config(FileError),
 }
 
