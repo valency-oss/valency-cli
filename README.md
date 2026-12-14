@@ -63,7 +63,7 @@ your-paper/
 
 `init` also asks whether to request a Valency review and a DOI. `submit` asks Hub for them before it finalizes each upload. A review uses your weekly allowance of Valency reviews on Hub, and you confirm the DOI when you publish. `submit --review-choice` chooses for one run without changing `valency.toml`. In a folder with no choice saved, `submit` asks once at a terminal and saves the answer.
 
-For a PDF, the author list starts with your account name unless you already saved a byline. Add your co-authors in the Authors step. For a LaTeX project, Valency can draft the byline from the source. If both a main `.tex` file and a top-level PDF are present, `init` asks which one to use. When the PDF is the one built from the main file (`main.pdf` for `main.tex`, beside it or in `build/` or `out/`), `init` offers the PDF first, because Hub reads PDFs more reliably than LaTeX source, and still drafts the byline from the LaTeX.
+For a PDF, the author list starts with your account name unless you already saved a byline. Add your co-authors in the Authors step. For a LaTeX project, Valency can draft the byline from the source. If both a main `.tex` file and a top-level PDF are present, `init` asks which one to use. When a PDF in the folder could be the paper that the LaTeX makes (one named after the main file, or any PDF at the folder's top level that the LaTeX doesn't include as a figure), `init` offers the PDF first, since PDFs are preferred over LaTeX files where possible, and still drafts the byline from the LaTeX.
 
 **2. Preview the upload.** This lists the files, identifies the manuscript, and checks your answers with Hub. You can edit `valency.toml` and repeat the preview.
 
@@ -71,7 +71,7 @@ For a PDF, the author list starts with your account name unless you already save
 valency submit --dry-run
 ```
 
-By default, `submit` packs the folder and respects `.gitignore` and `.hubignore`. To send just one PDF from a folder with other files, use `--pdf paper.pdf` on both the preview and the submission. When the folder holds the PDF built from the LaTeX main file and `valency.toml` doesn't say which file is the paper, `submit` asks, and stops in scripts and CI until you choose. If that PDF is older than the LaTeX source, `submit` asks again before sending it; the `stale_pdf` setting changes that ([details](docs/valency-toml.md#a-pdf-older-than-its-source)).
+By default, `submit` packs the folder and respects `.gitignore` and `.hubignore`. To send just one PDF from a folder with other files, use `--pdf paper.pdf` on both the preview and the submission. When such a PDF is in the folder and `valency.toml` doesn't say which file is the paper, `submit` asks, and stops in scripts and CI until you choose. If that PDF is older than the LaTeX source, `submit` asks again before sending it; the `stale_pdf` setting changes that ([details](docs/valency-toml.md#a-pdf-older-than-its-source)).
 
 **3. Upload when you’re ready.** This sends the files and prints the link to your private draft. Open the link to review the rendered paper.
 

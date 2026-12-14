@@ -75,7 +75,7 @@ Resolve it in one of two ways:
 
 ### `valency submit` stops with `paper_choice_needed`
 
-The folder holds a LaTeX main file and the PDF built from it, and `valency.toml` sets neither `pdf` nor `tex`. At a terminal, `submit` asks which to send; with `--yes`, `--json`, or no terminal, it stops before sending anything. Set `pdf` (recommended: Hub reads PDFs more reliably than LaTeX source) or `tex` in `valency.toml`, or pass `--pdf` or `--tex`. See [Main-file selection](valency-toml.md#the-pdf-built-from-the-latex-main-file).
+A PDF in the folder could be the paper beside the LaTeX main file, or the folder has several PDFs and no `.tex` file, and `valency.toml` sets neither `pdf` nor `tex`. At a terminal, `submit` asks which to send; with `--yes`, `--json`, or no terminal, it stops before sending anything and lists the candidates. Set `pdf` or `tex` in `valency.toml`, or pass `--pdf` or `--tex`. Prefer submitting PDFs over LaTeX files where possible. See [A PDF beside the LaTeX source](valency-toml.md#a-pdf-beside-the-latex-source).
 
 ### `valency submit` stops with `pdf_stale`
 

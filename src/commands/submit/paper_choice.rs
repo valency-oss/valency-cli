@@ -178,7 +178,7 @@ pub fn stale_message(pdf: &str, newer: &str, (setting, from): (StalePdf, StaleFr
     match setting {
         StalePdf::Ask => format!(
             "{pdf} is older than {newer}, so it may not match the LaTeX source. At a terminal, \
-             submit would ask whether to send it anyway or the LaTeX source; without one (--yes, \
+             submit would ask whether to send it anyway (selected), send the LaTeX source, or stop to rebuild it; without one (--yes, \
              --json, CI) it would stop before sending anything (pdf_stale); {named}."
         ),
         StalePdf::Stop => format!(

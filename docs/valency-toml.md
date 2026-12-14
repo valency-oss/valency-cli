@@ -163,17 +163,22 @@ When neither `pdf` nor `tex` is set, Hub selects the paper automatically:
 1. If any `.tex` file contains both `\documentclass` and `\begin{document}` in its first 64 KiB, Hub reads the project as LaTeX and picks the shortest path when several match.
 2. Otherwise, if there are no `.tex` files and there is a single PDF at the top level of the folder, Hub reads that PDF.
 
-### The PDF built from the LaTeX main file
+### A PDF beside the LaTeX source
 
-Hub reads PDFs more reliably than LaTeX source. So when the folder holds the PDF built from the LaTeX main file that Hub would read, valency proposes the PDF, and you confirm it. For the main file `d/X.tex`, the built PDF is `d/X.pdf`, or `X.pdf` in a `build/` or `out/` folder beside `X.tex` or at the top of the paper folder. It counts even when `.gitignore` or `.hubignore` lists it. Other PDFs, such as figures, never count.
+Prefer submitting PDFs over LaTeX files where possible. When a PDF in the folder could be the paper that the LaTeX main file makes, valency offers the PDF first, and you confirm it or choose another file. For the LaTeX main file Hub would read, `d/X.tex`, the PDFs offered are:
 
-With neither `pdf` nor `tex` set and a built PDF in the folder:
+1. One named after it: `d/X.pdf`, or `X.pdf` in a `build/` or `out/` folder beside `X.tex` or at the top of the paper folder, whichever is found first.
+2. Every other PDF at the top of the paper folder, by name. A preprint laid out as `paper.pdf` with its source in `build/main.tex` offers `paper.pdf`.
 
-- `valency init` asks which file is the paper, with the PDF first and selected. It writes your answer as `pdf` or `tex`. When you choose the PDF, it still drafts the author list from the LaTeX main file.
+A PDF counts even when `.gitignore` or `.hubignore` lists it. Hidden PDFs and PDFs in other folders never count. Neither does a PDF that the LaTeX includes as a figure or an inserted page: any `.tex` file that `\includegraphics`, `\includepdf` or `\includepdfmerge` names it, with or without `.pdf`, from the main file's folder or a `\graphicspath` folder. Commented-out lines don't count. valency reads the first 1 MiB of each `.tex` file for this, and doesn't follow macros that build file names.
+
+With neither `pdf` nor `tex` set and a PDF offered:
+
+- `valency init` asks which file is the paper. The PDFs come first, then the LaTeX main file, then "Another file…", which takes a path inside the folder, checked as `--pdf` or `--tex` would check it. A PDF is selected: the only one offered, or the first. It writes your answer as `pdf` or `tex`. When you choose an offered PDF, it still drafts the author list from the LaTeX main file.
 - `valency submit` at a terminal asks the same question and writes your answer to `valency.toml`.
-- `valency submit` with `--yes`, with `--json`, or with no terminal stops before it sends anything, with `paper_choice_needed`. The error lists both files. Set `pdf` or `tex` in `valency.toml`, or pass `--pdf` or `--tex`.
+- `valency submit` with `--yes`, with `--json`, or with no terminal stops before it sends anything, with `paper_choice_needed`. The error lists every candidate; a single offered PDF has `"recommended": true`. Set `pdf` or `tex` in `valency.toml`, or pass `--pdf` or `--tex`.
 
-A folder with no built PDF is sent as before.
+A folder with several PDFs and no `.tex` file gets the same question, with only the PDFs, and an unattended run stops the same way. A folder with no `.tex` file and one PDF sends that PDF, as before, and a LaTeX folder with no PDF to offer is sent as before.
 
 ### A PDF older than its source
 
@@ -183,7 +188,7 @@ The `stale_pdf` setting decides what happens:
 
 | Value | What `valency submit` does |
 | --- | --- |
-| `ask` (default) | At a terminal, asks whether to send the PDF anyway or the LaTeX source. With no terminal, stops, as `stop` does. |
+| `ask` (default) | At a terminal, names the newer `.tex` file and asks: send the PDF anyway (selected), send the LaTeX source, or stop to rebuild. With no terminal, stops, as `stop` does. |
 | `latex` | Sends the folder as LaTeX, and says that it skipped the PDF and why. `pdf` stays in `valency.toml`. |
 | `stop` | Stops before it sends anything, with `pdf_stale`. Rebuild the PDF, or choose with `--pdf` or `--tex`. |
 | `pdf` | Sends the PDF anyway, and says so. |
@@ -194,7 +199,7 @@ Each place overrides the ones before it:
 2. `stale_pdf` in `valency.toml`.
 3. `--stale-pdf <ask|latex|stop|pdf>` on `valency submit`, for that run.
 
-`valency submit --dry-run` says which file it would send and why: the file you chose, the built PDF it would propose (`paper.proposed`), and a stale PDF with what the setting will do (`paper.stale`).
+`valency submit --dry-run` says which file it would send and why: the file you chose, the PDFs it would offer (`paper.proposed`), and a stale PDF with what the setting will do (`paper.stale`).
 
 ### Choosing the file
 

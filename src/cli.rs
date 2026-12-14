@@ -64,20 +64,21 @@ fn init_help() -> String {
          Sends the answers to Hub, which checks them before valency.toml is written.\n\
          Without --answers, it asks the questions at a terminal. When the folder could be read more\n\
          than one way (a LaTeX main file and a PDF at the top level, several main files, or several\n\
-         PDFs and no .tex file), or holds the PDF built from the LaTeX main file, it first asks which\n\
-         file is the paper and writes pdf or tex. The built PDF (main.pdf for main.tex, beside it or\n\
-         in a build/ or out/ folder) comes first and selected: Hub reads PDFs more reliably than\n\
-         LaTeX source. It confirms a saved author list when available. Otherwise it sends Hub the\n\
-         start of each .tex file (the first 64 KiB of up to 16 files), or only the chosen one, to\n\
-         draft the author list; the built PDF drafts from its main file, and another PDF drafts\n\
-         none. When Hub refuses\n\
+         PDFs and no .tex file), it first asks which file is the paper and writes pdf or tex. Beside\n\
+         a LaTeX main file, the PDFs offered are one named after it (main.pdf for main.tex, beside it\n\
+         or in a build/ or out/ folder) and every PDF at the folder's top level, less those the\n\
+         LaTeX includes as figures. PDFs come first, and one is selected: prefer submitting PDFs\n\
+         over LaTeX files where possible. \"Another file…\" takes a path. It confirms a saved\n\
+         author list when available. Otherwise it sends Hub the start of each .tex file (the first\n\
+         64 KiB of up to 16 files), or only the chosen one, to draft the author list; an offered\n\
+         PDF drafts from the main file, and another PDF drafts none. When Hub refuses\n\
          those answers, it saves them in .valency-answers.json in this folder; init --answers on\n\
          that file removes it once valency.toml is written.\n\n\
          With --questions, writes nothing. It reads Hub's lists, your account and your author book,\n\
          and sends Hub the start of each .tex file to draft the author list. With --json, it prints\n\
          {\"reference\": {...}, \"draft\": {...}, \"paper\": {...}}: everything an agent asks the\n\
          researcher about. paper has ambiguous, candidates (each {\"pdf\": path} or {\"tex\": path};\n\
-         the PDF built from the main file comes first, with \"recommended\": true), chosen (from\n\
+         PDFs first, a single offered PDF with \"recommended\": true), chosen (from\n\
          --pdf or --tex, else valency.toml) and hub_reads ({\"format\", \"main_file\"}).\n\
          Ask which file is the paper before the authors: --pdf or --tex drafts them for that file.\n\
          Without --json, it lists the same on stderr.",
@@ -111,16 +112,19 @@ the folder without the main file named when Hub would pick that file itself (the
 for another main file, it stops the run before anything is sent (main_file_unsupported). --pdf
 works with any Hub.
 
-With no pdf or tex in valency.toml, a folder that holds the PDF built from the LaTeX main file
-(main.pdf for main.tex, beside it or in a build/ or out/ folder there or at the folder's top,
-ignored or not) needs a choice. At a terminal, submit asks which file is the paper, with the
-PDF first: Hub reads PDFs more reliably than LaTeX source. It saves the answer as pdf or tex.
-With --yes, --json or no terminal, it stops before anything is sent (paper_choice_needed).
+With no pdf or tex in valency.toml, a folder needs a choice when a PDF could be the paper beside
+its LaTeX main file: one named after it (main.pdf for main.tex, beside it or in a build/ or out/
+folder there or at the folder's top), or any PDF at the folder's top level, ignored or not,
+unless the LaTeX includes it as a figure (\\includegraphics, \\includepdf). So does a folder
+with several PDFs and no .tex file. At a terminal, submit asks which file is the paper, with a
+PDF selected (prefer submitting PDFs over LaTeX files where possible), or \"Another file…\" for a
+path. It saves the answer as pdf or tex. With --yes, --json or no terminal, it stops before
+anything is sent (paper_choice_needed), listing the candidates.
 
 When the PDF it would send, from valency.toml or that question, is older than a .tex file in
 the folder (by more than 5 seconds), stale_pdf decides: ask (the default; at a terminal, ask
-whether to send it or the LaTeX source, otherwise stop), latex (send the folder instead and say
-why), stop (stop with pdf_stale) or pdf (send it anyway). --stale-pdf sets it for one run, over
+whether to send it anyway, the PDF selected, send the LaTeX source, or stop to rebuild; otherwise
+stop), latex (send the folder instead and say why), stop (stop with pdf_stale) or pdf (send it anyway). --stale-pdf sets it for one run, over
 stale_pdf in valency.toml, over stale_pdf in your config.toml (~/.config/valency/config.toml;
 on Windows, %APPDATA%\\valency\\config.toml). --pdf FILE confirms the PDF for that run, so it
 skips this check.
@@ -166,8 +170,9 @@ files as one of your papers and this run linked the folder to it (exit 0). With 
 status is ready, and plan gives the action submit would take, whether it may ask a question
 first, and a message. paper gives how Hub will read it: format (pdf, latex or null), main_file,
 chosen_by (flag, valency_toml or null), applies (false when submit would send no files),
-warnings, proposed ({pdf, tex, message} when submit would ask which file is the paper) and
-stale ({pdf, newer_tex, setting, setting_from, message} when the PDF is older than its source).
+warnings, proposed ({pdfs, recommended, tex, message} when submit would ask which file is the
+paper) and stale ({pdf, newer_tex, setting, setting_from, message} when the PDF is older than its
+source).
 
 Exit 2: submit needs a yes, with no terminal and no --yes, or an answer to Hub's duplicate
 question (confirmation_needed). The question is the error's message. Also when the answer
