@@ -7,7 +7,13 @@ use serde_json::json;
 use crate::cli::CliError;
 use crate::output::{self, errln, outln};
 
-const FILES: &[(&str, &str)] = &[("SKILL.md", include_str!("../../skills/valency/SKILL.md"))];
+const FILES: &[(&str, &str)] = &[
+    ("SKILL.md", include_str!("../../skills/valency/SKILL.md")),
+    (
+        "references/reviews.md",
+        include_str!("../../skills/valency/references/reviews.md"),
+    ),
+];
 
 const VERSION_STAMP: &str = "{{CLI_VERSION}}";
 
@@ -155,6 +161,29 @@ mod tests {
             body.lines().count() < 150,
             "SKILL.md's body is over 150 lines; push what only some branches need into the CLI's help"
         );
+    }
+
+    #[test]
+    fn each_reference_file_stays_short_and_names_the_reviews_commands() {
+        for (path, text) in &FILES[1..] {
+            assert!(path.starts_with("references/"), "{path}");
+            assert!(
+                text.lines().count() < 150,
+                "{path} is over 150 lines; push what only some branches need into the CLI's help"
+            );
+        }
+        let reviews = FILES
+            .iter()
+            .find(|(path, _)| *path == "references/reviews.md")
+            .expect("the reviews reference")
+            .1;
+        for expected in [
+            "valency reviews status --json --wait 20m",
+            "valency reviews done --json --version <id> --seen-review <review_id> --yes",
+        ] {
+            assert!(reviews.contains(expected), "{expected}");
+        }
+        assert!(skill_md().contains("`references/reviews.md`"));
     }
 
     #[test]
@@ -343,7 +372,7 @@ mod tests {
     fn every_code_and_field_the_skill_names_is_one_hub_or_the_cli_sends() {
         let contract = include_str!("../../contract/cli_v1.openapi.json");
         let source = cli_source();
-        let named = names(skill_md());
+        let named: Vec<&str> = FILES.iter().flat_map(|(_, text)| names(text)).collect();
         for expected in ["confirmation_needed", "review_url", "finalized_by"] {
             assert!(named.contains(&expected), "{expected}: {named:?}");
         }

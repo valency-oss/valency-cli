@@ -1,0 +1,98 @@
+# Valency's review: wait, read, respond, mark done
+
+Consult this reference when checking, waiting for, reading, or responding to a Valency review on
+Hub. Run `valency reviews <command> --help` before first using a subcommand for its full flags,
+JSON fields, and exit codes.
+
+## Key facts and workspace hygiene
+
+- **Visibility and gates:** Replies to findings may appear publicly with the review once the
+  version is published; replies to requested changes stay with the author team. `valency reviews done`
+  records that every listed review was read and responses are finished, clearing Hub's Publish/DOI
+  gate. With the researcher present, confirm replies, edits, deletes, and marking done unless they
+  asked you to handle them directly; on an unattended run, act according to their instructions.
+- **Exact targets and idempotency:** Pass an exact target (`--version` from
+  `target.work_version_id`, or `--submission` while still an upload) on every write. Generate one
+  UUID v4 per intended reply and keep it as `--response-id` (or in a `--batch` file) so retries
+  replay instead of duplicating. Pass `--if-revision` from `show --json` or the last receipt on
+  `edit` and `delete`.
+- **Keep review files out of the paper folder:** Store saved reviews, `reply.md`, and
+  `replies.json` in a private temporary folder created with
+  `mktemp -d "${TMPDIR:-/tmp}/valency-reviews.XXXXXX"` (carry the printed path across commands;
+  `$REVIEWS` below stands for it). Files inside the paper folder can be packed into the next
+  submission, and a full read can include private requested changes.
+
+## Wait for the review
+
+```sh
+valency reviews status --json --wait 20m
+```
+
+- **Exit 0 (`status` `ready`):** Done waiting; keep `target.work_version_id` and `request.id`.
+- **Exit 1:** Settled without a review (`not_requested`, `failed`, `cancelled`, `unavailable`,
+  `unknown`) or Hub refused the read. Report `message`, `next`, and `review_url`.
+- **Exit 75 (`status` `incomplete`):** Wait as `next` says and rerun. Switch to `--version` once
+  `target.work_version_id` is set, and add `--request` only with an id you were given or saw in
+  `request.id`. After about an hour of exit 75, stop and hand back the command to continue later.
+- Without `[hub]` in `valency.toml`, pass `--work <id>` (and `--request <id>` when set).
+
+## Read and filter
+
+```sh
+valency reviews show --json --version <id> > "$REVIEWS/review.json"
+valency reviews show --json --version <id> --needs-response
+valency reviews show --json --version <id> --kind weakness --min-severity major
+```
+
+`items` holds each review (`id`, opinion, `findings`, `responses`, `revision`, `response_state`).
+When summarizing for the researcher, lead with the opinion and findings needing a response,
+critical first.
+
+## Respond, edit, and delete
+
+Single reply (put bodies starting with `-` in `--body-file`, or join to `--body` with `=`):
+
+```sh
+valency reviews respond --json --version <id> --review <review_id> --finding <finding_id> --response-id <uuid> --status will_address --body-file "$REVIEWS/reply.md"
+```
+
+Batch file (`{"version": 1, "responses": [...]}`):
+
+```json
+{"version": 1, "responses": [{"response_id": "0d5c6f0e-2b51-4c38-9d4e-6a1f3b7c8e90",
+  "review_id": "<review_id>", "finding_id": "weakness-1", "status": "will_address",
+  "body": "We will state the variance assumption next to the bound."}]}
+```
+
+```sh
+valency reviews respond --json --version <id> --batch "$REVIEWS/replies.json"
+```
+
+On a batch `uncertain` entry, rate limit, or exit 75, rerun the same command with the same file.
+On `failed`, follow the batch's `next` and `who`.
+
+Edit or delete (`--yes` is required on `delete` with `--json`):
+
+```sh
+valency reviews edit --json --version <id> --review <review_id> --response <response_id> --if-revision <revision> --status addressed --body-file "$REVIEWS/reply.md"
+valency reviews delete --json --version <id> --review <review_id> --response <response_id> --if-revision <revision> --yes
+```
+
+## Mark done
+
+Repeat `--seen-review` for every id in `review_ids` (`--undo --yes` clears the mark):
+
+```sh
+valency reviews done --json --version <id> --seen-review <review_id> --yes
+```
+
+## Recovery gotchas
+
+- **`review_write_uncertain`** (exit 75): Hub's reply was lost. If `response_id_generated` is
+  `false`, rerun the same command. If `true` (`retry: false`), rerun with `--response-id` set to
+  the error's `response_id` and the same target, review, finding, stance, and reply. For `edit`,
+  `delete`, or `done`, read back with `valency reviews show --json` before retrying.
+- **`review_target_moved`**: An upload became a version. Check with `--version` and the error's
+  `work_version_id` whether the write landed before rerunning with `--version` and the same ids.
+- **`review_responses_stale`** / **`review_response_changed`**: Re-read with `valency reviews show --json`
+  to inspect the new review or updated `revision` before retrying.

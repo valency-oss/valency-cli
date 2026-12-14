@@ -102,6 +102,36 @@ jobs:
 
 If Hub has taken its weekly allowance of Valency reviews, `valency submit` exits `1` with `code: "review_limit_reached"` before it finalizes. The upload stays open on Hub, and the error has `next_review_at` and `review_url`. Only the `valency.toml` that run wrote names that upload. A later job from a fresh checkout doesn't continue it, and Hub refuses the same files while it is open. Finish the upload on Hub at `review_url`, where you can ask for the review again after `next_review_at`, or discard it there, then run the job again. To finalize without a review from CI instead, rerun with `--review-choice neither` before the staged copy is gone.
 
+### Wait for Valency's review in CI
+
+When `submit` asked for the review, its JSON has `review_choice.review_requested: true` and `work_id`. In the same checkout, `valency.toml`'s `[hub]` table names the paper, so wait with:
+
+```sh
+valency reviews status --wait 20m --json
+```
+
+From another checkout, add `--work "$WORK_ID"`, and `--request` with `review_choice.review_request_id` when it is set. The first answer's `target.work_version_id` names the exact version; use it as `--version` from then on.
+
+Exit `0` means the review is ready, `1` that it won't arrive (`status` says why, or an `error` object when Hub refused the read), and `75` that it is still on its way: run it again, with `--version` once `target.work_version_id` names a version, and `--request` when `request.id` is set.
+
+Keep review files out of the checkout: the paper folder's files can be packed into the next submission. Write them to the runner's temporary folder:
+
+```sh
+REVIEWS="$RUNNER_TEMP/valency-reviews"
+mkdir -p -m 700 "$REVIEWS"
+valency reviews show --version "$VERSION_ID" --json > "$REVIEWS/review.json"
+```
+
+A full read holds the review's findings, including requested changes that stay with the author team, and the researcher's replies. Before you upload it as a job artifact, check who can download the repository's artifacts (on a public repository, anyone can) and set a short retention, such as `retention-days: 7`. Otherwise keep it out of artifacts and logs.
+
+Give each response a UUID once and keep it with the job, so a rerun replays rather than posting twice. Keep the batch file in the same private folder:
+
+```sh
+valency reviews respond --version "$VERSION_ID" --batch "$REVIEWS/replies.json" --json
+```
+
+If the batch exits `75`, or an entry is `uncertain`, run the same command with the same file. On exit `1`, the batch's `next` and `who` come from the entry it stopped at. `valency reviews done --seen-review ... --yes` records that every listed review was read and responses are finished, clearing Hub's Publish/DOI gate.
+
 ### Handle Hub duplicate prompts in CI
 
 If Hub detects a possible duplicate before finalizing, `valency submit` exits `2` with `code: "confirmation_needed"` and `reason: "integrity_response_required"`. `--yes` never answers this prompt.
@@ -118,7 +148,7 @@ To resolve it:
 
 ## Use `valency` with AI agents
 
-`valency` ships with a built-in agent skill (`skills/valency/SKILL.md`) for coding agents such as Claude Code and Codex.
+`valency` ships with a built-in agent skill for coding agents such as Claude Code and Codex: `skills/valency/SKILL.md`, plus the files under `skills/valency/references/` that it points to, such as the guide to Valency's review.
 
 ### Install the skill
 
@@ -134,7 +164,7 @@ This writes `.agents/skills/valency` and `.claude/skills/valency`. To install th
 valency skill install --global
 ```
 
-To print the skill text for an agent that does not read skill directories, run:
+To print the skill for an agent that does not read skill directories, run the command below. It prints `SKILL.md`, then each reference file after a `<!-- path -->` line; `valency skill --json` lists every file under `files`.
 
 ```sh
 valency skill
@@ -150,6 +180,7 @@ Run `valency skill install` again after upgrading `valency` so the installed ski
 4. When you are present (the default), the agent asks you for each decision in conversation, including the Valency review and DOI, writes a temporary JSON answers file outside the paper folder, runs `valency init --answers <file> --json`, and deletes the temporary file once `valency init` succeeds.
 5. The agent runs `valency submit --dry-run --json` to show you what will be sent, then runs `valency submit --json --wait 90s`.
 6. When `submit` returns `finalized`, the agent hands you `review_url` to preview and publish on Hub, and says what Hub saved for the review and DOI (`review_choice`).
+7. If you asked for Valency's review, the agent can wait for it with `valency reviews status --json --wait 20m`, summarize it with `valency reviews show --json`, draft and post replies (`valency reviews respond`), and mark responses done (`valency reviews done`) — confirming with you along the way unless you ask it to handle the review directly.
 
 ### Prepare authors separately for scripts or agents
 
@@ -167,5 +198,5 @@ valency authors show --json
 Every `--json` error returns `code`, `message`, `next`, `retry`, and `who`:
 
 - When `who` is `"researcher"`, stop and report `next` (and `review_url` if present) to the user.
-- When `retry` is `true` (or exit code is `75`), wait for the interval in `next` and run the same command again.
+- When `retry` is `true`, wait for the interval in `next` and run the same command again. Check `retry`, not only the exit code: exit `75` with `retry` `false` (`review_write_uncertain`) means follow `next` instead of rerunning unchanged.
 - When `retry` is `false`, fix the cause described in `next` before rerunning.
