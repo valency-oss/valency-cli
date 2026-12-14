@@ -946,7 +946,7 @@ async fn latex_lists_the_folder_in_place_of_the_stale_pdf() {
     age(&dir, "build/main.pdf", 3600);
     let server = hub(204, None).await;
 
-    let out = dry_run_with(&dir, &server, &["--json", "--stale-pdf", "latex"]);
+    let out = dry_run_with(&dir, &server, &["--json", "--stale-pdf", "use_latex"]);
 
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -974,11 +974,11 @@ async fn the_users_config_file_sets_stale_pdf_under_valency_toml() {
     let home = TempDir::new().unwrap();
     let config = home.path().join(".config/valency");
     fs::create_dir_all(&config).unwrap();
-    fs::write(config.join("config.toml"), "stale_pdf = \"pdf\"\n").unwrap();
+    fs::write(config.join("config.toml"), "stale_pdf = \"allow\"\n").unwrap();
     fs::create_dir_all(home.path().join("valency")).unwrap();
     fs::write(
         home.path().join("valency/config.toml"),
-        "stale_pdf = \"pdf\"\n",
+        "stale_pdf = \"allow\"\n",
     )
     .unwrap();
     let server = hub(204, None).await;
@@ -990,7 +990,7 @@ async fn the_users_config_file_sets_stale_pdf_under_valency_toml() {
             &body["paper"]["stale"]["setting"],
             &body["paper"]["stale"]["setting_from"]
         ),
-        (&json!("pdf"), &json!("config"))
+        (&json!("allow"), &json!("config"))
     );
 
     saving(&dir, "stale_pdf = \"stop\"");

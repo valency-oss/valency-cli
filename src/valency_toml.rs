@@ -609,13 +609,13 @@ mod tests {
     fn stale_pdf_is_read_and_a_value_it_doesnt_know_is_refused() {
         let example = EXAMPLE.replacen(
             "schema_version = 1\n",
-            "schema_version = 1\nstale_pdf = \"latex\"\n",
+            "schema_version = 1\nstale_pdf = \"use_latex\"\n",
             1,
         );
         let (_dir, path) = dir_with(&example);
         assert_eq!(
             read(&path).unwrap().stale_pdf,
-            Some(crate::answers::StalePdf::Latex)
+            Some(crate::answers::StalePdf::UseLatex)
         );
         let bad = EXAMPLE.replacen(
             "schema_version = 1\n",

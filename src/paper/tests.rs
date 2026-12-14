@@ -747,15 +747,15 @@ fn the_stale_pdf_setting_comes_from_the_flag_then_valency_toml_then_the_config_f
     use crate::answers::StalePdf::*;
     assert_eq!(stale_setting(None, None, None), (Ask, StaleFrom::Default));
     assert_eq!(
-        stale_setting(None, None, Some(Pdf)),
-        (Pdf, StaleFrom::Config)
+        stale_setting(None, None, Some(Allow)),
+        (Allow, StaleFrom::Config)
     );
     assert_eq!(
-        stale_setting(None, Some(Latex), Some(Pdf)),
-        (Latex, StaleFrom::ValencyToml)
+        stale_setting(None, Some(UseLatex), Some(Allow)),
+        (UseLatex, StaleFrom::ValencyToml)
     );
     assert_eq!(
-        stale_setting(Some(Stop), Some(Latex), Some(Pdf)),
+        stale_setting(Some(Stop), Some(UseLatex), Some(Allow)),
         (Stop, StaleFrom::Flag)
     );
 }

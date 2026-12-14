@@ -1880,7 +1880,7 @@ mod tests {
     async fn reinit_keeps_stale_pdf() {
         let mut folder = Folder::new();
         fs::write(folder.root().join("main.tex"), ROOT_TEX).unwrap();
-        fs::write(folder.toml(), "stale_pdf = \"latex\"\n").unwrap();
+        fs::write(folder.toml(), "stale_pdf = \"use_latex\"\n").unwrap();
 
         folder
             .init(
@@ -1895,7 +1895,7 @@ mod tests {
 
         assert_eq!(
             valency_toml::read(&folder.toml()).unwrap().stale_pdf,
-            Some(crate::answers::StalePdf::Latex)
+            Some(crate::answers::StalePdf::UseLatex)
         );
     }
 

@@ -3908,7 +3908,7 @@ mod prefer_pdf {
 
     #[tokio::test(start_paused = true)]
     async fn latex_sends_the_folder_and_says_why_the_pdf_was_skipped() {
-        let dir = stale("pdf = \"main.pdf\"\nstale_pdf = \"latex\"\n");
+        let dir = stale("pdf = \"main.pdf\"\nstale_pdf = \"use_latex\"\n");
         let hub = finishing();
         let ui = Script::default();
 
@@ -3941,7 +3941,7 @@ mod prefer_pdf {
             &dir,
             &ui,
             SubmitOptions {
-                stale_pdf: Some(StalePdf::Pdf),
+                stale_pdf: Some(StalePdf::Allow),
                 ..Default::default()
             },
         )
@@ -3981,14 +3981,14 @@ mod prefer_pdf {
 
     #[tokio::test(start_paused = true)]
     async fn the_flag_beats_valency_toml_which_beats_the_config_file() {
-        let dir = stale("pdf = \"main.pdf\"\nstale_pdf = \"latex\"\n");
+        let dir = stale("pdf = \"main.pdf\"\nstale_pdf = \"use_latex\"\n");
         let hub = finishing();
         run_with(
             &hub,
             &dir,
             &Script::default(),
             SubmitOptions {
-                stale_pdf: Some(StalePdf::Pdf),
+                stale_pdf: Some(StalePdf::Allow),
                 config_stale_pdf: Some(StalePdf::Stop),
                 ..Default::default()
             },
@@ -4032,7 +4032,7 @@ mod prefer_pdf {
 
     #[tokio::test(start_paused = true)]
     async fn a_pdf_chosen_at_the_prompt_is_checked_for_staleness() {
-        let dir = stale("stale_pdf = \"latex\"\n");
+        let dir = stale("stale_pdf = \"use_latex\"\n");
         let hub = finishing();
         let ui = Script::new([("Which file is the paper?", Reply::Enter)]);
         run_with(

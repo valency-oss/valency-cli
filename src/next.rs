@@ -324,12 +324,12 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
         "pdf_stale" => researcher(
             "Rebuild the PDF from the LaTeX source, then run the command again. Or choose for \
              this run: --pdf FILE sends the PDF as it is, and --tex FILE sends the LaTeX source. \
-             To choose every time, set stale_pdf in valency.toml to latex or pdf.",
+             To choose every time, set stale_pdf in valency.toml to allow or use_latex.",
             false,
         ),
         "config_invalid" => researcher(
-            "Correct valency's config.toml, which the message names: stale_pdf is ask, latex, \
-             stop or pdf. Or delete the line, then run the command again.",
+            "Correct valency's config.toml, which the message names: stale_pdf is ask, allow, \
+             use_latex or stop. Or delete the line, then run the command again.",
             false,
         ),
         "main_file_unsupported" => researcher(

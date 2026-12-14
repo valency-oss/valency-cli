@@ -244,7 +244,7 @@ pub async fn dry_run(
         }
         Assessment::Stale { chosen, newer } => {
             let stale_json = stale_json(chosen.choice.path(), &newer, stale, "");
-            let send = (stale.0 != StalePdf::Latex).then_some(chosen);
+            let send = (stale.0 != StalePdf::UseLatex).then_some(chosen);
             (send, Value::Null, stale_json)
         }
     };

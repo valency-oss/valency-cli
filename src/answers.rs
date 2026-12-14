@@ -144,21 +144,21 @@ impl ReviewChoice {
 pub enum StalePdf {
     /// At a terminal, ask whether to send the PDF or the LaTeX source; otherwise stop.
     Ask,
+    /// Send the PDF anyway, and say it is older than its source.
+    Allow,
     /// Send the folder as LaTeX, and say why the PDF was skipped.
-    Latex,
+    UseLatex,
     /// Stop before anything is sent.
     Stop,
-    /// Send the PDF anyway.
-    Pdf,
 }
 
 impl StalePdf {
     pub fn key(self) -> &'static str {
         match self {
             StalePdf::Ask => "ask",
-            StalePdf::Latex => "latex",
+            StalePdf::Allow => "allow",
+            StalePdf::UseLatex => "use_latex",
             StalePdf::Stop => "stop",
-            StalePdf::Pdf => "pdf",
         }
     }
 }

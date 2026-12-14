@@ -67,7 +67,7 @@ The same field structure applies to both `valency.toml` and the JSON object pass
 | `title` | No | Overrides the title Hub extracts from the paper. Omit unless needed. |
 | `abstract` | No | Overrides the abstract Hub extracts from the paper. Omit unless needed. |
 | `review_choice` | No | The Valency review and DOI that `valency submit` asks Hub for before it finalizes each upload from this folder: `"review_and_doi"`, `"review_only"`, or `"neither"`. A review uses Hub's weekly allowance of Valency reviews. You confirm the DOI when you publish on Hub. `valency submit --review-choice CHOICE` replaces it for one run without changing the file. Without it, `valency submit` at a terminal asks once and writes the answer here; elsewhere it leaves the upload's choice on Hub as it is. Needs valency v0.2.0 or later; see [Compatibility](#compatibility). |
-| `stale_pdf` | No | What `valency submit` does when the PDF it would send is older than a `.tex` file in the folder: `"ask"` (the default), `"latex"`, `"stop"`, or `"pdf"`. See [A PDF older than its source](#a-pdf-older-than-its-source). Needs valency v0.3.0 or later; see [Compatibility](#compatibility). |
+| `stale_pdf` | No | What `valency submit` does when the PDF it would send is older than a `.tex` file in the folder: `"ask"` (the default), `"allow"`, `"use_latex"`, or `"stop"`. See [A PDF older than its source](#a-pdf-older-than-its-source). Needs valency v0.3.0 or later; see [Compatibility](#compatibility). |
 | `attested` | Yes | Must be `true`. Records your confirmation: "I am an author of this work or am authorized to submit it on behalf of an organization on its byline." |
 | `hub` | Managed | Written by `valency submit`. Stores `submission` and `work` UUIDs. |
 
@@ -189,15 +189,15 @@ The `stale_pdf` setting decides what happens:
 | Value | What `valency submit` does |
 | --- | --- |
 | `ask` (default) | At a terminal, names the newer `.tex` file and asks: send the PDF anyway (selected), send the LaTeX source, or stop to rebuild. With no terminal, stops, as `stop` does. |
-| `latex` | Sends the folder as LaTeX, and says that it skipped the PDF and why. `pdf` stays in `valency.toml`. |
+| `use_latex` | Sends the folder as LaTeX, and says that it skipped the PDF and why. `pdf` stays in `valency.toml`. |
 | `stop` | Stops before it sends anything, with `pdf_stale`. Rebuild the PDF, or choose with `--pdf` or `--tex`. |
-| `pdf` | Sends the PDF anyway, and says so. |
+| `allow` | Sends the PDF anyway, and says it is older than its source. |
 
 Each place overrides the ones before it:
 
-1. `stale_pdf` in your config file, `config.toml` in the same folder as your author book: `~/.config/valency/config.toml`, or `%APPDATA%\valency\config.toml` on Windows. For example, `stale_pdf = "latex"`. A value valency doesn't know stops `valency submit` with `config_invalid`.
+1. `stale_pdf` in your config file, `config.toml` in the same folder as your author book: `~/.config/valency/config.toml`, or `%APPDATA%\valency\config.toml` on Windows. For example, `stale_pdf = "allow"`. A value valency doesn't know stops `valency submit` with `config_invalid`.
 2. `stale_pdf` in `valency.toml`.
-3. `--stale-pdf <ask|latex|stop|pdf>` on `valency submit`, for that run.
+3. `--stale-pdf <ask|allow|use_latex|stop>` on `valency submit`, for that run.
 
 `valency submit --dry-run` says which file it would send and why: the file you chose, the PDFs it would offer (`paper.proposed`), and a stale PDF with what the setting will do (`paper.stale`).
 

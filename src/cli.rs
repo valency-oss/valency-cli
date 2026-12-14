@@ -124,7 +124,8 @@ anything is sent (paper_choice_needed), listing the candidates.
 When the PDF it would send, from valency.toml or that question, is older than a .tex file in
 the folder (by more than 5 seconds), stale_pdf decides: ask (the default; at a terminal, ask
 whether to send it anyway, the PDF selected, send the LaTeX source, or stop to rebuild; otherwise
-stop), latex (send the folder instead and say why), stop (stop with pdf_stale) or pdf (send it anyway). --stale-pdf sets it for one run, over
+stop), allow (send the PDF anyway and say it is older), use_latex (send the folder instead and
+say why) or stop (stop with pdf_stale). --stale-pdf sets it for one run, over
 stale_pdf in valency.toml, over stale_pdf in your config.toml (~/.config/valency/config.toml;
 on Windows, %APPDATA%\\valency\\config.toml). --pdf FILE confirms the PDF for that run, so it
 skips this check.
@@ -520,7 +521,7 @@ pub enum Command {
         review_choice: Option<ReviewChoice>,
 
         /// When the PDF to send is older than a .tex file in the folder: ask (at a terminal;
-        /// otherwise stop), latex (send the folder instead), stop, or pdf (send it anyway).
+        /// otherwise stop), allow (send it anyway), use_latex (send the folder instead), or stop.
         /// Replaces stale_pdf in valency.toml and in your config.toml for this run
         #[arg(long, value_name = "WHAT", value_enum)]
         stale_pdf: Option<StalePdf>,

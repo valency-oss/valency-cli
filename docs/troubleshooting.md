@@ -79,7 +79,7 @@ A PDF in the folder could be the paper beside the LaTeX main file, or the folder
 
 ### `valency submit` stops with `pdf_stale`
 
-The PDF it would send is older than a `.tex` file in the folder, so it may not match your source. Rebuild the PDF and run `submit` again. To send it as it is, pass `--pdf FILE`; to send the LaTeX, pass `--tex FILE`. To decide every time, set `stale_pdf` (see [A PDF older than its source](valency-toml.md#a-pdf-older-than-its-source)).
+The PDF it would send is older than a `.tex` file in the folder, so it may not match your source. Rebuild the PDF and run `submit` again. To send it as it is, pass `--stale-pdf allow` (or name it with `--pdf FILE`); to send the LaTeX, pass `--stale-pdf use_latex` or `--tex FILE`. To decide every time, set `stale_pdf` (see [A PDF older than its source](valency-toml.md#a-pdf-older-than-its-source)).
 
 ### `valency submit` says "nothing changed" after changing `--tex`
 

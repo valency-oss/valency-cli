@@ -204,11 +204,11 @@ pub fn stale_message(pdf: &str, newer: &str, (setting, from): (StalePdf, StaleFr
             "{pdf} is older than {newer}, so submit would stop before sending anything \
              (pdf_stale): {named}. Rebuild the PDF, or choose with --pdf or --tex."
         ),
-        StalePdf::Latex => format!(
+        StalePdf::UseLatex => format!(
             "Would send the LaTeX source, not {pdf}: it is older than {newer}, so it may not \
              match the source ({named})."
         ),
-        StalePdf::Pdf => {
+        StalePdf::Allow => {
             format!("Would send {pdf} although it is older than {newer} ({named}).")
         }
     }
@@ -224,8 +224,8 @@ fn when_stale(
     let pdf = chosen.choice.path().to_owned();
     let named = setting_named(setting, from);
     let send_pdf = match setting {
-        StalePdf::Pdf => true,
-        StalePdf::Latex => false,
+        StalePdf::Allow => true,
+        StalePdf::UseLatex => false,
         StalePdf::Ask if interactive => {
             let options = [
                 format!("Send {pdf} anyway"),
