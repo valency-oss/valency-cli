@@ -27,8 +27,9 @@ Exit codes:
   1    Failed. The error's code says why.
   2    A usage error: a bad flag, a DIR that isn't a folder (dir_invalid), a file that can't
        be the paper (paper_file_invalid), a folder that would send no files (archive_empty),
-       or a question valency can't ask without a terminal (not_a_terminal,
-       valency_toml_exists, confirmation_needed).
+       a question valency can't ask without a terminal (not_a_terminal,
+       valency_toml_exists, confirmation_needed, paper_choice_needed), or a PDF older than
+       its LaTeX source (pdf_stale).
   75   Not finished. Run the same command again; submit picks up where it stopped. At a
        terminal, valency also exits 75 after updating itself, asked before the command or
        after Hub refused this version (cli_upgrade_required).
@@ -63,16 +64,21 @@ fn init_help() -> String {
          Sends the answers to Hub, which checks them before valency.toml is written.\n\
          Without --answers, it asks the questions at a terminal. When the folder could be read more\n\
          than one way (a LaTeX main file and a PDF at the top level, several main files, or several\n\
-         PDFs and no .tex file), it first asks which file is the paper and writes pdf or tex. It\n\
-         confirms a saved author list when available. Otherwise it sends Hub the start of each .tex file (the first 64 KiB of up to 16 files), or only the\n\
-         chosen one, to draft the author list; a chosen PDF drafts none. When Hub refuses\n\
+         PDFs and no .tex file), or holds the PDF built from the LaTeX main file, it first asks which\n\
+         file is the paper and writes pdf or tex. The built PDF (main.pdf for main.tex, beside it or\n\
+         in a build/ or out/ folder) comes first and selected: Hub reads PDFs more reliably than\n\
+         LaTeX source. It confirms a saved author list when available. Otherwise it sends Hub the\n\
+         start of each .tex file (the first 64 KiB of up to 16 files), or only the chosen one, to\n\
+         draft the author list; the built PDF drafts from its main file, and another PDF drafts\n\
+         none. When Hub refuses\n\
          those answers, it saves them in .valency-answers.json in this folder; init --answers on\n\
          that file removes it once valency.toml is written.\n\n\
          With --questions, writes nothing. It reads Hub's lists, your account and your author book,\n\
          and sends Hub the start of each .tex file to draft the author list. With --json, it prints\n\
          {\"reference\": {...}, \"draft\": {...}, \"paper\": {...}}: everything an agent asks the\n\
-         researcher about. paper has ambiguous, candidates (each {\"pdf\": path} or {\"tex\": path}),\n\
-         chosen (from --pdf or --tex, else valency.toml) and hub_reads ({\"format\", \"main_file\"}).\n\
+         researcher about. paper has ambiguous, candidates (each {\"pdf\": path} or {\"tex\": path};\n\
+         the PDF built from the main file comes first, with \"recommended\": true), chosen (from\n\
+         --pdf or --tex, else valency.toml) and hub_reads ({\"format\", \"main_file\"}).\n\
          Ask which file is the paper before the authors: --pdf or --tex drafts them for that file.\n\
          Without --json, it lists the same on stderr.",
         Some(
@@ -85,7 +91,7 @@ fn init_help() -> String {
 
 const SUBMIT_HELP: &str = "\
 Writes valency.toml's [hub] table, which links this folder to its submission and paper on Hub,
-and review_choice when it asks for one.
+review_choice when it asks for one, and pdf or tex when it asks which file is the paper.
 Sends Hub the files `valency submit --dry-run` lists, as one archive, and valency.toml's answers.
 Hub makes an unpublished draft; you preview and publish it on Hub.
 
@@ -102,6 +108,20 @@ says so; --tex can't, since the folder is sent as it is. The archive sent decide
 anything changed, so switching between --pdf and the folder asks to send a new version. Choosing
 another main file for unchanged files changes nothing on Hub. A Hub that can't take --tex stops
 the run before anything is sent (main_file_unsupported); --pdf works with any Hub.
+
+With no pdf or tex in valency.toml, a folder that holds the PDF built from the LaTeX main file
+(main.pdf for main.tex, beside it or in a build/ or out/ folder there or at the folder's top,
+ignored or not) needs a choice. At a terminal, submit asks which file is the paper, with the
+PDF first: Hub reads PDFs more reliably than LaTeX source. It saves the answer as pdf or tex.
+With --yes, --json or no terminal, it stops before anything is sent (paper_choice_needed).
+
+When the PDF it would send, from valency.toml or that question, is older than a .tex file in
+the folder (by more than 5 seconds), stale_pdf decides: ask (the default; at a terminal, ask
+whether to send it or the LaTeX source, otherwise stop), latex (send the folder instead and say
+why), stop (stop with pdf_stale) or pdf (send it anyway). --stale-pdf sets it for one run, over
+stale_pdf in valency.toml, over stale_pdf in your config.toml (~/.config/valency/config.toml;
+on Windows, %APPDATA%\\valency\\config.toml). --pdf FILE confirms the PDF for that run, so it
+skips this check.
 
 With --work WORK_ID, a folder whose valency.toml has no [hub] table, such as a fresh CI checkout,
 sends a new version of that paper, as if [hub] named it; once submit acts, it writes [hub] as
@@ -143,8 +163,9 @@ carry next, retry and who beside status. unchanged has linked: true when Hub alr
 files as one of your papers and this run linked the folder to it (exit 0). With --dry-run,
 status is ready, and plan gives the action submit would take, whether it may ask a question
 first, and a message. paper gives how Hub will read it: format (pdf, latex or null), main_file,
-chosen_by (flag, valency_toml or null), applies (false when submit would send no files) and
-warnings.
+chosen_by (flag, valency_toml or null), applies (false when submit would send no files),
+warnings, proposed ({pdf, tex, message} when submit would ask which file is the paper) and
+stale ({pdf, newer_tex, setting, setting_from, message} when the PDF is older than its source).
 
 Exit 2: submit needs a yes, with no terminal and no --yes, or an answer to Hub's duplicate
 question (confirmation_needed). The question is the error's message. Also when the answer
@@ -154,7 +175,8 @@ when DIR isn't a folder (dir_invalid), when both --pdf and --tex are given, or w
 file isn't a file in DIR of that kind, is a symlink, is hidden or in a symlinked folder, is
 ignored for --tex, or for --tex isn't a LaTeX main file (paper_file_invalid). Also when the
 folder would send no files, as when .hubignore leaves none (archive_empty); a dry run refuses
-it too, and nothing is uploaded.
+it too, and nothing is uploaded. Also when the researcher must choose the paper
+(paper_choice_needed), or the PDF is older than its source and stale_pdf stops (pdf_stale).
 Exit 75: stopped before it finished, at the --wait limit, on Ctrl-C, or because Hub is rate
 limiting requests. Run the same command again: it asks Hub where the submission stands and
 does only what is left. At a terminal, it also exits 75 after valency updated itself; run the
