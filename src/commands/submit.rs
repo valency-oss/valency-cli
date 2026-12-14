@@ -1585,20 +1585,26 @@ impl ReviewSent {
     fn lines(self) -> Vec<String> {
         match self {
             ReviewSent::NotSent => vec![],
-            ReviewSent::Saved { receipt, .. } => vec![
+            ReviewSent::Saved { receipt, .. } => {
+                let mut lines = vec![
+                    if receipt.review_requested {
+                        "Valency review requested on the upload."
+                    } else {
+                        "No Valency review requested on the upload."
+                    }
+                    .into(),
+                    if receipt.doi_requested {
+                        "DOI preference saved on the upload. Confirm it when you publish on Hub."
+                    } else {
+                        "No DOI preference saved on the upload."
+                    }
+                    .into(),
+                ];
                 if receipt.review_requested {
-                    "Valency review requested on the upload."
-                } else {
-                    "No Valency review requested on the upload."
+                    lines.push(REVIEW_ON_ITS_WAY.into());
                 }
-                .into(),
-                if receipt.doi_requested {
-                    "DOI preference saved on the upload. Confirm it when you publish on Hub."
-                } else {
-                    "No DOI preference saved on the upload."
-                }
-                .into(),
-            ],
+                lines
+            }
             ReviewSent::LimitReached { next_review_at } => vec![match next_review_at {
                 Some(at) => format!(
                     "Finalized without a Valency review: Hub's weekly limit on reviews was \
@@ -1631,6 +1637,9 @@ impl ReviewSent {
         }
     }
 }
+
+const REVIEW_ON_ITS_WAY: &str =
+    "Valency's review is on its way. Check or wait with: valency reviews status --wait 20m";
 
 pub fn report(outcome: &Outcome, ui: &impl Ui, json: bool) -> Exit {
     for (i, line) in outcome.lines().iter().enumerate() {

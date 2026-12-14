@@ -2,8 +2,9 @@
 //! last reply repeats, so a test scripts only the replies that change. Requests go through the
 //! same mapping as `Hub`'s, so answers Hub's routes can't take fail here too.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -46,6 +47,33 @@ pub enum Call {
         url: String,
         bytes: usize,
     },
+    Reviews {
+        selector: ReviewSelector,
+        view: ReviewReadView,
+        request: Option<ReviewRequestId>,
+    },
+    PostResponse {
+        scope: ReviewScope,
+        review: ReviewId,
+        new: NewResponse,
+    },
+    EditResponse {
+        scope: ReviewScope,
+        review: ReviewId,
+        response: ResponseId,
+        revision: ResponseRevision,
+        patch: ResponsePatch,
+    },
+    DeleteResponse {
+        scope: ReviewScope,
+        review: ReviewId,
+        response: ResponseId,
+        revision: ResponseRevision,
+    },
+    SetDone {
+        scope: ReviewScope,
+        change: CompletionChange,
+    },
 }
 
 type Queue<T, E = HubError> = VecDeque<Result<T, E>>;
@@ -85,6 +113,11 @@ routes! {
     discard / discard_replies: ();
     work / work_replies: Work;
     upload / upload_replies: (), UploadError;
+    reviews / reviews_replies: ReviewSnapshot;
+    post_response / post_response_replies: PostedResponse;
+    edit_response / edit_response_replies: ReviewResponse;
+    delete_response / delete_response_replies: ();
+    set_done / set_done_replies: Option<ResponsesDone>;
 }
 
 #[derive(Default)]
@@ -92,9 +125,23 @@ pub struct FakeHub {
     replies: RefCell<Replies>,
     calls: RefCell<Vec<Call>>,
     created: RefCell<Vec<Value>>,
+    review_delay: Cell<Duration>,
 }
 
 impl FakeHub {
+    pub fn review_delay(self, delay: Duration) -> Self {
+        self.review_delay.set(delay);
+        self
+    }
+
+    async fn slow<T>(&self, answer: T) -> T {
+        let delay = self.review_delay.get();
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        answer
+    }
+
     pub fn calls(&self) -> Vec<Call> {
         self.calls.borrow().clone()
     }
@@ -222,6 +269,110 @@ impl HubApi for FakeHub {
         };
         self.answer(call, |r| &mut r.upload)
     }
+
+    async fn reviews(
+        &self,
+        selector: &ReviewSelector,
+        view: ReviewReadView,
+        request: Option<ReviewRequestId>,
+    ) -> Result<ReviewSnapshot, HubError> {
+        let call = Call::Reviews {
+            selector: selector.clone(),
+            view,
+            request,
+        };
+        let snapshot = self.slow(self.answer(call, |r| &mut r.reviews)).await?;
+        Ok(match view {
+            ReviewReadView::Full => snapshot,
+            ReviewReadView::Status => ReviewSnapshot {
+                contents: ReviewContents::Headers(snapshot.review_ids()),
+                ..snapshot
+            },
+        })
+    }
+
+    async fn post_review_response(
+        &self,
+        scope: ReviewScope,
+        review: ReviewId,
+        new: &NewResponse,
+    ) -> Result<PostedResponse, HubError> {
+        let call = Call::PostResponse {
+            scope,
+            review,
+            new: new.clone(),
+        };
+        self.slow(self.answer(call, |r| &mut r.post_response)).await
+    }
+
+    async fn edit_review_response(
+        &self,
+        scope: ReviewScope,
+        review: ReviewId,
+        response: ResponseId,
+        revision: &ResponseRevision,
+        patch: &ResponsePatch,
+    ) -> Result<ReviewResponse, HubError> {
+        let call = Call::EditResponse {
+            scope,
+            review,
+            response,
+            revision: revision.clone(),
+            patch: patch.clone(),
+        };
+        self.slow(self.answer(call, |r| &mut r.edit_response)).await
+    }
+
+    async fn delete_review_response(
+        &self,
+        scope: ReviewScope,
+        review: ReviewId,
+        response: ResponseId,
+        revision: &ResponseRevision,
+    ) -> Result<(), HubError> {
+        let call = Call::DeleteResponse {
+            scope,
+            review,
+            response,
+            revision: revision.clone(),
+        };
+        self.slow(self.answer(call, |r| &mut r.delete_response))
+            .await
+    }
+
+    async fn set_review_responses_done(
+        &self,
+        scope: ReviewScope,
+        change: &CompletionChange,
+    ) -> Result<Option<ResponsesDone>, HubError> {
+        let call = Call::SetDone {
+            scope,
+            change: change.clone(),
+        };
+        self.slow(self.answer(call, |r| &mut r.set_done)).await
+    }
+}
+
+pub fn review_snapshot() -> ReviewSnapshot {
+    let w = serde_json::from_value(super::tests::example("ReviewSnapshotV1"))
+        .expect("the example parses");
+    convert::review_snapshot(w).expect("the example is a valid snapshot")
+}
+
+pub const VERSION: WorkVersionId =
+    WorkVersionId(Uuid::from_u128(0x64cc46fe_4739_47ed_9918_38a08c649407));
+pub const REVIEW: ReviewId = ReviewId(Uuid::from_u128(0x53097077_186c_4952_8902_18d94b741c3b));
+pub const REQUEST: ReviewRequestId =
+    ReviewRequestId(Uuid::from_u128(0x2f1e0d9c_8b7a_4654_9321_0fedcba98765));
+pub const EXAMPLE_WORK: WorkId = WorkId(Uuid::from_u128(0x0b6f3c2d_1e4f_4a5b_9c8d_7e6f5a4b3c2d));
+pub const RESPONSE: ResponseId =
+    ResponseId(Uuid::from_u128(0x8d7c6b5a_4f3e_4d2c_9b1a_0e9f8d7c6b5a));
+
+pub fn review_response() -> ReviewResponse {
+    let w: super::wire::ReviewResponseV1 =
+        serde_json::from_value(super::tests::example("ReviewResponseV1"))
+            .expect("the example parses");
+    w.into()
 }
 
 pub fn api_error(status: u16, code: &str) -> HubError {

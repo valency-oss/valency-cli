@@ -1,7 +1,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use reqwest::header::{HeaderMap, IF_MATCH, RETRY_AFTER};
+use reqwest::header::{ETAG, HeaderMap, IF_MATCH, RETRY_AFTER};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Method, RequestBuilder, Response};
 use serde::de::DeserializeOwned;
@@ -114,7 +114,23 @@ impl Hub {
             .base
             .join(&format!("api/cli/v1/{path}"))
             .expect("a relative path joins onto an http URL");
+        self.request_url(method, url)
+    }
+
+    fn request_url(&self, method: Method, url: Url) -> RequestBuilder {
         self.http.request(method, url).bearer_auth(&self.token.0)
+    }
+
+    fn api_url(&self, segments: &[&str]) -> Url {
+        let mut url = self
+            .base
+            .join("api/cli/v1/")
+            .expect("a relative path joins onto an http URL");
+        url.path_segments_mut()
+            .expect("an http URL has path segments")
+            .pop_if_empty()
+            .extend(segments);
+        url
     }
 
     /// A 429 is refused before Hub acts on the request, so sending it again is safe for every
@@ -163,14 +179,36 @@ impl Hub {
         Err(err)
     }
 
+    async fn read_review<T: DeserializeOwned>(
+        response: Response,
+    ) -> Result<(T, u16, Option<String>), HubError> {
+        let status = response.status().as_u16();
+        let etag = response
+            .headers()
+            .get(ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let body = response.bytes().await.map_err(|e| no_answer(&e))?;
+        let parsed = serde_json::from_slice(&body).map_err(|e| {
+            HubError::unexpected(
+                status,
+                format!(
+                    "the reviews' JSON doesn't match this CLI ({:?} error at line {}, column {})",
+                    e.classify(),
+                    e.line(),
+                    e.column()
+                ),
+            )
+        })?;
+        Ok((parsed, status, etag))
+    }
+
     async fn read<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T, HubError> {
         let response = self.send(request).await?;
         let status = response.status().as_u16();
         let body = response.bytes().await.map_err(|e| no_answer(&e))?;
-        serde_json::from_slice(&body).map_err(|e| HubError::Unexpected {
-            status,
-            detail: format!("{e}, in {}", snippet(&body)),
-        })
+        serde_json::from_slice(&body)
+            .map_err(|e| HubError::unexpected(status, format!("{e}, in {}", snippet(&body))))
     }
 }
 
@@ -252,10 +290,7 @@ impl HubApi for Hub {
     async fn metadata(&self, id: SubmissionId) -> Result<(Metadata, Etag), HubError> {
         let request = self.request(Method::GET, &format!("submissions/{id}/metadata"));
         let read: serde_json::Value = self.read(request).await?;
-        Metadata::from_read(read).map_err(|e| HubError::Unexpected {
-            status: 200,
-            detail: e.to_string(),
-        })
+        Metadata::from_read(read).map_err(|e| HubError::unexpected(200, e.to_string()))
     }
 
     async fn save_metadata(
@@ -318,10 +353,7 @@ impl HubApi for Hub {
         let w: wire::WorkV1 = self
             .read(self.request(Method::GET, &format!("works/{id}")))
             .await?;
-        Work::try_from(w).map_err(|detail| HubError::Unexpected {
-            status: 200,
-            detail,
-        })
+        Work::try_from(w).map_err(|detail| HubError::unexpected(200, detail))
     }
 
     async fn upload(&self, to: &PresignedPost, archive: &Packed) -> Result<(), UploadError> {
@@ -356,6 +388,142 @@ impl HubApi for Hub {
             detail: snippet(&body),
         })
     }
+
+    async fn reviews(
+        &self,
+        selector: &ReviewSelector,
+        view: ReviewReadView,
+        request: Option<ReviewRequestId>,
+    ) -> Result<ReviewSnapshot, HubError> {
+        let (collection, id) = match selector {
+            ReviewSelector::Work(key) => ("works", key.to_string()),
+            ReviewSelector::Version(v) => ("work-versions", v.to_string()),
+            ReviewSelector::Submission(s) => ("submissions", s.to_string()),
+        };
+        let mut url = self.api_url(&[collection, &id, "reviews"]);
+        {
+            let mut query = url.query_pairs_mut();
+            query.append_pair("view", view.key());
+            if let Some(request) = request {
+                query.append_pair("request_id", &request.to_string());
+            }
+        }
+        let response = self.send_once(self.request_url(Method::GET, url)).await?;
+        let (w, status, _): (wire::ReviewSnapshotV1, _, _) = Self::read_review(response).await?;
+        let snapshot =
+            convert::review_snapshot(w).map_err(|detail| HubError::unexpected(status, detail))?;
+        match (view, &snapshot.contents) {
+            (ReviewReadView::Full, ReviewContents::Headers(_)) => Err(HubError::unexpected(
+                status,
+                "a full read came back without items",
+            )),
+            _ => Ok(snapshot),
+        }
+    }
+
+    async fn post_review_response(
+        &self,
+        scope: ReviewScope,
+        review: ReviewId,
+        new: &NewResponse,
+    ) -> Result<PostedResponse, HubError> {
+        let path = format!("{}/reviews/{review}/responses", scope.path());
+        let request = self
+            .request(Method::POST, &path)
+            .json(&convert::new_response(new));
+        let (w, status, etag): (wire::ReviewResponseV1, _, _) =
+            Self::read_review(self.send(request).await?).await?;
+        let created = match status {
+            201 => true,
+            200 => false,
+            other => return Err(receipt_invalid(other, "a post answers 201 or 200")),
+        };
+        let response: ReviewResponse = with_etag(w.into(), etag);
+        if response.id != new.id {
+            return Err(receipt_invalid(status, "the answer names another response"));
+        }
+        Ok(PostedResponse { response, created })
+    }
+
+    async fn edit_review_response(
+        &self,
+        scope: ReviewScope,
+        review: ReviewId,
+        response: ResponseId,
+        revision: &ResponseRevision,
+        patch: &ResponsePatch,
+    ) -> Result<ReviewResponse, HubError> {
+        let path = format!("{}/reviews/{review}/responses/{response}", scope.path());
+        let request = self
+            .request(Method::PATCH, &path)
+            .header(IF_MATCH, revision.if_match())
+            .json(&convert::response_patch(patch));
+        let (w, status, etag): (wire::ReviewResponseV1, _, _) =
+            Self::read_review(self.send(request).await?).await?;
+        if status != 200 {
+            return Err(receipt_invalid(status, "an edit answers 200"));
+        }
+        let edited: ReviewResponse = with_etag(w.into(), etag);
+        if edited.id != response {
+            return Err(receipt_invalid(status, "the answer names another response"));
+        }
+        Ok(edited)
+    }
+
+    async fn delete_review_response(
+        &self,
+        scope: ReviewScope,
+        review: ReviewId,
+        response: ResponseId,
+        revision: &ResponseRevision,
+    ) -> Result<(), HubError> {
+        let path = format!("{}/reviews/{review}/responses/{response}", scope.path());
+        let request = self
+            .request(Method::DELETE, &path)
+            .header(IF_MATCH, revision.if_match());
+        let status = self.send(request).await?.status().as_u16();
+        if status != 204 {
+            return Err(receipt_invalid(status, "a delete answers 204"));
+        }
+        Ok(())
+    }
+
+    async fn set_review_responses_done(
+        &self,
+        scope: ReviewScope,
+        change: &CompletionChange,
+    ) -> Result<Option<ResponsesDone>, HubError> {
+        let path = format!("{}/review-responses-done", scope.path());
+        let request = self
+            .request(Method::PUT, &path)
+            .json(&convert::completion(change));
+        let (w, status, _): (wire::ReviewResponsesDoneResultV1, _, _) =
+            Self::read_review(self.send(request).await?).await?;
+        if status != 200 {
+            return Err(receipt_invalid(status, "the done mark answers 200"));
+        }
+        let done = w.responses_done.map(ResponsesDone::from);
+        match (change, &done) {
+            (CompletionChange::Acknowledge(_), None) => {
+                Err(receipt_invalid(status, "the answer has no done mark"))
+            }
+            (CompletionChange::Clear, Some(_)) => {
+                Err(receipt_invalid(status, "the answer still has a done mark"))
+            }
+            _ => Ok(done),
+        }
+    }
+}
+
+fn receipt_invalid(status: u16, why: &str) -> HubError {
+    HubError::unexpected(status, format!("not a receipt for this write: {why}"))
+}
+
+fn with_etag(mut response: ReviewResponse, etag: Option<String>) -> ReviewResponse {
+    if response.viewer_can_edit && response.revision.is_none() {
+        response.revision = etag.and_then(|tag| ResponseRevision::from_wire(&tag));
+    }
+    response
 }
 
 #[cfg(test)]
@@ -1175,6 +1343,497 @@ mod tests {
         assert_eq!(
             format!("{:?}", Token::parse(Some("tok_ab".into())).unwrap()),
             "Token(…)"
+        );
+    }
+
+    mod reviews {
+        use super::*;
+        use crate::hub::fake::{REQUEST, RESPONSE, REVIEW, VERSION};
+        use wiremock::matchers::query_param;
+
+        fn new_response() -> NewResponse {
+            NewResponse {
+                id: RESPONSE,
+                finding: FindingId::parse("weakness-1").unwrap(),
+                stance: ResponseStance::WillAddress,
+                body: ResponseBody::parse("We will state it.").unwrap(),
+            }
+        }
+
+        fn revision() -> ResponseRevision {
+            ResponseRevision::parse("q8v1nYbKXJ9m3FQx2c0wT7dLr5uHeZ4aPjS6gNoBi1k").unwrap()
+        }
+
+        const HEADER_REVISION: &str = "-8v1nYbKXJ9m3FQx2c0wT7dLr5uHeZ4aPjS6gNoBi1k";
+
+        #[tokio::test]
+        async fn each_selector_reads_its_route_with_the_view_and_request() {
+            let server = MockServer::start().await;
+            let mut status = example("ReviewSnapshotV1");
+            status["items"] = Value::Null;
+            for (route, view) in [
+                ("works/W_7h3pd2qa_v2/reviews", "full"),
+                (&*format!("work-versions/{VERSION}/reviews"), "status"),
+                (&*format!("submissions/{SUBMISSION}/reviews"), "status"),
+            ] {
+                let body = if view == "full" {
+                    example("ReviewSnapshotV1")
+                } else {
+                    status.clone()
+                };
+                Mock::given(method("GET"))
+                    .and(path(format!("/api/cli/v1/{route}")))
+                    .and(query_param("view", view))
+                    .and(header("authorization", format!("Bearer {TOKEN}")))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                    .expect(1)
+                    .mount(&server)
+                    .await;
+            }
+            let hub = hub(&server);
+
+            let full = hub
+                .reviews(
+                    &ReviewSelector::Work(WorkKey::parse("W_7h3pd2qa_v2").unwrap()),
+                    ReviewReadView::Full,
+                    None,
+                )
+                .await
+                .unwrap();
+            let by_version = hub
+                .reviews(
+                    &ReviewSelector::Version(VERSION),
+                    ReviewReadView::Status,
+                    None,
+                )
+                .await
+                .unwrap();
+            hub.reviews(
+                &ReviewSelector::Submission(SUBMISSION),
+                ReviewReadView::Status,
+                None,
+            )
+            .await
+            .unwrap();
+
+            let reviews = full.reviews().unwrap();
+            assert_eq!(reviews[0].id, REVIEW);
+            assert_eq!(reviews[0].findings[0].id.as_str(), "weakness-1");
+            assert_eq!(
+                reviews[0].findings[0].severity,
+                Some(crate::hub::Severity::Major)
+            );
+            assert_eq!(
+                full.target,
+                ReviewTarget::Version {
+                    work: crate::hub::fake::EXAMPLE_WORK,
+                    version: VERSION,
+                    number: None
+                }
+            );
+            assert_eq!(full.lifecycle, ReviewLifecycle::Draft);
+            assert_eq!(full.request.as_ref().unwrap().id, REQUEST);
+            assert_eq!(by_version.contents, ReviewContents::Headers(vec![REVIEW]));
+        }
+
+        #[tokio::test]
+        async fn a_request_id_goes_in_the_query() {
+            let server = MockServer::start().await;
+            Mock::given(path(format!("/api/cli/v1/work-versions/{VERSION}/reviews")))
+                .and(query_param("view", "full"))
+                .and(query_param("request_id", REQUEST.to_string()))
+                .respond_with(ResponseTemplate::new(200).set_body_json(example("ReviewSnapshotV1")))
+                .expect(1)
+                .mount(&server)
+                .await;
+
+            hub(&server)
+                .reviews(
+                    &ReviewSelector::Version(VERSION),
+                    ReviewReadView::Full,
+                    Some(REQUEST),
+                )
+                .await
+                .unwrap();
+        }
+
+        #[tokio::test]
+        async fn a_review_read_is_sent_once_even_when_rate_limited() {
+            let server = MockServer::start().await;
+            Mock::given(path(format!("/api/cli/v1/work-versions/{VERSION}/reviews")))
+                .respond_with(limited(Some("7")))
+                .expect(1)
+                .mount(&server)
+                .await;
+
+            let err = hub(&server)
+                .reviews(
+                    &ReviewSelector::Version(VERSION),
+                    ReviewReadView::Status,
+                    None,
+                )
+                .await
+                .unwrap_err();
+
+            assert!(
+                matches!(err, HubError::RateLimited { retry_after: Some(d) } if d == Duration::from_secs(7)),
+                "{err:?}"
+            );
+        }
+
+        #[tokio::test]
+        async fn an_unreadable_snapshot_names_no_review_text() {
+            let server = MockServer::start().await;
+            let mut body = example("ReviewSnapshotV1");
+            body["items"][0]["findings"][0]["kind"] = json!({ "secret": "unpublished words" });
+            body["items"][0]["id"] = json!("not a uuid, unpublished words");
+            Mock::given(path(format!("/api/cli/v1/work-versions/{VERSION}/reviews")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&server)
+                .await;
+            let mut mismatched = example("ReviewSnapshotV1");
+            mismatched["review_ids"] = json!([]);
+            Mock::given(path(format!(
+                "/api/cli/v1/submissions/{SUBMISSION}/reviews"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(mismatched))
+            .mount(&server)
+            .await;
+            let hub = hub(&server);
+
+            let garbled = hub
+                .reviews(
+                    &ReviewSelector::Version(VERSION),
+                    ReviewReadView::Full,
+                    None,
+                )
+                .await
+                .unwrap_err();
+            let mismatched = hub
+                .reviews(
+                    &ReviewSelector::Submission(SUBMISSION),
+                    ReviewReadView::Full,
+                    None,
+                )
+                .await
+                .unwrap_err();
+
+            assert_eq!(garbled.code(), "hub_response_invalid");
+            assert!(!garbled.to_string().contains("unpublished"), "{garbled}");
+            assert!(
+                mismatched
+                    .to_string()
+                    .contains("items don't match review_ids"),
+                "{mismatched}"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_post_tells_a_new_response_from_a_replay() {
+            for (status, created) in [(201, true), (200, false)] {
+                let server = MockServer::start().await;
+                Mock::given(method("POST"))
+                    .and(path(format!(
+                        "/api/cli/v1/work-versions/{VERSION}/reviews/{REVIEW}/responses"
+                    )))
+                    .and(body_json(example("NewReviewResponseV1")))
+                    .respond_with(
+                        ResponseTemplate::new(status)
+                            .insert_header("etag", format!("\"{}\"", revision()))
+                            .set_body_json(example("ReviewResponseV1")),
+                    )
+                    .expect(1)
+                    .mount(&server)
+                    .await;
+                let mut new = new_response();
+                new.body =
+                    ResponseBody::parse("We will state the variance assumption next to the bound.")
+                        .unwrap();
+
+                let posted = hub(&server)
+                    .post_review_response(ReviewScope::Version(VERSION), REVIEW, &new)
+                    .await
+                    .unwrap();
+
+                assert_eq!(posted.created, created);
+                assert_eq!(posted.response.id, RESPONSE);
+                assert_eq!(posted.response.revision, Some(revision()));
+            }
+        }
+
+        #[tokio::test]
+        async fn the_etag_gives_the_revision_when_the_body_has_none() {
+            let server = MockServer::start().await;
+            let mut body = example("ReviewResponseV1");
+            body["revision"] = Value::Null;
+            Mock::given(method("POST"))
+                .respond_with(
+                    ResponseTemplate::new(201)
+                        .insert_header("etag", format!("\"{HEADER_REVISION}\""))
+                        .set_body_json(body),
+                )
+                .mount(&server)
+                .await;
+
+            let posted = hub(&server)
+                .post_review_response(ReviewScope::Submission(SUBMISSION), REVIEW, &new_response())
+                .await
+                .unwrap();
+
+            assert_eq!(posted.response.revision.unwrap().as_str(), HEADER_REVISION);
+            let request = &server.received_requests().await.unwrap()[0];
+            assert_eq!(
+                request.url.path(),
+                format!("/api/cli/v1/submissions/{SUBMISSION}/reviews/{REVIEW}/responses")
+            );
+        }
+
+        #[tokio::test]
+        async fn an_edit_and_a_delete_send_the_revision_as_one_strong_tag() {
+            let server = MockServer::start().await;
+            let route = format!(
+                "/api/cli/v1/work-versions/{VERSION}/reviews/{REVIEW}/responses/{RESPONSE}"
+            );
+            Mock::given(method("PATCH"))
+                .and(path(&route))
+                .and(header("if-match", format!("\"{}\"", revision())))
+                .and(body_json(json!({ "status": "addressed" })))
+                .respond_with(ResponseTemplate::new(200).set_body_json(example("ReviewResponseV1")))
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("DELETE"))
+                .and(path(&route))
+                .and(header("if-match", format!("\"{}\"", revision())))
+                .respond_with(ResponseTemplate::new(204))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let hub = hub(&server);
+            let patch = ResponsePatch::new(Some(ResponseStance::Addressed), None).unwrap();
+
+            hub.edit_review_response(
+                ReviewScope::Version(VERSION),
+                REVIEW,
+                RESPONSE,
+                &revision(),
+                &patch,
+            )
+            .await
+            .unwrap();
+            hub.delete_review_response(
+                ReviewScope::Version(VERSION),
+                REVIEW,
+                RESPONSE,
+                &revision(),
+            )
+            .await
+            .unwrap();
+        }
+
+        #[tokio::test]
+        async fn the_done_mark_is_a_put_of_the_seen_reviews_or_a_clear() {
+            let server = MockServer::start().await;
+            let route = format!("/api/cli/v1/work-versions/{VERSION}/review-responses-done");
+            Mock::given(method("PUT"))
+                .and(path(&route))
+                .and(body_json(example("MarkReviewResponsesV1")))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(example("ReviewResponsesDoneResultV1")),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("PUT"))
+                .and(path(&route))
+                .and(body_json(json!({ "done": false, "review_ids": [] })))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(json!({ "responses_done": null })),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+            let hub = hub(&server);
+            let seen = crate::hub::SeenReviews::new([REVIEW]).unwrap();
+
+            let done = hub
+                .set_review_responses_done(
+                    ReviewScope::Version(VERSION),
+                    &CompletionChange::Acknowledge(seen),
+                )
+                .await
+                .unwrap();
+            let cleared = hub
+                .set_review_responses_done(ReviewScope::Version(VERSION), &CompletionChange::Clear)
+                .await
+                .unwrap();
+
+            assert_eq!(done.unwrap().done_by, "user-3f9a2c");
+            assert_eq!(cleared, None);
+        }
+
+        #[tokio::test]
+        async fn a_write_answer_that_isnt_its_receipt_is_unreadable() {
+            let response_route =
+                format!("/api/cli/v1/work-versions/{VERSION}/reviews/{REVIEW}/responses");
+            let one_route = format!("{response_route}/{RESPONSE}");
+            let done_route = format!("/api/cli/v1/work-versions/{VERSION}/review-responses-done");
+            let mut other = example("ReviewResponseV1");
+            other["id"] = json!(uuid::Uuid::from_u128(9).to_string());
+            let scope = ReviewScope::Version(VERSION);
+            let patch = ResponsePatch::new(Some(ResponseStance::Addressed), None).unwrap();
+            let seen =
+                || CompletionChange::Acknowledge(crate::hub::SeenReviews::new([REVIEW]).unwrap());
+
+            let cases: Vec<(&str, &str, ResponseTemplate)> = vec![
+                (
+                    "POST",
+                    &response_route,
+                    ResponseTemplate::new(202).set_body_json(example("ReviewResponseV1")),
+                ),
+                (
+                    "POST",
+                    &response_route,
+                    ResponseTemplate::new(200).set_body_json(other.clone()),
+                ),
+                (
+                    "PATCH",
+                    &one_route,
+                    ResponseTemplate::new(200).set_body_json(other.clone()),
+                ),
+                (
+                    "PATCH",
+                    &one_route,
+                    ResponseTemplate::new(201).set_body_json(example("ReviewResponseV1")),
+                ),
+                (
+                    "DELETE",
+                    &one_route,
+                    ResponseTemplate::new(200).set_body_string("<html>Sign in</html>"),
+                ),
+                (
+                    "PUT",
+                    &done_route,
+                    ResponseTemplate::new(200).set_body_json(json!({})),
+                ),
+                (
+                    "PUT",
+                    &done_route,
+                    ResponseTemplate::new(200)
+                        .set_body_json(example("ReviewResponsesDoneResultV1")),
+                ),
+            ];
+            for (i, (verb, route, answer)) in cases.into_iter().enumerate() {
+                let server = MockServer::start().await;
+                Mock::given(method(verb))
+                    .and(path(route))
+                    .respond_with(answer)
+                    .mount(&server)
+                    .await;
+                let hub = hub(&server);
+                let err = match (verb, i) {
+                    ("POST", _) => hub
+                        .post_review_response(scope, REVIEW, &new_response())
+                        .await
+                        .map(drop),
+                    ("PATCH", _) => hub
+                        .edit_review_response(scope, REVIEW, RESPONSE, &revision(), &patch)
+                        .await
+                        .map(drop),
+                    ("DELETE", _) => {
+                        hub.delete_review_response(scope, REVIEW, RESPONSE, &revision())
+                            .await
+                    }
+                    (_, 5) => hub
+                        .set_review_responses_done(scope, &seen())
+                        .await
+                        .map(drop),
+                    _ => hub
+                        .set_review_responses_done(scope, &CompletionChange::Clear)
+                        .await
+                        .map(drop),
+                }
+                .unwrap_err();
+                assert_eq!(err.code(), "hub_response_invalid", "case {i}: {err:?}");
+            }
+        }
+
+        #[tokio::test]
+        async fn review_errors_keep_hubs_code_and_their_ids() {
+            let server = MockServer::start().await;
+            let moved = json!({ "error": {
+                "code": "review_target_moved", "message": "The upload was finalized.",
+                "work_version_id": VERSION.to_string(),
+            }});
+            let missing = json!({ "error": {
+                "code": "review_finding_not_found", "message": "No such finding.",
+                "review_finding_id": "weakness-9",
+            }});
+            let changed = json!({ "error": {
+                "code": "review_response_changed", "message": "It changed.",
+            }});
+            Mock::given(method("POST"))
+                .and(path(format!(
+                    "/api/cli/v1/submissions/{SUBMISSION}/reviews/{REVIEW}/responses"
+                )))
+                .respond_with(ResponseTemplate::new(409).set_body_json(moved))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path(format!(
+                    "/api/cli/v1/work-versions/{VERSION}/reviews/{REVIEW}/responses"
+                )))
+                .respond_with(ResponseTemplate::new(422).set_body_json(missing))
+                .mount(&server)
+                .await;
+            Mock::given(method("DELETE"))
+                .respond_with(ResponseTemplate::new(409).set_body_json(changed))
+                .mount(&server)
+                .await;
+            let hub = hub(&server);
+
+            let moved = hub
+                .post_review_response(ReviewScope::Submission(SUBMISSION), REVIEW, &new_response())
+                .await
+                .unwrap_err();
+            let missing = hub
+                .post_review_response(ReviewScope::Version(VERSION), REVIEW, &new_response())
+                .await
+                .unwrap_err();
+            let changed = hub
+                .delete_review_response(
+                    ReviewScope::Version(VERSION),
+                    REVIEW,
+                    RESPONSE,
+                    &revision(),
+                )
+                .await
+                .unwrap_err();
+
+            let (HubError::Api(moved), HubError::Api(missing)) = (&moved, &missing) else {
+                panic!("{moved:?} {missing:?}");
+            };
+            assert_eq!(moved.work_version_id, Some(VERSION));
+            assert_eq!(missing.review_finding_id.as_deref(), Some("weakness-9"));
+            assert_eq!(
+                missing.question, None,
+                "finding_id stays the duplicate question's"
+            );
+            assert_eq!(changed.code(), "review_response_changed");
+        }
+    }
+
+    #[test]
+    fn an_api_url_escapes_each_segment() {
+        let hub = Hub::new(
+            "https://example.test/hub",
+            Token::parse(Some(TOKEN.into())).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            hub.api_url(&["works", "a/b?c#d", "reviews"]).as_str(),
+            "https://example.test/hub/api/cli/v1/works/a%2Fb%3Fc%23d/reviews"
         );
     }
 
