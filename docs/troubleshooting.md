@@ -73,6 +73,14 @@ Resolve it in one of two ways:
 - Open `review_url` on Hub and answer the duplicate notice there, then rerun `valency submit`.
 - Rerun `valency submit` with `--answer-duplicate` and `--duplicate-work <match.work.id>` (see [Command reference](commands.md#valency-submit)).
 
+### `valency submit` stops with `paper_choice_needed`
+
+A PDF in the folder could be the paper beside the LaTeX main file, or the folder has several PDFs and no `.tex` file, and `valency.toml` sets neither `pdf` nor `tex`. At a terminal, `submit` asks which to send; with `--yes`, `--json`, or no terminal, it stops before sending anything and lists the candidates. Set `pdf` or `tex` in `valency.toml`, or pass `--pdf` or `--tex`. Prefer submitting PDFs over LaTeX files where possible. See [A PDF beside the LaTeX source](valency-toml.md#a-pdf-beside-the-latex-source).
+
+### `valency submit` stops with `pdf_stale`
+
+The PDF it would send is older than a `.tex` file in the folder, so it may not match your source. Rebuild the PDF and run `submit` again. To send it as it is, pass `--stale-pdf allow` (or name it with `--pdf FILE`); to send the LaTeX, pass `--stale-pdf use_latex` or `--tex FILE`. To decide every time, set `stale_pdf` (see [A PDF older than its source](valency-toml.md#a-pdf-older-than-its-source)).
+
 ### `valency submit` says "nothing changed" after changing `--tex`
 
 `valency submit` checks whether the archive bytes changed. Changing `--tex` without changing any file in the folder leaves the archive unchanged. Edit a file in the paper folder or pass `--pdf` if you intend to send a different artifact.

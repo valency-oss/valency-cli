@@ -59,8 +59,8 @@ it; never print the environment. For token problems, give the researcher the err
 These are **the researcher's call**. With the researcher present, propose options from `reference`
 and `draft`, ask, and record exactly what they answer. On the unattended path, fill them as above:
 
-- **Which file is the paper**, first, when `paper.ambiguous`: one of `paper.candidates`, or a built
-  PDF such as `build/main.pdf`. Then rerun step 2 with `--pdf` or `--tex` for its author draft.
+- **Which file is the paper**, first, when `paper.ambiguous`: one of `paper.candidates` (prefer a
+  PDF where possible), then rerun step 2 with `--pdf` or `--tex`. Unattended: report it and stop.
 - **The license**, any earlier publication (a DOI or URL), and the review and DOI (`review_choice`).
 - **The fields, topics and keywords.**
 - **The authors.** Show the draft in byline order and have them confirm each name, the order and

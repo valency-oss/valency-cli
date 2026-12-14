@@ -12,6 +12,11 @@ use crate::answers::Answers;
 use crate::archive::{self, Limits, Listing, PackError, Packed, Reason};
 use crate::cli::CliError;
 
+mod proposal;
+pub use proposal::{
+    Proposal, StaleFrom, candidates, needs_choice, newer_tex, proposal, stale_setting,
+};
+
 /// How much of a `.tex` file Hub reads to decide whether it is a LaTeX main file.
 pub const HEAD_BYTES: u64 = 65_536;
 
@@ -58,6 +63,8 @@ pub enum By {
     ValencyToml,
     /// `init --answers`.
     Answers,
+    /// Typed at the paper question.
+    Prompt,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +87,7 @@ impl PaperError {
             By::Flag => format!("--{} {}", choice.key(), choice.path()),
             By::ValencyToml => format!("{} = \"{}\" in valency.toml", choice.key(), choice.path()),
             By::Answers => format!("\"{}\": \"{}\" in the answers", choice.key(), choice.path()),
+            By::Prompt => choice.path().to_owned(),
         };
         PaperError {
             named,
@@ -188,6 +196,16 @@ pub fn list_uncapped(root: &Path) -> Result<Listing, PackError> {
             ..Limits::HUB
         },
     )
+}
+
+/// A file typed at the paper question, checked as `--pdf` or `--tex` would be.
+pub fn check_typed(root: &Path, choice: Choice) -> Result<Result<Choice, PaperError>, PackError> {
+    let listing = listing_for(root, &choice)?;
+    let chosen = Chosen {
+        choice,
+        by: By::Prompt,
+    };
+    Ok(check(root, &listing, &chosen))
 }
 
 fn listing_for(root: &Path, choice: &Choice) -> Result<Listing, PackError> {
@@ -312,6 +330,7 @@ pub fn check(root: &Path, listing: &Listing, chosen: &Chosen) -> Result<Choice, 
     Ok(choice.with_path(name))
 }
 
+#[cfg(test)]
 /// The archive `submit` sends, and the file chosen as the paper, checked. `--pdf` sends only
 /// that PDF, at the archive's top level, so any Hub reads the archive as that PDF.
 pub fn pack(
@@ -319,7 +338,14 @@ pub fn pack(
     flag: Option<Choice>,
     answers: &Answers,
 ) -> Result<(Packed, Option<Chosen>), CliError> {
-    let Some(chosen) = chosen(flag, answers).map_err(CliError::Paper)? else {
+    pack_chosen(root, chosen(flag, answers).map_err(CliError::Paper)?)
+}
+
+pub fn pack_chosen(
+    root: &Path,
+    chosen: Option<Chosen>,
+) -> Result<(Packed, Option<Chosen>), CliError> {
+    let Some(chosen) = chosen else {
         return Ok((not_empty(archive::pack(root)?)?, None));
     };
     let listing = listing_for(root, &chosen.choice)?;
@@ -456,6 +482,10 @@ impl Survey {
         }
     }
 
+    pub fn has_main_file(&self) -> bool {
+        !self.roots.is_empty()
+    }
+
     /// Whether a researcher should choose: a LaTeX main file and a PDF at the top level,
     /// several LaTeX main files, or several PDFs and no `.tex` file.
     pub fn ambiguous(&self) -> bool {
@@ -504,21 +534,19 @@ impl Survey {
                 self.roots.len()
             ));
         }
+        // With no choice, submit offers a PDF beside the main file in place of this warning.
+        if chosen.is_none() {
+            return out;
+        }
         let stem = root.rsplit('/').next().unwrap_or(root);
         let stem = &stem[..stem.len() - ".tex".len()];
         if let Some(pdf) = self
             .top_level_pdfs()
             .find(|p| p[..p.len() - ".pdf".len()] == *stem)
         {
-            let choose = if chosen.is_some() {
-                String::new()
-            } else {
-                format!("To confirm the LaTeX is the paper, pass --tex {root}. ")
-            };
             out.push(format!(
-                "{pdf} goes to Hub as a file beside {root}, which Hub reads as the paper. \
-                 {choose}To leave {pdf} out, add it to .hubignore; to send only the PDF, pass \
-                 --pdf {pdf}."
+                "{pdf} goes to Hub as a file beside {root}, which Hub reads as the paper. To \
+                 leave {pdf} out, add it to .hubignore; to send only the PDF, pass --pdf {pdf}."
             ));
         }
         out

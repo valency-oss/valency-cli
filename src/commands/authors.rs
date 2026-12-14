@@ -158,7 +158,10 @@ fn saved(mut authors: Vec<Author>, user: &User, book: &[BookEntry]) -> Draft {
 /// chapter files still sends the one that holds the byline. `only` sends just the main file the
 /// researcher chose, so Hub reads its byline and no other.
 fn tex_heads(root: &Path, only: Option<&str>) -> Result<Vec<TexHead>, CliError> {
-    let listing = archive::list(root, Limits::HUB)?;
+    let listing = match only {
+        Some(_) => crate::paper::list_uncapped(root)?,
+        None => archive::list(root, Limits::HUB)?,
+    };
     let mut tex = listing
         .files()
         .filter(|(name, rel)| {
@@ -1000,5 +1003,24 @@ mod tests {
         assert_eq!(person.given_names, "Publication Name");
         assert_eq!(person.email.as_ref().unwrap().as_str(), user.email);
         assert!(person.submitter);
+    }
+
+    #[test]
+    fn one_named_main_file_is_read_whatever_else_the_folder_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("main.tex"),
+            "\\documentclass{article}\\begin{document}",
+        )
+        .unwrap();
+        fs::File::create(dir.path().join("data.bin"))
+            .unwrap()
+            .set_len(Limits::HUB.file_bytes + 1)
+            .unwrap();
+
+        let heads = tex_heads(dir.path(), Some("main.tex")).unwrap();
+
+        assert_eq!(heads.len(), 1);
+        assert_eq!(heads[0].path, "main.tex");
     }
 }

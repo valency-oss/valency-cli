@@ -14,7 +14,7 @@ use crate::cli::CliError;
 use crate::commands::authors;
 use crate::hub::{HubApi, Reference};
 use crate::output::{err, errln, outln};
-use crate::paper::{self, By, Choice, Chosen, Survey};
+use crate::paper::{self, By, Choice, Chosen, Proposal, Survey};
 use crate::valency_toml;
 
 /// With `--json`, one object: `reference` is what `GET reference` returns, `draft` is the merged
@@ -33,10 +33,12 @@ pub async fn questions(
     let entries = book.as_ref().map_or(&[][..], AuthorsBook::entries);
     let listed = paper::list_uncapped(root)?;
     let survey = Survey::of(root, &listed)?;
+    let matching = paper::proposal(root, &listed, &survey);
     let chosen = chosen(root, &listed, paper)?;
     let choice = chosen.as_ref().map(|c| &c.choice);
-    let draft = authors::draft(hub, root, &me.user, entries, choice).await?;
-    let paper = paper_json(&survey, choice);
+    let draft_from = Proposal::draft_source(matching.as_ref(), choice);
+    let draft = authors::draft(hub, root, &me.user, entries, draft_from.as_ref()).await?;
+    let paper = paper_json(&survey, matching.as_ref(), choice);
     let suggested = valency_toml::read_review_choice(&root.join("valency.toml"))
         .ok()
         .flatten()
@@ -56,7 +58,10 @@ pub async fn questions(
         err!("{}", listing(&reference));
         err!("{}", authors::listing(&draft, &me.user.organizations));
         let said = matches!(draft.source, authors::Source::Pdf(_));
-        err!("{}", paper_listing(&survey, chosen.as_ref(), said));
+        err!(
+            "{}",
+            paper_listing(&survey, matching.as_ref(), chosen.as_ref(), said)
+        );
         err!("{}", review_choice_listing(suggested));
     }
     Ok(())
@@ -99,24 +104,45 @@ fn choice_json(choice: &Choice) -> Value {
     json!({ choice.key(): choice.path() })
 }
 
-fn paper_json(survey: &Survey, chosen: Option<&Choice>) -> Value {
+fn recommended(proposal: Option<&Proposal>, choice: &Choice) -> bool {
+    proposal
+        .and_then(Proposal::recommended)
+        .is_some_and(|pdf| *choice == Choice::Pdf(pdf.to_owned()))
+}
+
+fn paper_json(survey: &Survey, matching: Option<&Proposal>, chosen: Option<&Choice>) -> Value {
     let reading = chosen.map_or_else(|| survey.reading(), Choice::reading);
+    let candidates: Vec<Value> = paper::candidates(survey, matching)
+        .iter()
+        .map(|choice| {
+            let mut out = choice_json(choice);
+            if recommended(matching, choice) {
+                out["recommended"] = json!(true);
+            }
+            out
+        })
+        .collect();
     json!({
-        "ambiguous": survey.ambiguous(),
-        "candidates": survey.candidates().iter().map(choice_json).collect::<Vec<_>>(),
+        "ambiguous": paper::needs_choice(survey, matching),
+        "candidates": candidates,
         "chosen": chosen.map(choice_json),
         "hub_reads": reading.json(),
     })
 }
 
 /// `reading_said`: the author draft already said how Hub will read the paper.
-fn paper_listing(survey: &Survey, chosen: Option<&Chosen>, reading_said: bool) -> String {
+fn paper_listing(
+    survey: &Survey,
+    matching: Option<&Proposal>,
+    chosen: Option<&Chosen>,
+    reading_said: bool,
+) -> String {
     let mut out = match chosen {
         Some(Chosen { choice, by }) => format!(
             "The paper (pdf or tex), from {}: {} {}\n",
             match by {
                 By::Flag => format!("--{}", choice.key()),
-                By::ValencyToml | By::Answers => "valency.toml".to_owned(),
+                By::ValencyToml | By::Answers | By::Prompt => "valency.toml".to_owned(),
             },
             choice.key(),
             choice.path()
@@ -124,10 +150,14 @@ fn paper_listing(survey: &Survey, chosen: Option<&Chosen>, reading_said: bool) -
         None => String::new(),
     };
     let chosen = chosen.map(|c| &c.choice);
-    if chosen.is_none() && survey.ambiguous() {
+    if chosen.is_none() && paper::needs_choice(survey, matching) {
         out += "The paper could be any of these; ask which (pdf or tex):\n";
-        for choice in survey.candidates() {
-            let _ = writeln!(out, "  {} {}", choice.key(), choice.path());
+        for choice in paper::candidates(survey, matching) {
+            let _ = write!(out, "  {} {}", choice.key(), choice.path());
+            if recommended(matching, &choice) {
+                out += " (recommended)";
+            }
+            out.push('\n');
         }
     }
     if !reading_said {

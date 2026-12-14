@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::answers::{Answers, HubPointer, ReviewChoice};
+use crate::answers::{Answers, HubPointer, ReviewChoice, StalePdf};
 use crate::archive::{Packed, Sha256};
 use crate::cli::CliError;
 use crate::commands::init::AnswersError;
@@ -24,6 +24,7 @@ use crate::ui::{PromptError, Ui};
 use crate::valency_toml;
 
 pub mod dry_run;
+pub mod paper_choice;
 pub mod status;
 
 use dry_run::decimal_size;
@@ -298,6 +299,8 @@ pub struct SubmitOptions {
     pub version_note: Option<String>,
     /// `--review-choice`: the review choice for this run, over valency.toml's.
     pub review_choice: Option<ReviewChoice>,
+    pub stale_pdf: Option<StalePdf>,
+    pub config_stale_pdf: Option<StalePdf>,
     /// The researcher may be asked: no `--yes`, no `--json`, and stdout is a terminal. The
     /// `Ui` says whether stdin and stderr are.
     pub ask: bool,
@@ -328,6 +331,18 @@ pub(crate) fn with_version_note(
     )))
 }
 
+fn pack(root: &Path, decided: Option<Chosen>) -> Result<(Packed, Option<Chosen>, bool), CliError> {
+    let (packed, chosen) = paper::pack_chosen(root, decided)?;
+    let tex_is_hubs_pick = match chosen.as_ref().map(|c| &c.choice) {
+        Some(Choice::Tex(tex)) => {
+            let listing = crate::archive::list(root, crate::archive::Limits::HUB)?;
+            paper::Survey::of(root, &listing)?.reading() == paper::Reading::Latex(tex.clone())
+        }
+        _ => false,
+    };
+    Ok((packed, chosen, tex_is_hubs_pick))
+}
+
 pub async fn submit(
     hub: &impl HubApi,
     root: &Path,
@@ -342,6 +357,8 @@ pub async fn submit(
         paper,
         version_note,
         review_choice,
+        stale_pdf,
+        config_stale_pdf,
         ask,
     } = options;
     if let Some(duplicate) = &duplicate {
@@ -351,11 +368,45 @@ pub async fn submit(
     let answers = with_version_note(valency_toml::read(&toml)?, version_note.as_deref())?;
     let pointer = Pointer::from_toml(answers.hub.as_ref()).with_work(work)?;
     tokio::pin!(interrupt);
+    let stale = paper::stale_setting(stale_pdf, answers.stale_pdf, config_stale_pdf);
+    let mut assessment = paper_choice::assess(root, paper, &answers)?;
+    // An upload Hub already has is finished with the files it holds, so the choice can't apply.
+    if !matches!(assessment, paper_choice::Assessment::Settled(_)) && pointer.submission.is_some() {
+        ui.activity("Checking submission status...");
+        let remote = tokio::select! {
+            remote = read(hub, pointer, work) => remote,
+            () = &mut interrupt => {
+                return Ok(Outcome::Stopped { review_url: None, why: Stop::Interrupted });
+            }
+        };
+        ui.done_waiting();
+        let remote = match remote {
+            Err(CliError::Hub(HubError::RateLimited { .. })) => {
+                return Ok(Outcome::Stopped {
+                    review_url: None,
+                    why: Stop::RateLimited,
+                });
+            }
+            remote => remote?,
+        };
+        if matches!(remote, Remote::Submission(s) if s.state != SubmissionState::AwaitingUpload) {
+            assessment = paper_choice::Assessment::Settled(assessment.unchecked());
+        }
+    }
+    let decided =
+        match paper_choice::decide(root, &toml, ui, ask && ui.is_terminal(), assessment, stale) {
+            Err(CliError::Prompt(PromptError::Cancelled)) => {
+                return Ok(Outcome::Stopped {
+                    review_url: None,
+                    why: Stop::Interrupted,
+                });
+            }
+            decided => decided?,
+        };
     let folder = root.to_owned();
     ui.activity("Packing your paper...");
-    let read = answers.clone();
-    let (packed, chosen) = tokio::select! {
-        packed = tokio::task::spawn_blocking(move || paper::pack(&folder, paper, &read)) => {
+    let (packed, chosen, tex_is_hubs_pick) = tokio::select! {
+        packed = tokio::task::spawn_blocking(move || pack(&folder, decided)) => {
             packed.unwrap_or_else(|panic| std::panic::resume_unwind(panic.into_panic()))?
         }
         () = &mut interrupt => {
@@ -369,6 +420,7 @@ pub async fn submit(
         answers: &answers,
         packed: &packed,
         paper: chosen,
+        tex_is_hubs_pick,
         pointer: RefCell::new(pointer),
         review_url: RefCell::new(None),
         wait_deadline,
@@ -397,6 +449,8 @@ struct Run<'a, H, U> {
     packed: &'a Packed,
     /// The file chosen as the paper, checked, as the archive names it.
     paper: Option<Chosen>,
+    /// The chosen main file is the one Hub would read with none named, judged as it was packed.
+    tex_is_hubs_pick: bool,
     pointer: RefCell<Pointer>,
     review_url: RefCell<Option<String>>,
     wait_deadline: Option<Instant>,
@@ -604,6 +658,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 Err(HubError::Api(err)) if predates_paper_choice(&err) => match declared {
                     // An archive of one PDF at its top level reads as that PDF on any Hub.
                     Some(Choice::Pdf(_)) => declared = None,
+                    Some(Choice::Tex(_)) if self.tex_is_hubs_pick => declared = None,
                     Some(Choice::Tex(tex)) => {
                         return Err(CliError::MainFileUnsupported { tex: tex.clone() });
                     }
@@ -1154,7 +1209,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
         if let Some(Chosen { choice, by }) = &self.paper {
             let named = match by {
                 By::Flag => format!("--{} {}", choice.key(), choice.path()),
-                By::ValencyToml | By::Answers => {
+                By::ValencyToml | By::Answers | By::Prompt => {
                     format!("{} = \"{}\" in valency.toml", choice.key(), choice.path())
                 }
             };

@@ -67,12 +67,15 @@ The same field structure applies to both `valency.toml` and the JSON object pass
 | `title` | No | Overrides the title Hub extracts from the paper. Omit unless needed. |
 | `abstract` | No | Overrides the abstract Hub extracts from the paper. Omit unless needed. |
 | `review_choice` | No | The Valency review and DOI that `valency submit` asks Hub for before it finalizes each upload from this folder: `"review_and_doi"`, `"review_only"`, or `"neither"`. A review uses Hub's weekly allowance of Valency reviews. You confirm the DOI when you publish on Hub. `valency submit --review-choice CHOICE` replaces it for one run without changing the file. Without it, `valency submit` at a terminal asks once and writes the answer here; elsewhere it leaves the upload's choice on Hub as it is. Needs valency v0.2.0 or later; see [Compatibility](#compatibility). |
+| `stale_pdf` | No | What `valency submit` does when the PDF it would send is older than a `.tex` file in the folder: `"ask"` (the default), `"allow"`, `"use_latex"`, or `"stop"`. See [A PDF older than its source](#a-pdf-older-than-its-source). Needs valency v0.3.0 or later; see [Compatibility](#compatibility). |
 | `attested` | Yes | Must be `true`. Records your confirmation: "I am an author of this work or am authorized to submit it on behalf of an organization on its byline." |
 | `hub` | Managed | Written by `valency submit`. Stores `submission` and `work` UUIDs. |
 
 ### Compatibility
 
 `schema_version` stays `1`. This valency reads a `valency.toml` written by v0.1.0, which has no `review_choice`, and sends no review choice for it. valency v0.1.0 refuses a file that has `review_choice` with `valency_toml_invalid`, so update valency, and the version a CI job pins, before you add it.
+
+`stale_pdf` needs valency v0.3.0 or later. v0.1.0 and v0.2.0 refuse a file that has it with `valency_toml_invalid`. To set it without changing `valency.toml`, use your config file or `--stale-pdf` instead.
 
 ### `authors` entries
 
@@ -159,6 +162,46 @@ When neither `pdf` nor `tex` is set, Hub selects the paper automatically:
 
 1. If any `.tex` file contains both `\documentclass` and `\begin{document}` in its first 64 KiB, Hub reads the project as LaTeX and picks the shortest path when several match.
 2. Otherwise, if there are no `.tex` files and there is a single PDF at the top level of the folder, Hub reads that PDF.
+
+### A PDF beside the LaTeX source
+
+Prefer submitting PDFs over LaTeX files where possible. When a PDF in the folder could be the paper that the LaTeX main file makes, valency offers the PDF first, and you confirm it or choose another file. For the LaTeX main file Hub would read, `d/X.tex`, the PDFs offered are:
+
+1. One named after it: `d/X.pdf`, or `X.pdf` in a `build/` or `out/` folder beside `X.tex` or at the top of the paper folder, whichever is found first.
+2. Every other PDF at the top of the paper folder, by name. A preprint laid out as `paper.pdf` with its source in `build/main.tex` offers `paper.pdf`.
+
+A PDF counts even when `.gitignore` or `.hubignore` lists it. Hidden PDFs and PDFs in other folders never count. Neither does a PDF that the LaTeX source names, as a figure or an inserted page: any brace argument in a `.tex` file that `submit` would send, such as `\includegraphics{plot}`, `\includepdf{appendix.pdf}`, `\plotone{f1.pdf}` or a macro of your own, with or without `.pdf`, and with comma-separated names split. Arguments of commands that name no file, such as `\documentclass`, `\begin`, `\label`, `\cite` or `\bibliography`, don't count, and the PDF named after the main file is never left out this way. Names resolve from the main file's folder and each `\graphicspath` folder. They match the file name with its own spelling. A name that is plainly a file (an argument of `\includegraphics`, `\includepdf` and similar commands, or one with `.pdf` or a folder in it) also matches in any case when no offered PDF has its spelling. Commented-out lines don't count. valency reads the first 16 MiB of each `.tex` file for this, and doesn't follow macros that build file names.
+
+With neither `pdf` nor `tex` set and a PDF offered:
+
+- `valency init` asks which file is the paper. The PDFs come first, then the LaTeX main file, then "Another file…", which takes a path inside the folder, checked as `--pdf` or `--tex` would check it. A PDF is selected: the only one offered, or the first. It writes your answer as `pdf` or `tex`. When you choose an offered PDF, it still drafts the author list from the LaTeX main file.
+- `valency submit` at a terminal asks the same question and writes your answer to `valency.toml`.
+- `valency submit` with `--yes`, with `--json`, or with no terminal stops before it sends anything, with `paper_choice_needed`. The error lists every candidate; a single offered PDF has `"recommended": true`. Set `pdf` or `tex` in `valency.toml`, or pass `--pdf` or `--tex`.
+
+A folder with several PDFs and no `.tex` file gets the same question, with only the PDFs, and an unattended run stops the same way. A folder with no `.tex` file and one PDF sends that PDF, as before, and a LaTeX folder with no PDF to offer is sent as before.
+
+### A PDF older than its source
+
+When the PDF that `valency submit` would send is older than a `.tex` file in the folder, the PDF may not match the source. This check applies to a PDF set with `pdf` in `valency.toml` or chosen at the question above, in a folder with a LaTeX main file. `--pdf FILE` on the command line confirms the PDF for that run, so it skips the check. A PDF less than 5 seconds older than the newest `.tex` file is not called stale: a fresh `git clone` or checkout writes every file within a few seconds, in no set order.
+
+The `stale_pdf` setting decides what happens:
+
+| Value | What `valency submit` does |
+| --- | --- |
+| `ask` (default) | At a terminal, names the newer `.tex` file and asks: send the PDF anyway (selected), send the LaTeX source, or stop to rebuild. With no terminal, stops, as `stop` does. |
+| `use_latex` | Sends the folder as LaTeX, and says that it skipped the PDF and why. `pdf` stays in `valency.toml`. |
+| `stop` | Stops before it sends anything, with `pdf_stale`. Rebuild the PDF, or choose with `--pdf` or `--tex`. |
+| `allow` | Sends the PDF anyway, and says it is older than its source. |
+
+Each place overrides the ones before it:
+
+1. `stale_pdf` in your config file, `config.toml` in the same folder as your author book: `~/.config/valency/config.toml`, or `%APPDATA%\valency\config.toml` on Windows. For example, `stale_pdf = "allow"`. A value valency doesn't know stops `valency submit` with `config_invalid`.
+2. `stale_pdf` in `valency.toml`.
+3. `--stale-pdf <ask|allow|use_latex|stop>` on `valency submit`, for that run.
+
+`valency submit --dry-run` says which file it would send and why: the file you chose, the PDFs it would offer (`paper.proposed`), and a stale PDF with what the setting will do (`paper.stale`).
+
+### Choosing the file
 
 To choose the file explicitly, set `pdf` or `tex` in `valency.toml` or pass `--pdf FILE` or `--tex FILE` on the command line (flags override `valency.toml` for that run):
 

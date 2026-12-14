@@ -25,7 +25,7 @@ cd path/to/your-paper
 valency init
 ```
 
-`valency init` verifies your connection to Hub and checks that your token can submit papers. The opening shows which Hub you connected to and the filename of your manuscript. If the folder contains more than one candidate (for example, a LaTeX main file and a top-level PDF), you choose the manuscript first.
+`valency init` verifies your connection to Hub and checks that your token can submit papers. The opening shows which Hub you connected to and the filename of your manuscript. If the folder contains more than one candidate (for example, a LaTeX main file and a top-level PDF), you choose the manuscript first. When a PDF could be the paper that the LaTeX makes, even in an ignored `build/` or `out/` folder or at the folder's top level, `init` offers it first and selects it: prefer submitting PDFs over LaTeX files where possible. Choose "Another file…" to type a path.
 
 When you run `init` again, the picker starts on your saved manuscript. Press Enter to keep it. If you renamed or removed that file, choose its replacement when prompted.
 

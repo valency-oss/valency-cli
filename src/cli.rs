@@ -6,7 +6,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use uuid::Uuid;
 
-use crate::answers::{HubPointer, ReviewChoice};
+use crate::answers::{HubPointer, ReviewChoice, StalePdf};
 use crate::archive::PackError;
 use crate::authors_book::AuthorsBook;
 use crate::commands;
@@ -27,8 +27,9 @@ Exit codes:
   1    Failed. The error's code says why.
   2    A usage error: a bad flag, a DIR that isn't a folder (dir_invalid), a file that can't
        be the paper (paper_file_invalid), a folder that would send no files (archive_empty),
-       or a question valency can't ask without a terminal (not_a_terminal,
-       valency_toml_exists, confirmation_needed).
+       a question valency can't ask without a terminal (not_a_terminal,
+       valency_toml_exists, confirmation_needed, paper_choice_needed), or a PDF older than
+       its LaTeX source (pdf_stale).
   75   Not finished. Run the same command again; submit picks up where it stopped. At a
        terminal, valency also exits 75 after updating itself, asked before the command or
        after Hub refused this version (cli_upgrade_required).
@@ -63,16 +64,22 @@ fn init_help() -> String {
          Sends the answers to Hub, which checks them before valency.toml is written.\n\
          Without --answers, it asks the questions at a terminal. When the folder could be read more\n\
          than one way (a LaTeX main file and a PDF at the top level, several main files, or several\n\
-         PDFs and no .tex file), it first asks which file is the paper and writes pdf or tex. It\n\
-         confirms a saved author list when available. Otherwise it sends Hub the start of each .tex file (the first 64 KiB of up to 16 files), or only the\n\
-         chosen one, to draft the author list; a chosen PDF drafts none. When Hub refuses\n\
+         PDFs and no .tex file), it first asks which file is the paper and writes pdf or tex. Beside\n\
+         a LaTeX main file, the PDFs offered are one named after it (main.pdf for main.tex, beside it\n\
+         or in a build/ or out/ folder) and every PDF at the folder's top level, less those the\n\
+         LaTeX includes as figures. PDFs come first, and one is selected: prefer submitting PDFs\n\
+         over LaTeX files where possible. \"Another file…\" takes a path. It confirms a saved\n\
+         author list when available. Otherwise it sends Hub the start of each .tex file (the first\n\
+         64 KiB of up to 16 files), or only the chosen one, to draft the author list; an offered\n\
+         PDF drafts from the main file, and another PDF drafts none. When Hub refuses\n\
          those answers, it saves them in .valency-answers.json in this folder; init --answers on\n\
          that file removes it once valency.toml is written.\n\n\
          With --questions, writes nothing. It reads Hub's lists, your account and your author book,\n\
          and sends Hub the start of each .tex file to draft the author list. With --json, it prints\n\
          {\"reference\": {...}, \"draft\": {...}, \"paper\": {...}}: everything an agent asks the\n\
-         researcher about. paper has ambiguous, candidates (each {\"pdf\": path} or {\"tex\": path}),\n\
-         chosen (from --pdf or --tex, else valency.toml) and hub_reads ({\"format\", \"main_file\"}).\n\
+         researcher about. paper has ambiguous, candidates (each {\"pdf\": path} or {\"tex\": path};\n\
+         PDFs first, a single offered PDF with \"recommended\": true), chosen (from\n\
+         --pdf or --tex, else valency.toml) and hub_reads ({\"format\", \"main_file\"}).\n\
          Ask which file is the paper before the authors: --pdf or --tex drafts them for that file.\n\
          Without --json, it lists the same on stderr.",
         Some(
@@ -85,7 +92,7 @@ fn init_help() -> String {
 
 const SUBMIT_HELP: &str = "\
 Writes valency.toml's [hub] table, which links this folder to its submission and paper on Hub,
-and review_choice when it asks for one.
+review_choice when it asks for one, and pdf or tex when it asks which file is the paper.
 Sends Hub the files `valency submit --dry-run` lists, as one archive, and valency.toml's answers.
 Hub makes an unpublished draft; you preview and publish it on Hub.
 
@@ -100,8 +107,28 @@ folder and has Hub read that main file; or set pdf or tex in valency.toml. The f
 that run. --pdf may name a PDF an ignore file lists, such as build/main.pdf, and the dry run
 says so; --tex can't, since the folder is sent as it is. The archive sent decides whether
 anything changed, so switching between --pdf and the folder asks to send a new version. Choosing
-another main file for unchanged files changes nothing on Hub. A Hub that can't take --tex stops
-the run before anything is sent (main_file_unsupported); --pdf works with any Hub.
+another main file for unchanged files changes nothing on Hub. A Hub that can't take --tex gets
+the folder without the main file named when Hub would pick that file itself (the shortest path);
+for another main file, it stops the run before anything is sent (main_file_unsupported). --pdf
+works with any Hub.
+
+With no pdf or tex in valency.toml, a folder needs a choice when a PDF could be the paper beside
+its LaTeX main file: one named after it (main.pdf for main.tex, beside it or in a build/ or out/
+folder there or at the folder's top), or any PDF at the folder's top level, ignored or not,
+unless the LaTeX names it in a brace argument, as \\includegraphics{plot} does. So does a folder
+with several PDFs and no .tex file. At a terminal, submit asks which file is the paper, with a
+PDF selected (prefer submitting PDFs over LaTeX files where possible), or \"Another file…\" for a
+path. It saves the answer as pdf or tex. With --yes, --json or no terminal, it stops before
+anything is sent (paper_choice_needed), listing the candidates.
+
+When the PDF it would send, from valency.toml or that question, is older than a .tex file in
+the folder (by more than 5 seconds), stale_pdf decides: ask (the default; at a terminal, ask
+whether to send it anyway, the PDF selected, send the LaTeX source, or stop to rebuild; otherwise
+stop), allow (send the PDF anyway and say it is older), use_latex (send the folder instead and
+say why) or stop (stop with pdf_stale). --stale-pdf sets it for one run, over
+stale_pdf in valency.toml, over stale_pdf in your config.toml (~/.config/valency/config.toml;
+on Windows, %APPDATA%\\valency\\config.toml). --pdf FILE confirms the PDF for that run, so it
+skips this check.
 
 With --work WORK_ID, a folder whose valency.toml has no [hub] table, such as a fresh CI checkout,
 sends a new version of that paper, as if [hub] named it; once submit acts, it writes [hub] as
@@ -143,8 +170,10 @@ carry next, retry and who beside status. unchanged has linked: true when Hub alr
 files as one of your papers and this run linked the folder to it (exit 0). With --dry-run,
 status is ready, and plan gives the action submit would take, whether it may ask a question
 first, and a message. paper gives how Hub will read it: format (pdf, latex or null), main_file,
-chosen_by (flag, valency_toml or null), applies (false when submit would send no files) and
-warnings.
+chosen_by (flag, valency_toml or null), applies (false when submit would send no files),
+warnings, proposed ({pdfs, recommended, tex, message} when submit would ask which file is the
+paper) and stale ({pdf, newer_tex, setting, setting_from, message} when the PDF is older than its
+source).
 
 Exit 2: submit needs a yes, with no terminal and no --yes, or an answer to Hub's duplicate
 question (confirmation_needed). The question is the error's message. Also when the answer
@@ -154,7 +183,8 @@ when DIR isn't a folder (dir_invalid), when both --pdf and --tex are given, or w
 file isn't a file in DIR of that kind, is a symlink, is hidden or in a symlinked folder, is
 ignored for --tex, or for --tex isn't a LaTeX main file (paper_file_invalid). Also when the
 folder would send no files, as when .hubignore leaves none (archive_empty); a dry run refuses
-it too, and nothing is uploaded.
+it too, and nothing is uploaded. Also when the researcher must choose the paper
+(paper_choice_needed), or the PDF is older than its source and stale_pdf stops (pdf_stale).
 Exit 75: stopped before it finished, at the --wait limit, on Ctrl-C, or because Hub is rate
 limiting requests. Run the same command again: it asks Hub where the submission stands and
 does only what is left. At a terminal, it also exits 75 after valency updated itself; run the
@@ -489,6 +519,12 @@ pub enum Command {
         /// and doesn't write valency.toml
         #[arg(long, value_name = "CHOICE", value_enum)]
         review_choice: Option<ReviewChoice>,
+
+        /// When the PDF to send is older than a .tex file in the folder: ask (at a terminal;
+        /// otherwise stop), allow (send it anyway), use_latex (send the folder instead), or stop.
+        /// Replaces stale_pdf in valency.toml and in your config.toml for this run
+        #[arg(long, value_name = "WHAT", value_enum)]
+        stale_pdf: Option<StalePdf>,
 
         /// The paper's folder; defaults to this one. Runs as if started in DIR
         #[arg(value_name = "DIR")]
@@ -1101,6 +1137,15 @@ pub enum CliError {
     MainFileUnsupported {
         tex: String,
     },
+    PaperChoiceNeeded {
+        pdfs: Vec<String>,
+        tex: Option<String>,
+    },
+    PdfStale {
+        pdf: String,
+        newer: String,
+    },
+    Config(FileError),
     Review(commands::reviews::ReviewError),
 }
 
@@ -1179,6 +1224,9 @@ impl CliError {
             CliError::Paper(_) => "paper_file_invalid",
             CliError::ArchiveEmpty { .. } => "archive_empty",
             CliError::MainFileUnsupported { .. } => "main_file_unsupported",
+            CliError::PaperChoiceNeeded { .. } => "paper_choice_needed",
+            CliError::PdfStale { .. } => "pdf_stale",
+            CliError::Config(_) => "config_invalid",
             CliError::Review(err) => err.code(),
         }
     }
@@ -1198,7 +1246,7 @@ impl CliError {
             CliError::Pack(PackError::ChangedWhilePacked { .. }) => next::FILE_CHANGED,
             CliError::Update(err) => err.next(),
             CliError::Paper(err) => match err.by {
-                crate::paper::By::Flag => next::PAPER_FLAG,
+                crate::paper::By::Flag | crate::paper::By::Prompt => next::PAPER_FLAG,
                 crate::paper::By::ValencyToml => next::PAPER_TOML,
                 crate::paper::By::Answers => next::PAPER_ANSWERS,
             },
@@ -1264,6 +1312,24 @@ impl CliError {
         let mut error = serde_json::Map::new();
         error.insert("code".into(), self.code().into());
         error.insert("message".into(), message.into());
+        match self {
+            CliError::PaperChoiceNeeded { pdfs, tex } => {
+                let mut candidates: Vec<serde_json::Value> = pdfs
+                    .iter()
+                    .map(|pdf| match pdfs.len() {
+                        1 => serde_json::json!({ "pdf": pdf, "recommended": true }),
+                        _ => serde_json::json!({ "pdf": pdf }),
+                    })
+                    .collect();
+                candidates.extend(tex.iter().map(|tex| serde_json::json!({ "tex": tex })));
+                error.insert("candidates".into(), candidates.into());
+            }
+            CliError::PdfStale { pdf, newer } => {
+                error.insert("pdf".into(), pdf.as_str().into());
+                error.insert("newer_tex".into(), newer.as_str().into());
+            }
+            _ => {}
+        }
         self.next().add_to(&mut error);
         serde_json::json!({ "error": error })
     }
@@ -1421,6 +1487,29 @@ impl fmt::Display for CliError {
                 "This Hub can't take {tex} as the LaTeX main file (main_file_unsupported), so \
                  nothing was sent. It would pick the main file itself."
             ),
+            CliError::PaperChoiceNeeded { pdfs, tex } => {
+                let pdfs = commands::submit::paper_choice::either(pdfs);
+                match tex {
+                    Some(tex) => write!(
+                        f,
+                        "This folder has a LaTeX main file, {tex}, and {pdfs} could be the paper \
+                         too. valency.toml doesn't say which is the paper, so nothing was sent \
+                         (paper_choice_needed). {}",
+                        commands::submit::paper_choice::WHY_PDF,
+                    ),
+                    None => write!(
+                        f,
+                        "{pdfs} could each be the paper, and valency.toml doesn't say which, so \
+                         nothing was sent (paper_choice_needed)."
+                    ),
+                }
+            }
+            CliError::PdfStale { pdf, newer } => write!(
+                f,
+                "{pdf} is older than {newer}, so it may not match the LaTeX source, and nothing \
+                 was sent (pdf_stale)."
+            ),
+            CliError::Config(err) => write!(f, "{err} (config_invalid)."),
             CliError::Review(err) => err.fmt(f),
         }
     }
@@ -1491,10 +1580,18 @@ async fn command(mut cli: Cli) -> Exit {
             tex,
             version_note,
             review_choice,
+            stale_pdf,
             ..
         } => {
             let work = work.map(WorkId);
-            let paper = paper_flag(pdf, tex);
+            let paper = commands::submit::dry_run::PaperFlags {
+                choice: paper_flag(pdf, tex),
+                stale_pdf,
+                config_stale_pdf: match crate::config::stale_pdf() {
+                    Ok(setting) => setting,
+                    Err(err) => return report(&CliError::Config(err), cli.json, false).await,
+                },
+            };
             let dry_run = match Hub::from_env() {
                 Ok(hub) => {
                     commands::submit::dry_run::dry_run(
@@ -1527,9 +1624,14 @@ async fn command(mut cli: Cli) -> Exit {
             tex,
             version_note,
             review_choice,
+            stale_pdf,
             ..
         } => {
             let paper = paper_flag(pdf, tex);
+            let config_stale_pdf = match crate::config::stale_pdf() {
+                Ok(setting) => setting,
+                Err(err) => return report(&CliError::Config(err), cli.json, yes).await,
+            };
             let deadline = wait.and_then(|wait| tokio::time::Instant::now().checked_add(wait));
             let ui = Terminal::new(yes);
             let submitted = match Hub::from_env() {
@@ -1559,6 +1661,8 @@ async fn command(mut cli: Cli) -> Exit {
                             paper,
                             version_note,
                             review_choice,
+                            stale_pdf,
+                            config_stale_pdf,
                             ask: !yes
                                 && !cli.json
                                 && std::io::IsTerminal::is_terminal(&std::io::stdout()),
@@ -2133,6 +2237,20 @@ mod tests {
                 path: path.clone(),
                 source: io(),
             },
+            CliError::PaperChoiceNeeded {
+                pdfs: vec!["main.pdf".into()],
+                tex: Some("main.tex".into()),
+            },
+            CliError::PdfStale {
+                pdf: "main.pdf".into(),
+                newer: "main.tex".into(),
+            },
+            CliError::Config(FileError::Parse {
+                path: path.clone(),
+                line: 1,
+                column: 1,
+                message: "x".into(),
+            }),
         ];
         use commands::reviews::ReviewError;
         let reviews = [
