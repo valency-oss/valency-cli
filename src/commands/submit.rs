@@ -359,7 +359,7 @@ pub async fn submit(
     let pointer = Pointer::from_toml(answers.hub.as_ref()).with_work(work)?;
     tokio::pin!(interrupt);
     let stale = paper::stale_setting(stale_pdf, answers.stale_pdf, config_stale_pdf);
-    let decided = paper_choice::decide(
+    let decided = match paper_choice::decide(
         root,
         &toml,
         ui,
@@ -367,7 +367,15 @@ pub async fn submit(
         paper,
         &answers,
         stale,
-    )?;
+    ) {
+        Err(CliError::Prompt(PromptError::Cancelled)) => {
+            return Ok(Outcome::Stopped {
+                review_url: None,
+                why: Stop::Interrupted,
+            });
+        }
+        decided => decided?,
+    };
     let folder = root.to_owned();
     ui.activity("Packing your paper...");
     let (packed, chosen) = tokio::select! {
@@ -620,6 +628,8 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 Err(HubError::Api(err)) if predates_paper_choice(&err) => match declared {
                     // An archive of one PDF at its top level reads as that PDF on any Hub.
                     Some(Choice::Pdf(_)) => declared = None,
+                    // The main file Hub would pick itself reads the same without naming it.
+                    Some(Choice::Tex(tex)) if self.hub_picks(tex)? => declared = None,
                     Some(Choice::Tex(tex)) => {
                         return Err(CliError::MainFileUnsupported { tex: tex.clone() });
                     }
@@ -654,6 +664,16 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
         turns.ours = true;
         turns.uploaded_at = Some(Instant::now());
         Ok(None)
+    }
+
+    /// Whether Hub, with no main file named, would read the folder as LaTeX with `tex`.
+    fn hub_picks(&self, tex: &str) -> Result<bool, CliError> {
+        let root = self.toml.parent().unwrap_or(Path::new("."));
+        let survey = paper::Survey::of(
+            root,
+            &crate::archive::list(root, crate::archive::Limits::HUB)?,
+        )?;
+        Ok(survey.reading() == paper::Reading::Latex(tex.to_owned()))
     }
 
     /// With no choice from `--review-choice` or valency.toml, asks the researcher once, before

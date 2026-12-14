@@ -2721,6 +2721,11 @@ async fn a_file_that_cant_be_the_paper_stops_before_hub_is_asked_anything() {
 #[tokio::test]
 async fn tex_against_a_hub_without_main_file_stops_and_sends_nothing() {
     let dir = folder("");
+    fs::write(
+        dir.path().join("sections/thesis.tex"),
+        "\\documentclass{book}\\begin{document}",
+    )
+    .unwrap();
     let hub = FakeHub::default()
         .check_replies([Ok(())])
         .create_replies([Err(unknown_field("main_file"))]);
@@ -2729,7 +2734,7 @@ async fn tex_against_a_hub_without_main_file_stops_and_sends_nothing() {
         &hub,
         &dir,
         &Script::default(),
-        Choice::Tex("main.tex".into()),
+        Choice::Tex("sections/thesis.tex".into()),
     )
     .await
     .unwrap_err();
@@ -2737,8 +2742,8 @@ async fn tex_against_a_hub_without_main_file_stops_and_sends_nothing() {
     assert_eq!(err.code(), "main_file_unsupported");
     assert_eq!(
         err.to_string(),
-        "This Hub can't take main.tex as the LaTeX main file (main_file_unsupported), so nothing \
-         was sent. It would pick the main file itself."
+        "This Hub can't take sections/thesis.tex as the LaTeX main file (main_file_unsupported), \
+         so nothing was sent. It would pick the main file itself."
     );
     assert_eq!(err.next().who, crate::next::Who::Researcher);
     assert_eq!(
@@ -4045,5 +4050,58 @@ mod prefer_pdf {
         .unwrap();
         assert_eq!(saved(&dir), (Some("main.pdf".into()), None));
         assert!(sent_files(&hub).contains(&"main.tex".to_owned()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn esc_at_either_question_stops_before_anything_is_sent() {
+        for (dir, question) in [
+            (built(""), "Which file is the paper?"),
+            (stale("pdf = \"main.pdf\"\n"), "main.pdf is older than"),
+        ] {
+            let hub = FakeHub::default();
+            let ui = Script::new([(question, Reply::Cancel)]);
+
+            let outcome = run_with(
+                &hub,
+                &dir,
+                &ui,
+                SubmitOptions {
+                    ask: true,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(
+                outcome,
+                Outcome::Stopped {
+                    review_url: None,
+                    why: Stop::Interrupted
+                },
+                "{question}"
+            );
+            assert!(hub.calls().is_empty(), "{question}: {:?}", hub.calls());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn latex_chosen_over_the_built_pdf_goes_to_a_hub_without_main_file() {
+        let dir = built("tex = \"main.tex\"\n");
+        let hub = finishes(FakeHub::default())
+            .check_replies([Ok(())])
+            .create_replies([Err(unknown_field("main_file")), Ok(created())])
+            .upload_replies([Ok(())])
+            .submission_replies(states([AwaitingUpload, ReadyToFinalize, Finalized]))
+            .review_choice_replies([Ok(fake::receipt(ReviewChoice::Neither))]);
+
+        run_with(&hub, &dir, &Script::default(), SubmitOptions::default())
+            .await
+            .unwrap();
+
+        let created = hub.created();
+        assert_eq!(created.len(), 2);
+        assert_eq!(created[1].get("main_file"), None, "{}", created[1]);
+        assert_eq!(created[1].get("declared_format"), None, "{}", created[1]);
     }
 }

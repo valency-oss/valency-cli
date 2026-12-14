@@ -83,7 +83,11 @@ pub fn decide(
     answers: &Answers,
     stale: (StalePdf, StaleFrom),
 ) -> Result<Option<Chosen>, CliError> {
-    match assess(root, flag, answers)? {
+    let assessment = assess(root, flag, answers)?;
+    if !matches!(assessment, Assessment::Settled(_)) {
+        ui.esc_cancels();
+    }
+    match assessment {
         Assessment::Settled(chosen) => Ok(chosen),
         Assessment::Proposed { matching, .. } if !interactive => Err(CliError::PaperChoiceNeeded {
             pdf: matching.pdf,
