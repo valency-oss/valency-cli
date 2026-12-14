@@ -1,6 +1,6 @@
 ---
 name: valency
-description: Valency Hub submission of the paper in this folder with the valency CLI. Use to submit a new paper, send a new version of one already on Hub, or only prepare its details (license, authors, AI use). Also waits for Valency's review of the paper, reads it, and posts the researcher's responses.
+description: Valency Hub submission and review workflow with the valency CLI. Use to prepare paper details (license, authors, AI use), submit a new paper or version, or wait for, read, and respond to a Valency review.
 license: MIT
 metadata:
   cli_version: "{{CLI_VERSION}}"
@@ -9,7 +9,8 @@ metadata:
 # Submit a paper to Valency Hub
 
 Gather the researcher's answers, then use `valency` to check and upload an unpublished draft.
-The researcher previews and publishes it on Hub.
+The researcher previews and publishes it on Hub. For Valency's review (wait, read, respond, mark
+done), read `references/reviews.md`.
 
 `valency --help` and `valency <command> --help` state every command and flag, what each one
 writes and sends, the exit codes, and the JSON fields. `valency init --help` gives the answers
@@ -143,9 +144,8 @@ For several papers in one repository, pass the paper's folder as DIR: `valency s
 
 When `submit` reports `finalized`, give the researcher `review_url` and what Hub saved in
 `review_choice`: they open the link, choose **Preview how it reads**, then **Publish this
-version**. A PDF preview can take a few more minutes. Unattended, stop at the draft: report it
-awaits their approval, with `review_url`. Wait for and read the review only if their setup asks,
-and never mark it done. For Valency's review, read `references/reviews.md`.
+version**. A PDF preview can take a few more minutes. Unattended, report that the draft awaits
+their approval, with `review_url`. To follow up on Valency's review, read `references/reviews.md`.
 
 - **`finalized_by` is `wizard`**: the submission was finished in Hub's web form before these
   answers were saved. Ask the researcher to check every answer on Hub before they publish.
