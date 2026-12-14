@@ -371,14 +371,27 @@ pub async fn submit(
     let stale = paper::stale_setting(stale_pdf, answers.stale_pdf, config_stale_pdf);
     let mut assessment = paper_choice::assess(root, paper, &answers)?;
     // An upload Hub already has is finished with the files it holds, so the choice can't apply.
-    if !matches!(assessment, paper_choice::Assessment::Settled(_))
-        && pointer.submission.is_some()
-        && matches!(
-            read(hub, pointer, work).await?,
-            Remote::Submission(s) if s.state != SubmissionState::AwaitingUpload
-        )
-    {
-        assessment = paper_choice::Assessment::Settled(assessment.unchecked());
+    if !matches!(assessment, paper_choice::Assessment::Settled(_)) && pointer.submission.is_some() {
+        ui.activity("Checking submission status...");
+        let remote = tokio::select! {
+            remote = read(hub, pointer, work) => remote,
+            () = &mut interrupt => {
+                return Ok(Outcome::Stopped { review_url: None, why: Stop::Interrupted });
+            }
+        };
+        ui.done_waiting();
+        let remote = match remote {
+            Err(CliError::Hub(HubError::RateLimited { .. })) => {
+                return Ok(Outcome::Stopped {
+                    review_url: None,
+                    why: Stop::RateLimited,
+                });
+            }
+            remote => remote?,
+        };
+        if matches!(remote, Remote::Submission(s) if s.state != SubmissionState::AwaitingUpload) {
+            assessment = paper_choice::Assessment::Settled(assessment.unchecked());
+        }
     }
     let decided =
         match paper_choice::decide(root, &toml, ui, ask && ui.is_terminal(), assessment, stale) {

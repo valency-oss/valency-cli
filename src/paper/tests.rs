@@ -812,3 +812,48 @@ fn a_figure_name_matches_only_its_own_spelling() {
         offered(&["Plot.pdf"], "main.tex")
     );
 }
+
+#[test]
+fn arguments_that_name_no_file_dont_hide_a_pdf() {
+    let doc = |body: &str| {
+        format!("\\documentclass{{report}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n")
+    };
+    assert_eq!(
+        proposed(&[
+            (
+                "main.tex",
+                &doc("\\label{main}\\bibliography{main}\\cite{paper}")
+            ),
+            ("main.bib", "@article{x}"),
+            ("main.pdf", "%PDF"),
+        ]),
+        offered(&["main.pdf"], "main.tex"),
+        "the PDF named after the main file is never a figure"
+    );
+    assert_eq!(
+        proposed(&[
+            (
+                "main.tex",
+                &doc("\\begin{abstract}x\\end{abstract}\\ref{paper}")
+            ),
+            ("abstract.pdf", "%PDF"),
+            ("report.pdf", "%PDF"),
+            ("paper.pdf", "%PDF"),
+        ]),
+        offered(&["abstract.pdf", "paper.pdf", "report.pdf"], "main.tex")
+    );
+}
+
+#[test]
+fn a_figure_named_in_another_case_is_left_out_when_no_pdf_has_its_spelling() {
+    let doc = "\\documentclass{article}\\begin{document}\\includegraphics{Diagram}\\includegraphics{plot}\\end{document}";
+    assert_eq!(
+        proposed(&[
+            ("main.tex", doc),
+            ("diagram.pdf", "%PDF"),
+            ("plot.PDF", "%PDF"),
+            ("paper.pdf", "%PDF"),
+        ]),
+        offered(&["paper.pdf"], "main.tex")
+    );
+}

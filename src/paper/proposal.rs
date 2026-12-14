@@ -105,11 +105,8 @@ pub fn proposal(root: &Path, listing: &Listing, survey: &Survey) -> Option<Propo
         .filter(|name| name.to_ascii_lowercase().ends_with(".pdf"))
         .collect();
     top_level.sort();
-    let mut pdfs: Vec<String> = same_named
-        .into_iter()
-        .find_map(sendable)
-        .into_iter()
-        .collect();
+    let same = same_named.into_iter().find_map(sendable);
+    let mut pdfs: Vec<String> = same.iter().cloned().collect();
     for path in top_level {
         if let Some(path) = sendable(path)
             && !pdfs.contains(&path)
@@ -117,8 +114,24 @@ pub fn proposal(root: &Path, listing: &Listing, survey: &Survey) -> Option<Propo
             pdfs.push(path);
         }
     }
-    let figures = figures(root, listing, dir.unwrap_or(""));
-    pdfs.retain(|pdf| !figures.contains(pdf));
+    if pdfs.is_empty() {
+        return None;
+    }
+    // A name matches its own spelling, or any spelling when no offered PDF has its own.
+    let mut hidden = Vec::new();
+    for figure in figures(root, listing, dir.unwrap_or("")) {
+        if pdfs.contains(&figure) {
+            hidden.push(figure);
+        } else {
+            hidden.extend(
+                pdfs.iter()
+                    .filter(|p| p.eq_ignore_ascii_case(&figure))
+                    .cloned(),
+            );
+        }
+    }
+    // A main file doesn't include its own output.
+    pdfs.retain(|pdf| Some(pdf) == same.as_ref() || !hidden.contains(pdf));
     (!pdfs.is_empty()).then(|| Proposal {
         pdfs,
         tex: Some(tex.clone()),
@@ -148,7 +161,10 @@ fn figures(root: &Path, listing: &Listing, base: &str) -> Vec<String> {
         for paths in arguments(&text, "graphicspath") {
             folders.extend(groups(&paths));
         }
-        for argument in innermost_groups(&text) {
+        for (command, argument) in innermost_groups(&text) {
+            if command.is_some_and(|c| NOT_FILES.contains(&c)) {
+                continue;
+            }
             names.extend(
                 argument
                     .split(',')
@@ -179,8 +195,65 @@ fn figures(root: &Path, listing: &Listing, base: &str) -> Vec<String> {
     out
 }
 
-/// The text of each `{...}` group that holds no other group.
-fn innermost_groups(text: &str) -> Vec<&str> {
+/// Commands whose arguments name no file.
+const NOT_FILES: &[&str] = &[
+    "documentclass",
+    "usepackage",
+    "RequirePackage",
+    "begin",
+    "end",
+    "label",
+    "ref",
+    "eqref",
+    "pageref",
+    "autoref",
+    "cref",
+    "Cref",
+    "cite",
+    "citep",
+    "citet",
+    "nocite",
+    "bibliography",
+    "bibliographystyle",
+    "addbibresource",
+    "externaldocument",
+    "input",
+    "include",
+    "includeonly",
+    "newcommand",
+    "renewcommand",
+    "title",
+    "author",
+    "section",
+    "subsection",
+    "chapter",
+    "caption",
+];
+
+/// The command a `{...}` group starting at `start` follows, skipping `[...]` options and `*`.
+fn command_before(text: &str, start: usize) -> Option<&str> {
+    let mut before = &text[..start];
+    loop {
+        before = before.trim_end();
+        if let Some(rest) = before.strip_suffix('*') {
+            before = rest;
+        } else if before.ends_with(']')
+            && let Some(open) = before.rfind('[')
+        {
+            before = &before[..open];
+        } else {
+            break;
+        }
+    }
+    let name_start = before
+        .rfind(|c: char| !c.is_ascii_alphabetic())
+        .map_or(0, |i| i + 1);
+    let name = &before[name_start..];
+    (!name.is_empty() && before[..name_start].ends_with('\\')).then_some(name)
+}
+
+/// The text of each `{...}` group that holds no other group, with the command it belongs to.
+fn innermost_groups(text: &str) -> Vec<(Option<&str>, &str)> {
     let mut out = Vec::new();
     let mut open: Vec<(usize, bool)> = Vec::new();
     for (i, c) in text.char_indices() {
@@ -195,7 +268,7 @@ fn innermost_groups(text: &str) -> Vec<&str> {
                 if let Some((start, nested)) = open.pop()
                     && !nested
                 {
-                    out.push(&text[start + 1..i]);
+                    out.push((command_before(text, start), &text[start + 1..i]));
                 }
             }
             _ => {}
