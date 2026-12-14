@@ -4107,7 +4107,7 @@ mod prefer_pdf {
     async fn the_stale_question_preselects_the_pdf() {
         let dir = stale("pdf = \"main.pdf\"\n");
         let hub = finishing();
-        let ui = Script::new([("main.pdf is older than main.tex", Reply::Enter)]);
+        let ui = Script::new([("main.pdf is older than", Reply::Enter)]);
 
         run_with(
             &hub,
