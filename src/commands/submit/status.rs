@@ -234,7 +234,8 @@ fn before_upload(root: &Path, dir: Option<&Path>) -> Result<Status, CliError> {
         Ok(Some(choice)) => choice.reading(),
         Ok(None) => {
             let survey = Survey::of(root, &listing)?;
-            if survey.ambiguous() {
+            // submit won't send a folder with the PDF built from its main file unchosen.
+            if survey.ambiguous() || paper::matching(root, &listing, &survey).is_some() {
                 return Ok(init(
                     "Multiple possible manuscripts in this folder.\n\nChoose the paper to submit:",
                 ));
@@ -564,6 +565,26 @@ mod tests {
         assert!(
             next.contains("valency submit") && !next.contains("same command"),
             "{next}"
+        );
+    }
+
+    #[test]
+    fn a_built_pdf_beside_its_main_file_needs_a_choice_before_upload() {
+        let dir = folder("");
+        fs::write(
+            dir.path().join("main.tex"),
+            "\\documentclass{article}\\begin{document}",
+        )
+        .unwrap();
+        fs::create_dir(dir.path().join("build")).unwrap();
+        fs::write(dir.path().join("build/main.pdf"), "%PDF").unwrap();
+        fs::write(dir.path().join(".gitignore"), "build/\n").unwrap();
+
+        let status = before_upload(dir.path(), None).unwrap();
+
+        assert!(
+            matches!(&status, Status::NotSubmitted(m) if m.contains("Multiple possible manuscripts")),
+            "{status:?}"
         );
     }
 }
