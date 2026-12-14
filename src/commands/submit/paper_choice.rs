@@ -130,7 +130,7 @@ pub fn ask_which(ui: &impl Ui, matching: &Matching) -> Result<Choice, CliError> 
 pub fn setting_named(setting: StalePdf, from: StaleFrom) -> String {
     let key = setting.key();
     match from {
-        StaleFrom::Default => format!("stale_pdf is {key} unless you set it"),
+        StaleFrom::Default => format!("stale_pdf is {key} by default"),
         StaleFrom::Config => format!("stale_pdf = \"{key}\" in your valency config.toml"),
         StaleFrom::ValencyToml => format!("stale_pdf = \"{key}\" in valency.toml"),
         StaleFrom::Flag => format!("--stale-pdf {key}"),
@@ -144,7 +144,7 @@ pub fn stale_message(pdf: &str, newer: &str, (setting, from): (StalePdf, StaleFr
         StalePdf::Ask => format!(
             "{pdf} is older than {newer}, so it may not match the LaTeX source. At a terminal, \
              submit would ask whether to send it anyway or the LaTeX source; without one (--yes, \
-             --json, CI) it would stop before sending anything (pdf_stale). {named}."
+             --json, CI) it would stop before sending anything (pdf_stale); {named}."
         ),
         StalePdf::Stop => format!(
             "{pdf} is older than {newer}, so submit would stop before sending anything \
