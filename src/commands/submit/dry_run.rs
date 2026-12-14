@@ -15,7 +15,7 @@ use crate::cli::CliError;
 use crate::exit::Exit;
 use crate::hub::{HubApi, WorkId};
 use crate::output::{err, errln, outln};
-use crate::paper::{self, By, Choice, Chosen, StaleFrom, Survey};
+use crate::paper::{self, BuiltPdf, By, Choice, Chosen, StaleFrom, Survey};
 use crate::valency_toml;
 
 const NOT_SENT: &str = "This run sends no files, so how Hub reads them applies only to a new \
@@ -222,9 +222,11 @@ pub async fn dry_run(
     )?;
     let pointer = Pointer::from_toml(answers.hub.as_ref()).with_work(work)?;
     let stale = paper::stale_setting(paper.stale_pdf, answers.stale_pdf, paper.config_stale_pdf);
+    let mut built = None;
     let (send, proposed, stale_json) = match assess(root, paper.choice, &answers)? {
         Assessment::Settled(chosen) => (chosen, Value::Null, Value::Null),
         Assessment::Proposed { matching, newer } => {
+            built = Some(matching.clone());
             let stale_json = newer.map_or(Value::Null, |newer| {
                 stale_json(&matching.pdf, &newer, stale, "If you choose the PDF: ")
             });
@@ -241,7 +243,13 @@ pub async fn dry_run(
             (send, Value::Null, stale_json)
         }
     };
-    let (packed, chosen) = paper::pack_chosen(root, send)?;
+    // Over Hub's limits, the folder can't go as LaTeX, but the PDF alone may.
+    let (packed, chosen) = match (paper::pack_chosen(root, send), built) {
+        (Err(CliError::Pack(_)), Some(BuiltPdf { pdf, tex })) => {
+            return Err(CliError::PaperChoiceNeeded { pdf, tex });
+        }
+        (packed, _) => packed?,
+    };
     // A chosen PDF is the whole reading, and nothing beside it is sent to warn about.
     let survey = match chosen.as_ref().map(|c| &c.choice) {
         Some(Choice::Pdf(_)) => Survey::default(),
@@ -879,5 +887,36 @@ mod tests {
         assert_eq!(decimal_size(1000), "1.0 KB");
         assert_eq!(decimal_size(1_234_567), "1.2 MB");
         assert_eq!(decimal_size(999_960), "1.0 MB");
+    }
+
+    #[tokio::test]
+    async fn a_proposal_in_a_folder_over_hubs_limits_is_the_researchers_choice() {
+        let dir = folder(Some(""));
+        fs::write(
+            dir.path().join("main.tex"),
+            "\\documentclass{article}\\begin{document}",
+        )
+        .unwrap();
+        fs::write(dir.path().join("main.pdf"), "%PDF").unwrap();
+        fs::File::create(dir.path().join("data.bin"))
+            .unwrap()
+            .set_len(Limits::HUB.file_bytes + 1)
+            .unwrap();
+        let hub = FakeHub::default();
+
+        let err = dry_run(
+            &hub,
+            dir.path(),
+            true,
+            None,
+            PaperFlags::default(),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(err.code(), "paper_choice_needed");
+        assert!(hub.calls().is_empty());
     }
 }

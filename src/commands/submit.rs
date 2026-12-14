@@ -331,6 +331,18 @@ pub(crate) fn with_version_note(
     )))
 }
 
+fn pack(root: &Path, decided: Option<Chosen>) -> Result<(Packed, Option<Chosen>, bool), CliError> {
+    let (packed, chosen) = paper::pack_chosen(root, decided)?;
+    let tex_is_hubs_pick = match chosen.as_ref().map(|c| &c.choice) {
+        Some(Choice::Tex(tex)) => {
+            let listing = crate::archive::list(root, crate::archive::Limits::HUB)?;
+            paper::Survey::of(root, &listing)?.reading() == paper::Reading::Latex(tex.clone())
+        }
+        _ => false,
+    };
+    Ok((packed, chosen, tex_is_hubs_pick))
+}
+
 pub async fn submit(
     hub: &impl HubApi,
     root: &Path,
@@ -376,8 +388,8 @@ pub async fn submit(
     };
     let folder = root.to_owned();
     ui.activity("Packing your paper...");
-    let (packed, chosen) = tokio::select! {
-        packed = tokio::task::spawn_blocking(move || paper::pack_chosen(&folder, decided)) => {
+    let (packed, chosen, tex_is_hubs_pick) = tokio::select! {
+        packed = tokio::task::spawn_blocking(move || pack(&folder, decided)) => {
             packed.unwrap_or_else(|panic| std::panic::resume_unwind(panic.into_panic()))?
         }
         () = &mut interrupt => {
@@ -391,6 +403,7 @@ pub async fn submit(
         answers: &answers,
         packed: &packed,
         paper: chosen,
+        tex_is_hubs_pick,
         pointer: RefCell::new(pointer),
         review_url: RefCell::new(None),
         wait_deadline,
@@ -419,6 +432,8 @@ struct Run<'a, H, U> {
     packed: &'a Packed,
     /// The file chosen as the paper, checked, as the archive names it.
     paper: Option<Chosen>,
+    /// The chosen main file is the one Hub would read with none named, judged as it was packed.
+    tex_is_hubs_pick: bool,
     pointer: RefCell<Pointer>,
     review_url: RefCell<Option<String>>,
     wait_deadline: Option<Instant>,
@@ -626,7 +641,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 Err(HubError::Api(err)) if predates_paper_choice(&err) => match declared {
                     // An archive of one PDF at its top level reads as that PDF on any Hub.
                     Some(Choice::Pdf(_)) => declared = None,
-                    Some(Choice::Tex(tex)) if self.hub_picks(tex)? => declared = None,
+                    Some(Choice::Tex(_)) if self.tex_is_hubs_pick => declared = None,
                     Some(Choice::Tex(tex)) => {
                         return Err(CliError::MainFileUnsupported { tex: tex.clone() });
                     }
@@ -661,15 +676,6 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
         turns.ours = true;
         turns.uploaded_at = Some(Instant::now());
         Ok(None)
-    }
-
-    fn hub_picks(&self, tex: &str) -> Result<bool, CliError> {
-        let root = self.toml.parent().unwrap_or(Path::new("."));
-        let survey = paper::Survey::of(
-            root,
-            &crate::archive::list(root, crate::archive::Limits::HUB)?,
-        )?;
-        Ok(survey.reading() == paper::Reading::Latex(tex.to_owned()))
     }
 
     /// With no choice from `--review-choice` or valency.toml, asks the researcher once, before
