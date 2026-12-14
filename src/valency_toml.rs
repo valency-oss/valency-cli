@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use toml_edit::{DocumentMut, Item, Table, Value};
 
-use crate::answers::{Answers, Author, HubPointer, ReviewChoice};
+use crate::answers::{Answers, Author, HubPointer, ReviewChoice, StalePdf};
 
 const HEADER: &str = "# valency.toml: written by `valency init`; edit freely\n";
 const HUB_COMMENT: &str = " # written by `valency submit`; delete it to submit as a new paper";
@@ -60,6 +60,14 @@ pub fn read_review_choice(path: &Path) -> Result<Option<ReviewChoice>, FileError
         review_choice: Option<ReviewChoice>,
     }
     parse::<OnlyChoice>(path).map(|file| file.review_choice)
+}
+
+pub fn read_stale_pdf(path: &Path) -> Result<Option<StalePdf>, FileError> {
+    #[derive(serde::Deserialize)]
+    struct OnlyStalePdf {
+        stale_pdf: Option<StalePdf>,
+    }
+    parse::<OnlyStalePdf>(path).map(|file| file.stale_pdf)
 }
 
 pub fn read_hub(path: &Path) -> Result<Option<HubPointer>, FileError> {
