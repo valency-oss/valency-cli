@@ -43,6 +43,9 @@ On the unattended path:
 - **Hub's duplicate question**: answer it only when you know (an update of the matched paper is
   `new-version`); otherwise report it, as the researcher's call, and stop.
 - **Pass `--yes`** to `init` and `submit` so questions don't stop the run; never invent a `review_choice`.
+- **Which file is the paper** stays the researcher's: keep `pdf` or `tex` from `valency.toml`, or
+  set the one they gave when they set the run up. Otherwise leave both out, and handle
+  `paper_choice_needed` as a stop point.
 - **Honor both `who` and `retry`.** When `who` is `researcher`, report `next` and any
   `review_url` and stop. If `retry` is `true`, follow `next` and the ten-minute limit below.
   If `retry` is `false`, correct what `next` describes or report the blocker; never repeat unchanged.
@@ -59,7 +62,11 @@ These are **the researcher's call**. With the researcher present, propose option
 and `draft`, ask, and record exactly what they answer. On the unattended path, fill them as above:
 
 - **Which file is the paper**, first, when `paper.ambiguous`: one of `paper.candidates`, or a built
-  PDF such as `build/main.pdf`. Then rerun step 2 with `--pdf` or `--tex` for its author draft.
+  PDF such as `build/main.pdf`. A candidate with `recommended: true` is the PDF built from the
+  LaTeX main file: propose it first, and say why: Hub reads PDFs more reliably than LaTeX source.
+  The researcher may still choose the LaTeX. Then rerun step 2 with `--pdf` or `--tex` for its
+  author draft (the recommended PDF's is drafted from its LaTeX source), and write it as `pdf` or
+  `tex` in the answers.
 - **The license**, any earlier publication (a DOI or URL), and the review and DOI (`review_choice`).
 - **The fields, topics and keywords.**
 - **The authors.** Show the draft in byline order and have them confirm each name, the order and
@@ -129,6 +136,13 @@ For several papers in one repository, pass the paper's folder as DIR: `valency s
   `--yes`. On a no, stop, and tell them that step wasn't taken. For Hub's duplicate question
   (`reason` `integrity_response_required`), ask which of `allowed_answers` fits `match` (see
   `submit --help`) and rerun with `answer_with`'s flags (plus `--yes`, which never answers it).
+- **`paper_choice_needed`** (exit 2): the folder holds a LaTeX main file and the PDF built from
+  it, and `valency.toml` doesn't say which is the paper. It is the researcher's call. Ask them,
+  recommending the PDF (`error.candidates`, `recommended`), then rerun `init` with their answer as
+  `pdf` or `tex`. On the unattended path, report it and stop.
+- **`pdf_stale`** (exit 2): the PDF is older than a `.tex` file in the folder, so it may not match
+  the source. Ask the researcher to rebuild it, or to choose for this run: `--pdf <file>` sends it
+  as it is, `--tex <file>` sends the LaTeX. On the unattended path, report it and stop.
 - **`review_limit_reached`** (exit 1): Hub's weekly review allowance is spent; the upload stays open.
   Ask the researcher, with `next_review_at`: wait and rerun after it, or rerun now with
   `--review-choice neither` (no review, so no DOI). Never choose `neither` for them.

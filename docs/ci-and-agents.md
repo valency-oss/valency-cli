@@ -11,6 +11,7 @@
 3. Commit `valency.toml` with all required fields, including `attested = true` and every co-author's email.
    - Setting up an unattended job is your confirmation of the attestation.
    - To have each upload ask for a Valency review and a DOI, add `review_choice = "review_and_doi"` (or `"review_only"`, or `"neither"`). Without it, the job asks for neither and leaves the upload's choice on Hub as it is. `--review-choice` sets it for one run instead. v0.1.0 refuses the key, so pin v0.2.0 or later.
+   - If the job builds the PDF from a LaTeX main file (for example `main.pdf` or `build/main.pdf` for `main.tex`), set `pdf` or `tex` in `valency.toml`, or pass `--pdf` or `--tex`. Without a choice, `submit` stops with `paper_choice_needed` (exit `2`) before it sends anything, because only you can choose. Hub reads PDFs more reliably than LaTeX source, so `pdf` is recommended. A PDF set in `valency.toml` that is older than a `.tex` file stops the job with `pdf_stale` unless you set `stale_pdf` (`latex` or `pdf`) or pass `--stale-pdf`; build the PDF in the job to keep it current. `stale_pdf` needs v0.3.0 or later.
    - If you generate answers during the job instead of committing `valency.toml`, run `valency init --answers - --yes --json < answers.json` and keep `answers.json` outside the paper folder so it is not uploaded.
 
 ### 2. Link repeated runs to the same work

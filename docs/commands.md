@@ -39,6 +39,8 @@ valency init [OPTIONS] [DIR]
 - `valency init` adds confirmed authors to your local author book (`~/.config/valency/authors.json` on macOS and Linux, `%APPDATA%\valency\authors.json` on Windows).
 - The interview asks for the Valency review and DOI (`review_choice`). It suggests a review and a DOI, or the choice in the `valency.toml` it replaces. With `--answers`, `valency.toml` gets `review_choice` only when the answers include it.
 - With `--questions --json`, `valency init` outputs `{"reference": {...}, "draft": {...}, "paper": {...}, "review_choice": {"options": [...], "suggested": "..."}}`. `suggested` is the choice in the existing `valency.toml`, or `review_and_doi`.
+- When the folder holds the PDF built from the LaTeX main file (see [Main-file selection](valency-toml.md#the-pdf-built-from-the-latex-main-file)), the interview asks which file is the paper, with the PDF first and selected, because Hub reads PDFs more reliably than LaTeX source. It drafts the author list from the LaTeX main file even when you choose the PDF. With `--questions --json`, `paper.candidates` lists that PDF first, with `"recommended": true`, and `paper.ambiguous` is `true`. `--pdf` naming that PDF drafts the authors from its main file.
+- A re-run keeps `stale_pdf` from the `valency.toml` it replaces.
 
 ---
 
@@ -103,7 +105,16 @@ valency submit [OPTIONS] [DIR]
 | `--pdf <FILE>` | Send only `FILE` (path inside `DIR`) as the paper, even if listed in `.gitignore` or `.hubignore`. Overrides `pdf` and `tex` in `valency.toml`. Conflicts with `--tex`. |
 | `--tex <FILE>` | Send the folder and instruct Hub to read `FILE` (path inside `DIR`) as the LaTeX main file. Overrides `pdf` and `tex` in `valency.toml`. |
 | `--review-choice <CHOICE>` | Ask Hub for a Valency review and a DOI (`review_and_doi`), a review only (`review_only`), or `neither`, for this run only. Replaces `review_choice` in `valency.toml` for this run and does not write `valency.toml`. `--dry-run` takes it too. Any other value exits `2` before contacting Hub. |
+| `--stale-pdf <WHAT>` | What to do when the PDF to send is older than a `.tex` file in the folder: `ask`, `latex`, `stop`, or `pdf`. Replaces `stale_pdf` in `valency.toml` and in your config file for this run, and does not write `valency.toml`. See [A PDF older than its source](valency-toml.md#a-pdf-older-than-its-source). |
 | `--version-note <TEXT>` | Version notes (what changed) for this run, shown with the version on Hub. Replaces `version_notes` in `valency.toml` for this run only and does not write `valency.toml`. Applies to any version, including the first. With `--dry-run`, Hub checks it with the other answers. Exits `1` (`answers_invalid`) before contacting Hub if it is empty after trimming or longer than 2000 characters. |
+
+### Which file is the paper
+
+With no `pdf` or `tex` in `valency.toml` and no `--pdf` or `--tex`, a folder that holds the PDF built from the LaTeX main file needs your choice. At a terminal, without `--yes` or `--json`, `submit` asks which file is the paper, with the PDF first and selected, and saves the answer as `pdf` or `tex` in `valency.toml`. Any other run stops with exit `2` and `paper_choice_needed` before it contacts Hub. Its `--json` error lists both files in `candidates`, the PDF with `"recommended": true`.
+
+When the PDF it would send is older than a `.tex` file in the folder, `stale_pdf` decides whether `submit` asks, sends the LaTeX source, stops with exit `2` and `pdf_stale`, or sends the PDF anyway. `--pdf FILE` skips this check. See [A PDF older than its source](valency-toml.md#a-pdf-older-than-its-source).
+
+A `config.toml` with a value valency doesn't know stops `submit` with exit `1` and `config_invalid`.
 
 ### Review and DOI choice
 
@@ -133,7 +144,7 @@ With `--json`, `valency submit` prints one object on stdout:
 - `finalized`: includes `review_url`, `work_id`, `submission_id`, `finalized_by`, and `review_choice`. `review_choice` is what Hub saved on the upload, `{"review_requested": bool, "doi_requested": bool, "review_request_id": string | null, "source": "flag" | "valency_toml"}`, or `null` when this run confirmed no choice. `source` says where the choice came from; a `--json` run never asks, so it is never `"prompt"` there.
 - `unchanged`: includes `title` and `linked: true` when Hub already held the same files as one of your papers and linked the folder to it.
 - `failed` and `incomplete`: include `next`, `retry`, and `who` alongside `status` (plus `review_url` when available). `failed` also includes a `failure` object.
-- With `--dry-run --json`: `status` is `"ready"`, with `archive` (`sha256`, `size`, `files`, `skipped`), `plan` (action, confirmation flag, message), `paper` (`format`, `main_file`, `chosen_by`, `applies`, `warnings`), and `review_choice` (`choice`, `source`, `applies`, `message`). `source` is `"flag"`, `"valency_toml"`, or `null` when there is no choice; a dry run never asks. `review_choice.applies` is `true` when there is a choice and the plan sends the answers.
+- With `--dry-run --json`: `status` is `"ready"`, with `archive` (`sha256`, `size`, `files`, `skipped`), `plan` (action, confirmation flag, message), `paper` (`format`, `main_file`, `chosen_by`, `applies`, `warnings`, `proposed`, `stale`), and `review_choice` (`choice`, `source`, `applies`, `message`). `source` is `"flag"`, `"valency_toml"`, or `null` when there is no choice; a dry run never asks. `review_choice.applies` is `true` when there is a choice and the plan sends the answers. `paper.proposed` is `{"pdf", "tex", "message"}` when `submit` would ask which file is the paper, or `null`. `paper.stale` is `{"pdf", "newer_tex", "setting", "setting_from", "message"}` when the PDF is older than its source, or `null`; `setting_from` is `"flag"`, `"valency_toml"`, `"config"`, or `"default"`. With `stale_pdf` set to `latex`, the dry run lists the folder that `submit` would send instead.
 
 ---
 
