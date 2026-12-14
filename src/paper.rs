@@ -322,7 +322,15 @@ pub fn pack(
     flag: Option<Choice>,
     answers: &Answers,
 ) -> Result<(Packed, Option<Chosen>), CliError> {
-    let Some(chosen) = chosen(flag, answers).map_err(CliError::Paper)? else {
+    pack_chosen(root, chosen(flag, answers).map_err(CliError::Paper)?)
+}
+
+/// As `pack`, with the choice already made: `None` sends the folder for Hub to find the paper.
+pub fn pack_chosen(
+    root: &Path,
+    chosen: Option<Chosen>,
+) -> Result<(Packed, Option<Chosen>), CliError> {
+    let Some(chosen) = chosen else {
         return Ok((not_empty(archive::pack(root)?)?, None));
     };
     let listing = listing_for(root, &chosen.choice)?;

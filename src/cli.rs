@@ -6,7 +6,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use uuid::Uuid;
 
-use crate::answers::{HubPointer, ReviewChoice};
+use crate::answers::{HubPointer, ReviewChoice, StalePdf};
 use crate::archive::PackError;
 use crate::authors_book::AuthorsBook;
 use crate::commands;
@@ -329,6 +329,12 @@ pub enum Command {
         #[arg(long, value_name = "CHOICE", value_enum)]
         review_choice: Option<ReviewChoice>,
 
+        /// When the PDF to send is older than a .tex file in the folder: ask (at a terminal;
+        /// otherwise stop), latex (send the folder instead), stop, or pdf (send it anyway).
+        /// Replaces stale_pdf in valency.toml and in your config.toml for this run
+        #[arg(long, value_name = "WHAT", value_enum)]
+        stale_pdf: Option<StalePdf>,
+
         /// The paper's folder; defaults to this one. Runs as if started in DIR
         #[arg(value_name = "DIR")]
         dir: Option<PathBuf>,
@@ -631,6 +637,18 @@ pub enum CliError {
     MainFileUnsupported {
         tex: String,
     },
+    /// A LaTeX main file and the PDF built from it, no choice saved, and no one to ask.
+    PaperChoiceNeeded {
+        pdf: String,
+        tex: String,
+    },
+    /// The PDF to send is older than `newer`, and `stale_pdf` says to stop.
+    PdfStale {
+        pdf: String,
+        newer: String,
+    },
+    /// The user's config.toml can't be read.
+    Config(FileError),
 }
 
 impl From<PromptError> for CliError {
@@ -702,6 +720,9 @@ impl CliError {
             CliError::Paper(_) => "paper_file_invalid",
             CliError::ArchiveEmpty { .. } => "archive_empty",
             CliError::MainFileUnsupported { .. } => "main_file_unsupported",
+            CliError::PaperChoiceNeeded { .. } => "paper_choice_needed",
+            CliError::PdfStale { .. } => "pdf_stale",
+            CliError::Config(_) => "config_invalid",
         }
     }
 
@@ -777,6 +798,19 @@ impl CliError {
         let mut error = serde_json::Map::new();
         error.insert("code".into(), self.code().into());
         error.insert("message".into(), message.into());
+        match self {
+            CliError::PaperChoiceNeeded { pdf, tex } => {
+                error.insert(
+                    "candidates".into(),
+                    serde_json::json!([{ "pdf": pdf, "recommended": true }, { "tex": tex }]),
+                );
+            }
+            CliError::PdfStale { pdf, newer } => {
+                error.insert("pdf".into(), pdf.as_str().into());
+                error.insert("newer_tex".into(), newer.as_str().into());
+            }
+            _ => {}
+        }
         self.next().add_to(&mut error);
         serde_json::json!({ "error": error })
     }
@@ -934,6 +968,18 @@ impl fmt::Display for CliError {
                 "This Hub can't take {tex} as the LaTeX main file (main_file_unsupported), so \
                  nothing was sent. It would pick the main file itself."
             ),
+            CliError::PaperChoiceNeeded { pdf, tex } => write!(
+                f,
+                "This folder has a LaTeX main file, {tex}, and the PDF built from it, {pdf}, and \
+                 valency.toml doesn't say which is the paper, so nothing was sent \
+                 (paper_choice_needed). Hub reads PDFs more reliably than LaTeX source."
+            ),
+            CliError::PdfStale { pdf, newer } => write!(
+                f,
+                "{pdf} is older than {newer}, so it may not match the LaTeX source, and nothing \
+                 was sent (pdf_stale)."
+            ),
+            CliError::Config(err) => write!(f, "{err} (config_invalid)."),
         }
     }
 }
@@ -1038,9 +1084,14 @@ async fn command(mut cli: Cli) -> Exit {
             tex,
             version_note,
             review_choice,
+            stale_pdf,
             ..
         } => {
             let paper = paper_flag(pdf, tex);
+            let config_stale_pdf = match crate::config::stale_pdf() {
+                Ok(setting) => setting,
+                Err(err) => return report(&CliError::Config(err), cli.json, yes).await,
+            };
             let deadline = wait.and_then(|wait| tokio::time::Instant::now().checked_add(wait));
             let ui = Terminal::new(yes);
             let submitted = match Hub::from_env() {
@@ -1070,6 +1121,8 @@ async fn command(mut cli: Cli) -> Exit {
                             paper,
                             version_note,
                             review_choice,
+                            stale_pdf,
+                            config_stale_pdf,
                             ask: !yes
                                 && !cli.json
                                 && std::io::IsTerminal::is_terminal(&std::io::stdout()),
@@ -1514,6 +1567,20 @@ mod tests {
                 path: path.clone(),
                 source: io(),
             },
+            CliError::PaperChoiceNeeded {
+                pdf: "main.pdf".into(),
+                tex: "main.tex".into(),
+            },
+            CliError::PdfStale {
+                pdf: "main.pdf".into(),
+                newer: "main.tex".into(),
+            },
+            CliError::Config(FileError::Parse {
+                path: path.clone(),
+                line: 1,
+                column: 1,
+                message: "x".into(),
+            }),
         ];
         for err in errors {
             assert_ne!(err.next(), next::UNKNOWN, "{}", err.code());

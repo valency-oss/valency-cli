@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::answers::{Answers, HubPointer, ReviewChoice};
+use crate::answers::{Answers, HubPointer, ReviewChoice, StalePdf};
 use crate::archive::{Packed, Sha256};
 use crate::cli::CliError;
 use crate::commands::init::AnswersError;
@@ -24,6 +24,7 @@ use crate::ui::{PromptError, Ui};
 use crate::valency_toml;
 
 pub mod dry_run;
+pub mod paper_choice;
 pub mod status;
 
 use dry_run::decimal_size;
@@ -298,6 +299,10 @@ pub struct SubmitOptions {
     pub version_note: Option<String>,
     /// `--review-choice`: the review choice for this run, over valency.toml's.
     pub review_choice: Option<ReviewChoice>,
+    /// `--stale-pdf`: over valency.toml's `stale_pdf`.
+    pub stale_pdf: Option<StalePdf>,
+    /// `stale_pdf` in the user's config.toml, under valency.toml's.
+    pub config_stale_pdf: Option<StalePdf>,
     /// The researcher may be asked: no `--yes`, no `--json`, and stdout is a terminal. The
     /// `Ui` says whether stdin and stderr are.
     pub ask: bool,
@@ -342,6 +347,8 @@ pub async fn submit(
         paper,
         version_note,
         review_choice,
+        stale_pdf,
+        config_stale_pdf,
         ask,
     } = options;
     if let Some(duplicate) = &duplicate {
@@ -351,11 +358,20 @@ pub async fn submit(
     let answers = with_version_note(valency_toml::read(&toml)?, version_note.as_deref())?;
     let pointer = Pointer::from_toml(answers.hub.as_ref()).with_work(work)?;
     tokio::pin!(interrupt);
+    let stale = paper::stale_setting(stale_pdf, answers.stale_pdf, config_stale_pdf);
+    let decided = paper_choice::decide(
+        root,
+        &toml,
+        ui,
+        ask && ui.is_terminal(),
+        paper,
+        &answers,
+        stale,
+    )?;
     let folder = root.to_owned();
     ui.activity("Packing your paper...");
-    let read = answers.clone();
     let (packed, chosen) = tokio::select! {
-        packed = tokio::task::spawn_blocking(move || paper::pack(&folder, paper, &read)) => {
+        packed = tokio::task::spawn_blocking(move || paper::pack_chosen(&folder, decided)) => {
             packed.unwrap_or_else(|panic| std::panic::resume_unwind(panic.into_panic()))?
         }
         () = &mut interrupt => {

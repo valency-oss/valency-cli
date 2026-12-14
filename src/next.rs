@@ -314,6 +314,24 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
              the folder, then run the same command again.",
             false,
         ),
+        "paper_choice_needed" => researcher(
+            "Ask the researcher which file is the paper: the PDF built from the LaTeX main file \
+             (recommended: Hub reads PDFs more reliably than LaTeX source), or the LaTeX main \
+             file. error.candidates lists both. Save the answer as pdf or tex in valency.toml, or \
+             pass --pdf or --tex for one run, then run the command again.",
+            false,
+        ),
+        "pdf_stale" => researcher(
+            "Rebuild the PDF from the LaTeX source, then run the command again. Or choose for \
+             this run: --pdf FILE sends the PDF as it is, and --tex FILE sends the LaTeX source. \
+             To choose every time, set stale_pdf in valency.toml to latex or pdf.",
+            false,
+        ),
+        "config_invalid" => researcher(
+            "Correct valency's config.toml, which the message names: stale_pdf is ask, latex, \
+             stop or pdf. Or delete the line, then run the command again.",
+            false,
+        ),
         "main_file_unsupported" => researcher(
             "This Hub doesn't take a chosen LaTeX main file yet. Leave off --tex and tex in \
              valency.toml to let Hub pick the main file, or send the built PDF with --pdf.",

@@ -51,13 +51,16 @@ impl From<&CliError> for Exit {
             | CliError::Prompt(_)
             | CliError::Update(_)
             | CliError::SkillInstall { .. }
-            | CliError::MainFileUnsupported { .. } => Exit::Error,
+            | CliError::MainFileUnsupported { .. }
+            | CliError::Config(_) => Exit::Error,
             CliError::NotATerminal
             | CliError::ValencyTomlExists
             | CliError::WorkMismatch { .. }
             | CliError::DirInvalid { .. }
             | CliError::Paper(_)
-            | CliError::ArchiveEmpty { .. } => Exit::Usage,
+            | CliError::ArchiveEmpty { .. }
+            | CliError::PaperChoiceNeeded { .. }
+            | CliError::PdfStale { .. } => Exit::Usage,
         }
     }
 }
