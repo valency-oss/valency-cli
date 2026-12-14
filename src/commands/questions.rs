@@ -14,7 +14,7 @@ use crate::cli::CliError;
 use crate::commands::authors;
 use crate::hub::{HubApi, Reference};
 use crate::output::{err, errln, outln};
-use crate::paper::{self, By, Choice, Chosen, Survey};
+use crate::paper::{self, By, Choice, Chosen, Matching, Survey};
 use crate::valency_toml;
 
 /// With `--json`, one object: `reference` is what `GET reference` returns, `draft` is the merged
@@ -33,10 +33,18 @@ pub async fn questions(
     let entries = book.as_ref().map_or(&[][..], AuthorsBook::entries);
     let listed = paper::list_uncapped(root)?;
     let survey = Survey::of(root, &listed)?;
+    let matching = paper::matching(root, &listed, &survey);
     let chosen = chosen(root, &listed, paper)?;
     let choice = chosen.as_ref().map(|c| &c.choice);
-    let draft = authors::draft(hub, root, &me.user, entries, choice).await?;
-    let paper = paper_json(&survey, choice);
+    // The PDF built from a main file has its byline, which Hub drafts from the source.
+    let draft_from = match (choice, &matching) {
+        (Some(Choice::Pdf(pdf)), Some(matching)) if *pdf == matching.pdf => {
+            Some(Choice::Tex(matching.tex.clone()))
+        }
+        _ => choice.cloned(),
+    };
+    let draft = authors::draft(hub, root, &me.user, entries, draft_from.as_ref()).await?;
+    let paper = paper_json(&survey, matching.as_ref(), choice);
     let suggested = valency_toml::read_review_choice(&root.join("valency.toml"))
         .ok()
         .flatten()
@@ -56,7 +64,10 @@ pub async fn questions(
         err!("{}", listing(&reference));
         err!("{}", authors::listing(&draft, &me.user.organizations));
         let said = matches!(draft.source, authors::Source::Pdf(_));
-        err!("{}", paper_listing(&survey, chosen.as_ref(), said));
+        err!(
+            "{}",
+            paper_listing(&survey, matching.as_ref(), chosen.as_ref(), said)
+        );
         err!("{}", review_choice_listing(suggested));
     }
     Ok(())
@@ -99,18 +110,54 @@ fn choice_json(choice: &Choice) -> Value {
     json!({ choice.key(): choice.path() })
 }
 
-fn paper_json(survey: &Survey, chosen: Option<&Choice>) -> Value {
+/// The folder's candidates, with the PDF built from the main file first, when it is there.
+fn candidates(survey: &Survey, matching: Option<&Matching>) -> Vec<Choice> {
+    let mut candidates = survey.candidates();
+    if let Some(matching) = matching {
+        let built = Choice::Pdf(matching.pdf.clone());
+        candidates.retain(|c| *c != built);
+        candidates.insert(0, built);
+    }
+    candidates
+}
+
+fn is_built(choice: &Choice, matching: Option<&Matching>) -> bool {
+    matches!((choice, matching), (Choice::Pdf(pdf), Some(m)) if *pdf == m.pdf)
+}
+
+/// A researcher should choose when the survey says so, or the PDF built from the main file is
+/// there, which `submit` won't send without a choice.
+fn ambiguous(survey: &Survey, matching: Option<&Matching>) -> bool {
+    survey.ambiguous() || matching.is_some()
+}
+
+fn paper_json(survey: &Survey, matching: Option<&Matching>, chosen: Option<&Choice>) -> Value {
     let reading = chosen.map_or_else(|| survey.reading(), Choice::reading);
+    let candidates: Vec<Value> = candidates(survey, matching)
+        .iter()
+        .map(|choice| {
+            let mut out = choice_json(choice);
+            if is_built(choice, matching) {
+                out["recommended"] = json!(true);
+            }
+            out
+        })
+        .collect();
     json!({
-        "ambiguous": survey.ambiguous(),
-        "candidates": survey.candidates().iter().map(choice_json).collect::<Vec<_>>(),
+        "ambiguous": ambiguous(survey, matching),
+        "candidates": candidates,
         "chosen": chosen.map(choice_json),
         "hub_reads": reading.json(),
     })
 }
 
 /// `reading_said`: the author draft already said how Hub will read the paper.
-fn paper_listing(survey: &Survey, chosen: Option<&Chosen>, reading_said: bool) -> String {
+fn paper_listing(
+    survey: &Survey,
+    matching: Option<&Matching>,
+    chosen: Option<&Chosen>,
+    reading_said: bool,
+) -> String {
     let mut out = match chosen {
         Some(Chosen { choice, by }) => format!(
             "The paper (pdf or tex), from {}: {} {}\n",
@@ -124,10 +171,14 @@ fn paper_listing(survey: &Survey, chosen: Option<&Chosen>, reading_said: bool) -
         None => String::new(),
     };
     let chosen = chosen.map(|c| &c.choice);
-    if chosen.is_none() && survey.ambiguous() {
+    if chosen.is_none() && ambiguous(survey, matching) {
         out += "The paper could be any of these; ask which (pdf or tex):\n";
-        for choice in survey.candidates() {
-            let _ = writeln!(out, "  {} {}", choice.key(), choice.path());
+        for choice in candidates(survey, matching) {
+            let _ = write!(out, "  {} {}", choice.key(), choice.path());
+            if let (true, Some(m)) = (is_built(&choice, matching), matching) {
+                let _ = write!(out, " (recommended: the PDF built from {})", m.tex);
+            }
+            out.push('\n');
         }
     }
     if !reading_said {

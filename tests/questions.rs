@@ -296,7 +296,11 @@ async fn an_ambiguous_folder_lists_the_candidates_and_a_flag_drafts_for_one() {
         body["paper"],
         json!({
             "ambiguous": true,
-            "candidates": [{ "tex": "main.tex" }, { "tex": "v2/main.tex" }, { "pdf": "main.pdf" }],
+            "candidates": [
+                { "pdf": "main.pdf", "recommended": true },
+                { "tex": "main.tex" },
+                { "tex": "v2/main.tex" },
+            ],
             "chosen": null,
             "hub_reads": { "format": "latex", "main_file": "main.tex" },
         })
@@ -321,8 +325,60 @@ async fn an_ambiguous_folder_lists_the_candidates_and_a_flag_drafts_for_one() {
         body["paper"]["hub_reads"],
         json!({ "format": "pdf", "main_file": "main.pdf" })
     );
+    let sent = &drafted(&server).await[2]["tex"];
+    assert_eq!(
+        sent.as_array().unwrap().len(),
+        1,
+        "the PDF built from main.tex"
+    );
+    assert_eq!(sent[0]["path"], "main.tex");
+
+    fs::write(root.join("v2/other.pdf"), "%PDF").unwrap();
+    let out = run.questions_with(&server, Some("tok_good"), true, &["--pdf", "v2/other.pdf"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(body["draft"]["main_file"], Value::Null);
-    assert_eq!(drafted(&server).await.len(), 2, "a PDF drafts nothing");
+    assert_eq!(
+        drafted(&server).await.len(),
+        3,
+        "another PDF drafts nothing"
+    );
+}
+
+#[tokio::test]
+async fn an_ignored_built_pdf_is_a_recommended_candidate() {
+    let server = hub().await;
+    Mock::given(method("POST"))
+        .and(path("/api/cli/v1/authors/draft"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(example("DraftV1")))
+        .mount(&server)
+        .await;
+    let run = Run::new();
+    let root = run.folder.path();
+    fs::write(root.join("main.tex"), ROOT_TEX).unwrap();
+    fs::create_dir(root.join("build")).unwrap();
+    fs::write(root.join("build/main.pdf"), "%PDF").unwrap();
+    fs::write(root.join(".gitignore"), "build/\n").unwrap();
+
+    let out = run.questions(&server, Some("tok_good"), true);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        body["paper"],
+        json!({
+            "ambiguous": true,
+            "candidates": [{ "pdf": "build/main.pdf", "recommended": true }, { "tex": "main.tex" }],
+            "chosen": null,
+            "hub_reads": { "format": "latex", "main_file": "main.tex" },
+        })
+    );
+
+    let out = run.questions(&server, Some("tok_good"), false);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains("  pdf build/main.pdf (recommended: the PDF built from main.tex)"),
+        "{stderr}"
+    );
 }
 
 #[tokio::test]
