@@ -14,6 +14,9 @@ use SubmissionState::*;
 
 const OTHER: SubmissionId = SubmissionId(Uuid::from_u128(0x5a11));
 
+/// Copies `from` with every file stamped now. macOS copies keep the source's
+/// modified time, and the Nix sandbox sets that to 1970, which would make the
+/// fixture's `.tex` older than any PDF a test writes.
 fn copy_dir(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for entry in fs::read_dir(from).unwrap() {
@@ -22,7 +25,13 @@ fn copy_dir(from: &Path, to: &Path) {
         if entry.file_type().unwrap().is_dir() {
             copy_dir(&entry.path(), &target);
         } else {
-            fs::copy(entry.path(), target).unwrap();
+            fs::copy(entry.path(), &target).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&target)
+                .unwrap()
+                .set_modified(std::time::SystemTime::now())
+                .unwrap();
         }
     }
 }
