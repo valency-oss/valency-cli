@@ -17,10 +17,6 @@ use crate::output::{err, errln, outln};
 use crate::paper::{self, By, Choice, Chosen, Proposal, Survey};
 use crate::valency_toml;
 
-/// With `--json`, one object: `reference` is what `GET reference` returns, `draft` is the merged
-/// author draft, `paper` says which files could be the paper, and `review_choice` lists the valid
-/// review/DOI choices and the suggested default. Without it, the same on stderr.
-/// Reads the author book, never writes it.
 pub async fn questions(
     hub: &impl HubApi,
     root: &Path,
