@@ -134,7 +134,7 @@ impl ReviewState {
         }
     }
 
-    pub fn next(self, show: bool) -> (Option<&'static str>, bool, Who) {
+    pub fn next(self) -> (Option<&'static str>, bool, Who) {
         match self {
             ReviewState::NotRequested => (
                 Some("Ask for a review during submission, or check the review options on Hub."),
@@ -155,12 +155,7 @@ impl ReviewState {
             | ReviewState::Sent
             | ReviewState::Running
             | ReviewState::Delivering => (Some(KEEP_CHECKING), true, Who::Agent),
-            ReviewState::Ready if show => (None, false, Who::Agent),
-            ReviewState::Ready => (
-                Some("Run valency reviews show for this target to read the findings."),
-                false,
-                Who::Agent,
-            ),
+            ReviewState::Ready => (None, false, Who::Agent),
             ReviewState::Failed(FailedWhy::Upload) => (
                 Some("Check the submission with valency status and resolve its failure."),
                 false,

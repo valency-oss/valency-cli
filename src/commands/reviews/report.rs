@@ -254,7 +254,7 @@ pub fn stopped(seen: &Observation, again: String) -> (String, Hint) {
     if matches!(
         stop.reason,
         StopReason::WaitExpired | StopReason::Interrupted
-    ) && let Some((step, false, who)) = seen.state().map(|s| s.next(false))
+    ) && let Some((step, false, who)) = seen.state().map(ReviewState::next)
     {
         return (
             message,

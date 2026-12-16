@@ -161,12 +161,21 @@ pub async fn read(
         .as_ref()
         .expect("a read that didn't stop has one");
     let state = ReviewState::of(snapshot);
-    let (step, retry, who) = state.next(full);
-    let hint = Hint {
-        step: step.map(str::to_owned),
-        retry,
-        who,
+    let (step, retry, who) = state.next();
+    let step = if state == ReviewState::Ready && !full {
+        let scope = error::scope_flag(snapshot.target.scope());
+        let mut command = format!("Run valency reviews show {scope}");
+        if let Some(request) = seen.request {
+            command += &format!(" --request {request}");
+        }
+        if options.json {
+            command.push_str(" --json");
+        }
+        Some(command)
+    } else {
+        step.map(str::to_owned)
     };
+    let hint = Hint { step, retry, who };
     let message = state.message();
     let exit = if options.wait.wait.is_some() && state != ReviewState::Ready {
         Exit::Error
