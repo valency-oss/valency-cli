@@ -2,6 +2,7 @@
 
 From the repo root, use Python 3.11+ with uv. The first run may download test dependencies.
 The CLI itself has no Python dependency.
+Linux CI runs the same check in the Nix dev shell with `python3` in place of `uv run`.
 
 ```sh
 cargo build --locked
