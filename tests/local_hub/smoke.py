@@ -130,6 +130,8 @@ def run_flow(hub, binary, home):
     cli(*post)
     replies = cli(*show)["items"][0]["findings"][0]["responses"]
     assert len(replies) == 1 and replies[0]["id"] == response
+    assert replies[0]["body"] == "We will clarify."
+    assert replies[0]["status"] == "will_address" and replies[0]["revision"] == revision
     change = [*address, "--response", response, "--if-revision"]
     edit = cli(
         "reviews",

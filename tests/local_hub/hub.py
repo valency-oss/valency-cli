@@ -85,8 +85,14 @@ def unpack(headers, raw, fields):
 class Handler(BaseHTTPRequestHandler):
     timeout = 10
 
+    def send_error(self, code, message=None, explain=None):
+        self.server.violations += 1
+        super().send_error(code, message, explain)
+
     def handle_request(self):
         try:
+            if "Transfer-Encoding" in self.headers:
+                raise ValueError("expected a fixed-length request")
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 <= length <= 32 * 1024 * 1024:
                 raise ValueError("use a small fixture paper")
@@ -94,7 +100,6 @@ class Handler(BaseHTTPRequestHandler):
                 self.command, self.path, self.headers, self.rfile.read(length)
             )
         except (ValueError, ValidationError) as error:
-            self.server.violations += 1
             print(str(error), file=sys.stderr)
             self.send_error(500, "Fixture or contract mismatch")
             return
