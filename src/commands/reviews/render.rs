@@ -475,10 +475,29 @@ pub fn show(
         "Showing {} of {} findings from {reviews}.",
         counts.findings_shown, counts.findings_total
     );
-    match counts.needs_response {
-        0 => {}
-        1 => summary += " 1 needs a response.",
-        n => summary += &format!(" {n} need a response."),
+    let filtered = counts.findings_shown < counts.findings_total
+        || counts.reviews_shown < counts.reviews_total;
+    if filtered && counts.needs_response > 0 {
+        match counts.needs_response_shown {
+            1 => {
+                summary += &format!(
+                    " 1 shown needs a response ({} overall).",
+                    counts.needs_response
+                )
+            }
+            n => {
+                summary += &format!(
+                    " {n} shown need a response ({} overall).",
+                    counts.needs_response
+                )
+            }
+        }
+    } else {
+        match counts.needs_response {
+            0 => {}
+            1 => summary += " 1 needs a response.",
+            n => summary += &format!(" {n} need a response."),
+        }
     }
     out.push(summary);
     let expand = |f: &FindingView<'_>| {

@@ -177,7 +177,7 @@ Run `valency skill install` again after upgrading `valency` so the installed ski
 
 1. Export `VALENCY_TOKEN` in your shell before starting your agent. The agent runs `valency` commands in your shell and never reads or prints your token.
 2. Ask the agent to submit your paper to Valency Hub.
-3. The agent runs `valency init --questions --json` to read Hub's allowed licenses, fields, topics, AI templates, paper candidates, and author draft.
+3. The agent runs `valency init --questions --json` to read Hub's allowed licenses, fields, topics, AI templates, review/DOI choices, paper candidates, and author draft.
 4. When you are present (the default), the agent asks you for each decision in conversation, including the Valency review and DOI, writes a temporary JSON answers file outside the paper folder, runs `valency init --answers <file> --json`, and deletes the temporary file once `valency init` succeeds.
 5. The agent runs `valency submit --dry-run --json` to show you what will be sent, then runs `valency submit --json --wait 90s`.
 6. When `submit` returns `finalized`, the agent hands you `review_url` to preview and publish on Hub, and says what Hub saved for the review and DOI (`review_choice`).

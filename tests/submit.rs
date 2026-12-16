@@ -166,7 +166,8 @@ async fn a_ready_folder_is_finalized_in_one_run() {
     );
     assert_eq!(
         serde_json::from_slice::<Value>(&out.stdout).unwrap(),
-        json!({ "status": "finalized", "review_url": url, "work_id": WORK, "document": "processing",
+        json!({ "status": "finalized", "submission_id": SUBMISSION, "review_url": url,
+                "work_id": WORK, "document": "processing",
                 "finalized_by": "this_run", "review_choice": null })
     );
     let toml = fs::read_to_string(dir.path().join("valency.toml")).unwrap();

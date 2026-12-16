@@ -28,7 +28,7 @@ valency init [OPTIONS] [DIR]
 | --- | --- |
 | `--answers <FILE\|->` | Read answers as JSON from `FILE`, or from stdin with `-`, instead of asking interactively. |
 | `--yes` | Overwrite an existing `valency.toml` without prompting. Preserves the `[hub]` table. |
-| `--questions` | Print Hub reference lists, your author draft, and paper candidates without writing any files. Conflicts with `--answers` and `--yes`. |
+| `--questions` | Print Hub reference lists, your author draft, paper candidates, and review/DOI choices without writing any files. Conflicts with `--answers` and `--yes`. |
 | `--pdf <FILE>` | With `--questions`, draft authors as if `FILE` (a path inside `DIR`) is the paper. Conflicts with `--tex`. |
 | `--tex <FILE>` | With `--questions`, draft authors from `FILE` (a path inside `DIR`) as the LaTeX main file. |
 
@@ -141,7 +141,7 @@ Finalizing closes the upload to the choice, so `submit` stops before it finalize
 With `--json`, `valency submit` prints one object on stdout:
 
 - `status`: `"finalized"`, `"unchanged"`, `"failed"`, or `"incomplete"`.
-- `finalized`: includes `review_url`, `work_id`, `submission_id`, `finalized_by`, and `review_choice`. `review_choice` is what Hub saved on the upload, `{"review_requested": bool, "doi_requested": bool, "review_request_id": string | null, "source": "flag" | "valency_toml"}`, or `null` when this run confirmed no choice. `source` says where the choice came from; a `--json` run never asks, so it is never `"prompt"` there.
+- `finalized`: includes `review_url`, `work_id`, `submission_id`, `finalized_by`, and `review_choice`. `review_choice` is what Hub saved on the upload, `{"review_requested": bool, "doi_requested": bool, "review_request_id": string | null, "source": "flag" | "valency_toml"}`, or `null` when this run confirmed no choice. `review_request_id` is `null` until Hub starts the review (for example while a PDF's full render is still `processing`); `valency reviews status --json` resolves `target.work_version_id` and `request.id` from `[hub].work`. `source` says where the choice came from; a `--json` run never asks, so it is never `"prompt"` there.
 - `unchanged`: includes `title` and `linked: true` when Hub already held the same files as one of your papers and linked the folder to it.
 - `failed` and `incomplete`: include `next`, `retry`, and `who` alongside `status` (plus `review_url` when available). `failed` also includes a `failure` object.
 - With `--dry-run --json`: `status` is `"ready"`, with `archive` (`sha256`, `size`, `files`, `skipped`), `plan` (action, confirmation flag, message), `paper` (`format`, `main_file`, `chosen_by`, `applies`, `warnings`, `proposed`, `stale`), and `review_choice` (`choice`, `source`, `applies`, `message`). `source` is `"flag"`, `"valency_toml"`, or `null` when there is no choice; a dry run never asks. `review_choice.applies` is `true` when there is a choice and the plan sends the answers. `paper.proposed` is `{"pdfs", "recommended", "tex", "message"}` when `submit` would ask which file is the paper, or `null`. `paper.stale` is `{"pdf", "newer_tex", "setting", "setting_from", "message"}` when the PDF is older than its source, or `null`; `setting_from` is `"flag"`, `"valency_toml"`, `"config"`, or `"default"`. With `stale_pdf` set to `use_latex`, the dry run lists the folder that `submit` would send instead.
@@ -238,8 +238,8 @@ With `--json`, both print one object with these keys, always:
 | `request` | `{"id", "status", "review_id", "failure_kind", "requested_at", "sent_at", "finished_at"}` or `null`. |
 | `review_ids` | Every review the caller can see, oldest first. |
 | `responses_done`, `responses_pending` | The done mark, `{"done_at", "done_by", "covers_latest"}` or `null`, and whether publishing waits for one. |
-| `items` | `null` for `status`. For `show`, each review with only the findings the filters keep, each whole, with `response_state`. |
-| `counts` | `{"reviews_total", "reviews_shown", "findings_total", "findings_shown", "needs_response"}` for `show`. |
+| `items` | `null` for `status`. For `show`, each review with only the findings the filters keep, each whole, with `response_state` and `responses` (each response carries `id` and `revision`). |
+| `counts` | `{"reviews_total", "reviews_shown", "findings_total", "findings_shown", "needs_response", "needs_response_shown"}` for `show` (`needs_response` is across all visible reviews; `needs_response_shown` matches the filters). |
 | `filters` | The filters, normalized, for `show`. |
 | `stop` | `{"reason": "wait_expired"\|"interrupted"\|"rate_limited"\|"hub_unavailable", "last_status", "retry_after_seconds"}` when `status` is `incomplete`, else `null`. |
 | `next`, `retry`, `who` | As for errors; `next` is `null` once there's nothing more to do. |
@@ -256,7 +256,7 @@ Without a terminal, give every input as a flag:
 | `respond --batch FILE\|-` | An exact target and a file such as `{"version": 1, "responses": [{"response_id": "0d5c6f0e-2b51-4c38-9d4e-6a1f3b7c8e90", "review_id": "<REVIEW_ID>", "finding_id": "weakness-1", "status": "will_address", "body": "<reply>"}]}`: 1 to 100 entries, distinct response ids, at most 12 MiB. Every entry is checked before the first is sent. |
 | `edit` | An exact target, `--review`, `--response`, `--if-revision` and `--status`, a body, or both. |
 | `delete` | An exact target, `--review`, `--response`, `--if-revision` and `--yes`. |
-| `done` | An exact target, a `--seen-review` for each review the researcher read, and `--yes`. `--undo --yes` clears the mark. |
+| `done` | An exact target, a `--seen-review` for each review the researcher read, and `--yes`. Hub accepts the acknowledgment even when findings remain unanswered. `--undo --yes` clears the mark. |
 
 With `--json`, nothing is asked even at a terminal, so `delete` and `done` need `--yes` there too (`confirmation_needed`, exit `2`, otherwise). A revision may start with `-`.
 

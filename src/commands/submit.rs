@@ -68,6 +68,7 @@ pub enum Step {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
     Finalized {
+        submission: SubmissionId,
         work: Option<WorkId>,
         review_url: String,
         document: Option<DocumentState>,
@@ -172,6 +173,7 @@ pub fn next_step(remote: &Remote, archive_sha: &Sha256, ours: bool) -> Step {
             ReadyToFinalize if ours => Step::Finish(s.id),
             ReadyToFinalize => Step::ConfirmThenFinish(s.id),
             Finalized => Step::Done(Outcome::Finalized {
+                submission: s.id,
                 work: s.work,
                 review_url: s.review_url.clone(),
                 document: s.document,
@@ -1241,6 +1243,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
         let pointer = *self.pointer.borrow();
         let outcome = match outcome {
             Outcome::Finalized {
+                submission,
                 work,
                 review_url,
                 document,
@@ -1259,6 +1262,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                     (false, false, _) => FinalizedBy::Earlier,
                 };
                 Outcome::Finalized {
+                    submission,
                     work,
                     review_url,
                     document,
@@ -1520,6 +1524,7 @@ impl Outcome {
         let message = self.what_happened().join(" ");
         match self {
             Outcome::Finalized {
+                submission,
                 work,
                 review_url,
                 document,
@@ -1527,6 +1532,7 @@ impl Outcome {
                 review,
             } => json!({
                 "status": "finalized",
+                "submission_id": submission.to_string(),
                 "review_url": review_url,
                 "work_id": work.map(|w| w.to_string()),
                 "finalized_by": match by {

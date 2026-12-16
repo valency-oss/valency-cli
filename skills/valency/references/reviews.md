@@ -8,9 +8,10 @@ JSON fields, and exit codes.
 
 - **Visibility and gates:** Replies to findings may appear publicly with the review once the
   version is published; replies to requested changes stay with the author team. `valency reviews done`
-  records that every listed review was read and responses are finished, clearing Hub's Publish/DOI
-  gate. With the researcher present, confirm replies, edits, deletes, and marking done unless they
-  asked you to handle them directly; on an unattended run, act according to their instructions.
+  records the researcher's acknowledgment that every listed review was read and they are finished
+  responding, clearing Hub's Publish/DOI gate (Hub accepts it even when findings remain
+  unanswered). With the researcher present, confirm replies, edits, deletes, and marking done unless
+  they asked you to handle them directly; on an unattended run, act according to their instructions.
 - **Exact targets and idempotency:** Pass an exact target (`--version` from
   `target.work_version_id`, or `--submission` while still an upload) on every write. Generate one
   UUID v4 per intended reply and keep it as `--response-id` (or in a `--batch` file) so retries
@@ -29,6 +30,8 @@ valency reviews status --json --wait 20m
 ```
 
 - **Exit 0 (`status` `ready`):** Done waiting; keep `target.work_version_id` and `request.id`.
+  (`submit`'s `review_choice.review_request_id` can be `null` while Hub finishes parsing; `reviews status`
+  resolves `target.work_version_id` and `request.id` from `[hub]`.)
 - **Exit 1:** Settled without a review (`not_requested`, `failed`, `cancelled`, `unavailable`,
   `unknown`) or Hub refused the read. Report `message`, `next`, and `review_url`.
 - **Exit 75 (`status` `incomplete`):** Wait as `next` says and rerun. Switch to `--version` once
@@ -44,7 +47,9 @@ valency reviews show --json --version <id> --needs-response
 valency reviews show --json --version <id> --kind weakness --min-severity major
 ```
 
-`items` holds each review (`id`, opinion, `findings`, `responses`, `revision`, `response_state`).
+Each review in `items` has `id`, opinion, and `findings`; each finding has `id`, `response_state`,
+and `responses` (each response has `id` and `revision` for `--if-revision`). In `counts`,
+`needs_response` is across all reviews and `needs_response_shown` is for the filtered findings.
 When summarizing for the researcher, lead with the opinion and findings needing a response,
 critical first.
 
