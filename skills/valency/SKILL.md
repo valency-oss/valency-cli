@@ -12,14 +12,9 @@ Gather the researcher's answers, then use `valency` to check and upload an unpub
 The researcher previews and publishes it on Hub. For Valency's review (wait, read, respond, mark
 done), read `references/reviews.md`.
 
-`valency --help` and `valency <command> --help` state every command and flag, what each one
-writes and sends, the exit codes, and the JSON fields. `valency init --help` gives the answers
-format with a full example. Read the help for a command before you first run it.
-
-Run every command from a plain, non-interactive shell, so a question comes back as JSON rather
-than a prompt that waits. With `--json`, a failure carries `next`, `retry` and `who`. Do what
-`next` says. When `who` is `researcher`, the step is **the researcher's call**: tell them `next`,
-with any `review_url` the JSON has, and wait for them. On the unattended path, report it and stop.
+Read `valency <command> --help` before first use. `valency init --help` includes example answers.
+Use a non-interactive shell and `--json`. Follow `next` on failure. When `who` is `researcher`,
+give them `next` and any `review_url`, then wait. Unattended, report the blocker and stop.
 
 ## Two paths
 
@@ -43,7 +38,7 @@ On the unattended path:
   missing, Hub refuses the answers with `who` set to `researcher`: report that and stop.
 - **Hub's duplicate question**: answer it only when you know (an update of the matched paper is
   `new-version`); otherwise report it, as the researcher's call, and stop.
-- **Pass `--yes`** to `init` and `submit` so questions don't stop the run; never invent a `review_choice`.
+- Use `--yes` for `init --answers` and actual uploads only. Never invent a `review_choice`.
 - **Honor both `who` and `retry`.** When `who` is `researcher`, report `next` and any
   `review_url` and stop. If `retry` is `true`, follow `next` and the ten-minute limit below.
   If `retry` is `false`, correct what `next` describes or report the blocker; never repeat unchanged.
@@ -59,8 +54,9 @@ it; never print the environment. For token problems, give the researcher the err
 These are **the researcher's call**. With the researcher present, propose options from `reference`
 and `draft`, ask, and record exactly what they answer. On the unattended path, fill them as above:
 
-- **Which file is the paper**, first, when `paper.ambiguous`: one of `paper.candidates` (prefer a
-  PDF where possible), then rerun step 2 with `--pdf` or `--tex`. Unattended: report it and stop.
+- **Which file is the paper** when `paper.needs_choice` is true. Use the researcher's choice or
+  ask (unattended without one, stop). Rerun step 2 with `--pdf` or `--tex`. Copy `paper.chosen`'s
+  `pdf` or `tex` into the answers even if the folder remains ambiguous. Prefer a PDF when possible.
 - **The license**, any earlier publication (a DOI or URL), and the review and DOI (`review_choice`).
 - **The fields, topics and keywords.**
 - **The authors.** Show the draft in byline order and have them confirm each name, the order and
@@ -80,8 +76,8 @@ Hub reads the title and abstract from the paper. Set them only when the research
 
 ## Files
 
-- **The answers file** goes in a temporary directory outside the paper folder, as everything in the
-  folder is uploaded with the paper. Delete it once `valency init` exits 0: it holds every email.
+- Pipe answers to `valency init --answers - --json` (add `--yes` unattended). If using a file,
+  keep it outside the paper folder and delete it after success. It contains author emails.
 - **`valency.toml`** holds the answers. `init` writes the complete answers; `authors import`
   and `authors draft` write only its author list, preserving other fields and comments. To
   change other answers, rerun `init`, adding `--yes` when authorized to replace them.
@@ -110,7 +106,8 @@ Complete an authors-only draft through `init` before submission.
 4. **Write the answers** in the format `valency init --help` gives, then run
    `valency init --answers <file> --json`. On the unattended path, run
    `valency init --answers <file> --yes --json`.
-5. **Dry run.** Run `valency submit --dry-run --json`, with step 6's `--work <id>` if any. Show
+5. **Dry run.** Run `valency submit --dry-run --json` without `--yes` or `--wait`, even unattended.
+   Include step 6's `--work <id>` if any. Show
    the researcher the files in the archive and those left out, and tell them `paper.message`,
    `plan.message` and `review_choice.message`: how Hub reads it and what `submit` would do. Files
    they want left out go in `.hubignore`, but never all of them (`archive_empty`). If they asked
@@ -133,8 +130,8 @@ For several papers in one repository, pass the paper's folder as DIR: `valency s
 - **`review_limit_reached`** (exit 1): Hub's weekly review allowance is spent; the upload stays open.
   Ask the researcher, with `next_review_at`: wait and rerun after it, or rerun now with
   `--review-choice neither` (no review, so no DOI). Never choose `neither` for them.
-- **Exit 75**: the run stopped early. Unless `retry` is false (`review_write_uncertain`: see
-  `references/reviews.md`), rerun the same command after the wait `next` names; each run resumes
+- **Exit 75**: follow `next`. If `retry` is false, never repeat unchanged (see `references/reviews.md`
+  for uncertain writes). Otherwise rerun after the wait `next` names. Each submission resumes
   the last. With the researcher present, leave `--yes` off `submit` (each yes answers one question;
   a rerun may ask another), and keep the `--yes` they agreed to on `init`. Unattended, keep every
   flag, `--work` included. After about ten minutes of exit 75 (a review wait: the limit in that
@@ -142,10 +139,10 @@ For several papers in one repository, pass the paper's folder as DIR: `valency s
 
 ## Hand over
 
-When `submit` reports `finalized`, give the researcher `review_url` and what Hub saved in
-`review_choice`: they open the link, choose **Preview how it reads**, then **Publish this
-version**. A PDF preview can take a few more minutes. Unattended, report that the draft awaits
-their approval, with `review_url`. To follow up on Valency's review, read `references/reviews.md`.
+When `submit` reports `finalized`, give the researcher `review_url` and `review_choice`. The draft
+is unpublished. Preview it on Hub. If reviews arrive, read them and respond as authorized. Before
+publishing, the researcher must acknowledge completion (see `references/reviews.md`). Unattended,
+hand back the draft for approval. Never mark responses done without authorization.
 
 - **`finalized_by` is `wizard`**: the submission was finished in Hub's web form before these
   answers were saved. Ask the researcher to check every answer on Hub before they publish.

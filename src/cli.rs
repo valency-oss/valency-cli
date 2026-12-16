@@ -37,9 +37,9 @@ Exit codes:
        a question valency can't ask without a terminal (not_a_terminal,
        valency_toml_exists, confirmation_needed, paper_choice_needed), or a PDF older than
        its LaTeX source (pdf_stale).
-  75   Not finished. Run the same command again; submit picks up where it stopped. At a
-       terminal, valency also exits 75 after updating itself, asked before the command or
-       after Hub refused this version (cli_upgrade_required).
+  75   Not finished. Follow next. Repeat unchanged only when retry is true. After a lost
+       review reply, reuse its response_id to avoid a duplicate. After a terminal update,
+       run the command again on the new version.
   141  The program reading the output closed the pipe early, as head does. The command
        stopped there.
 
@@ -51,7 +51,8 @@ prints only its reason, on stderr.
   retry    true when running the same command again, unchanged, can succeed.
   who      \"researcher\" when only the researcher can do the next step: a token, their
            account, permissions, their files, or a yes only they can give. Otherwise \"agent\".
-submit's failed and incomplete results put next, retry and who beside status instead.
+For results with a top-level status, look for next, retry and who beside it.
+A review wait timeout has status incomplete and stop.reason wait_expired.
 
 Using an agent? `valency skill` prints its instructions; `valency skill install` adds them for your agents.";
 
@@ -87,7 +88,8 @@ fn init_help() -> String {
          researcher about. paper has ambiguous, candidates (each {\"pdf\": path} or {\"tex\": path};\n\
          PDFs first, a single offered PDF with \"recommended\": true), chosen (from\n\
          --pdf or --tex, else valency.toml) and hub_reads ({\"format\", \"main_file\"}).\n\
-         Ask which file is the paper before the authors: --pdf or --tex drafts them for that file.\n\
+         Only ask when paper.needs_choice is true. ambiguous describes the folder and stays true\n\
+         even after a choice. Pass --pdf or --tex to draft authors, then include pdf or tex in the answers.\n\
          Without --json, it lists the same on stderr.",
         Some(
             "Exit 2: no terminal and no --answers (not_a_terminal), or valency.toml exists with no \
@@ -152,8 +154,9 @@ A run that sends nothing, as when nothing changed, sends no notes either.
 Before it finalizes, submit asks Hub for the Valency review and a DOI that valency.toml's
 review_choice names. --review-choice CHOICE (review_and_doi, review_only or neither) replaces it
 for this run only and leaves valency.toml as it is; another value exits 2 before anything is sent.
-With neither, a run at a terminal without --yes or --json asks once, before it sends or finishes
-an upload, and saves the answer as review_choice; any other run sends no choice. If Hub refuses
+Explicit neither requests no review and no DOI. If both the flag and saved choice are absent,
+an interactive run asks once and saves review_choice. With --yes, --json or no terminal, the
+missing choice leaves Hub's settings alone. If Hub refuses
 the review at its weekly limit (review_limit_reached), a run at a terminal without --yes or --json
 asks whether to finalize now without it. Any other run exits 1 with the upload open: run it
 again after next_review_at, or now with --review-choice neither. With --json, review_choice's
@@ -243,12 +246,17 @@ responses and the statement that they are done.
 The target is valency.toml's [hub] table in this folder or DIR: its open upload, or else its
 paper. --work WORK_KEY reads a paper by its UUID or Hub identifier (W_7h3pd2qa, or W_7h3pd2qa_v2
 for version 2), --version WORK_VERSION_ID one exact version, and --submission SUBMISSION_ID an
-upload, followed into the version it became once finalized. Each JSON result's target names the
-exact version; pass it as --version to keep reading the same one.";
+upload, followed into its version once finalized. For the same target, use --version with
+target.work_version_id or --submission with target.submission_id while still an upload.
+
+When reviews status reports ready, next gives the reviews show command for that target.
+responses_pending means publishing awaits acknowledgment with valency reviews done, even
+when every finding has a reply.";
 
 const REVIEWS_EXIT_75: &str = "\
 Exit 75: stopped before the answer was settled, at the --wait limit, on Ctrl-C, or because Hub
-is rate limiting requests or unavailable. Run the same command again. Once --json's
+is rate limiting requests or unavailable. Follow next and who. Run the same command again
+only if retry is true. For awaiting_upload, finish the upload first. Once --json's
 target.work_version_id names a version, use it as --version to keep reading that one, and add
 --request with request.id when it names one; until then, keep the same target flags, or
 --submission for an upload.";
@@ -261,12 +269,13 @@ fn reviews_status_help() -> String {
          minutes and every 30 seconds after, and exits 0 once the review is ready, or 1 when it \
          won't be: not_requested, failed, cancelled, unavailable or unknown. --wait 0 checks once. \
          The review usually takes a few minutes; 20m is a good wait. --request REQUEST_ID tracks \
-         that request, as submit's review_request_id or --json's request.id names it.\n\n\
+         that request, using review_choice.review_request_id from submit or request.id from status when available.\n\n\
          With --json, prints one object: status (not_requested, awaiting_upload, awaiting_parse, \
          awaiting_request, requested, sent, running, delivering, ready, failed, cancelled, \
          unavailable, unknown, or incomplete when it stopped short), message, target, title, \
          review_url, author_team, pre_request, request, review_ids, responses_done, \
          responses_pending, items (null here), counts, filters, stop, next, retry and who. \
+         When ready, next gives the exact show command. responses_pending means acknowledgment is outstanding.\n\
          stop is {{\"reason\", \"last_status\", \"retry_after_seconds\"}} when status is \
          incomplete; reason is wait_expired, interrupted, rate_limited or hub_unavailable.\n\n\
          Exit 2: no target to read (review_target_missing), or DIR isn't a folder (dir_invalid).\n\
@@ -392,7 +401,7 @@ fn reviews_show_help() -> String {
          addressed, will_address, clarified, disputed or unknown) and responses (each with id and \
          revision), plus counts (reviews_total, reviews_shown, findings_total, findings_shown, \
          needs_response across all reviews, needs_response_shown in the filtered view) and the \
-         filters given.\n\n\
+         filters given. responses_pending means acknowledgment is outstanding, even with zero unanswered findings.\n\n\
          Exit 2: no target (review_target_missing), an id the target doesn't show \
          (review_selection_invalid), or DIR isn't a folder (dir_invalid).\n\
          {REVIEWS_EXIT_75}"
@@ -466,7 +475,7 @@ pub enum Command {
     #[command(after_help = SUBMIT_HELP)]
     Submit {
         /// List the files, check the answers with Hub and say what submit would do, writing
-        /// and uploading nothing
+        /// and uploading nothing. Omit --yes and --wait with --dry-run
         #[arg(long, conflicts_with_all = ["wait", "yes"])]
         dry_run: bool,
 
@@ -674,7 +683,7 @@ pub enum ReviewsCommand {
         #[command(flatten)]
         target: TargetArgs,
 
-        /// Track this review request, as submit's review_request_id or --json's request.id names it
+        /// Track this review request, using review_choice.review_request_id from submit or request.id from status when available
         #[arg(long, value_name = "REQUEST_ID")]
         request: Option<Uuid>,
 
@@ -694,7 +703,7 @@ pub enum ReviewsCommand {
         #[command(flatten)]
         target: TargetArgs,
 
-        /// Track this review request, as submit's review_request_id or --json's request.id names it
+        /// Track this review request, using review_choice.review_request_id from submit or request.id from status when available
         #[arg(long, value_name = "REQUEST_ID")]
         request: Option<Uuid>,
 

@@ -441,3 +441,17 @@ async fn insufficient_token_setup() {
     )
     .await;
 }
+
+#[test]
+fn unattended_help_distinguishes_preview_retry_and_acknowledgment() {
+    assert!(help(&["submit"]).contains("Omit --yes and --wait with --dry-run"));
+    assert!(help(&["init"]).contains("paper.needs_choice"));
+    for command in ["status", "show"] {
+        let text = help(&["reviews", command]);
+        assert!(text.contains("only if retry is true"), "{text}");
+        assert!(
+            text.contains("responses_pending means acknowledgment"),
+            "{text}"
+        );
+    }
+}
