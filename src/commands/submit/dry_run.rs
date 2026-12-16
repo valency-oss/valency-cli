@@ -348,8 +348,8 @@ fn review_choice_json(choice: Option<(ReviewChoice, ChoiceSource)>, plan: &Plan)
         Some(given @ (choice, _)) => {
             let asks = match choice {
                 ReviewChoice::ReviewAndDoi => "a Valency review and a DOI preference",
-                ReviewChoice::ReviewOnly => "a Valency review and no DOI preference",
-                ReviewChoice::Neither => "no Valency review and no DOI preference",
+                ReviewChoice::ReviewOnly => "a Valency review without a DOI",
+                ReviewChoice::Neither => "neither a Valency review nor a DOI",
             };
             format!(
                 "Before finalizing, would save {} on the upload: {asks}. Hub decides what it can \

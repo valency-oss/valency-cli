@@ -119,8 +119,10 @@ fn paper_json(survey: &Survey, matching: Option<&Proposal>, chosen: Option<&Choi
             out
         })
         .collect();
+    let ambiguous = paper::needs_choice(survey, matching);
     json!({
-        "ambiguous": paper::needs_choice(survey, matching),
+        "ambiguous": ambiguous,
+        "needs_choice": ambiguous && chosen.is_none(),
         "candidates": candidates,
         "chosen": chosen.map(choice_json),
         "hub_reads": reading.json(),
