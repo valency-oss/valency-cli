@@ -59,6 +59,7 @@ def run_flow(hub, binary, home):
         result = subprocess.run(
             [binary, *args, "--json"],
             cwd=paper,
+            check=False,
             env=env,
             capture_output=True,
             input=json.dumps(answers) if answers else "",

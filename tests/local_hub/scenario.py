@@ -21,6 +21,10 @@ class Scenario:
         self.submission = example("SubmissionStatusV1")
         self.work = example("WorkV1")
         self.snapshot = example("ReviewSnapshotV1")
+        self.metadata["metadata"].update(
+            title="Sparse Kernel Estimation of Ocean Heat Uptake",
+            abstract="We bound prediction error for a sparse kernel estimator of ocean heat uptake.",
+        )
         self.finding = self.snapshot["items"][0]["findings"][0]
         self.finding["responses"] = []
         self.posts = {}

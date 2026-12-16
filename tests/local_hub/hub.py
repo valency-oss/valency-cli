@@ -11,8 +11,10 @@ from email import policy
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from contract import route, validate_reply
+from jsonschema import ValidationError
 from scenario import Scenario
+
+from contract import route, validate_reply
 
 
 class Hub(HTTPServer):
@@ -23,6 +25,10 @@ class Hub(HTTPServer):
         self.calls = 0
         self.violations = 0
         self.file = None
+
+    def handle_error(self, request, client_address):
+        self.violations += 1
+        super().handle_error(request, client_address)
 
     def dispatch(self, method, path, headers, raw):
         self.calls += 1
@@ -81,7 +87,7 @@ class Handler(BaseHTTPRequestHandler):
             status, reply = self.server.dispatch(
                 self.command, self.path, self.headers, self.rfile.read(length)
             )
-        except Exception as error:
+        except (ValueError, ValidationError) as error:
             self.server.violations += 1
             print(str(error), file=sys.stderr)
             self.send_error(500, "Fixture or contract mismatch")
