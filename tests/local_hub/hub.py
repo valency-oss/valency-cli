@@ -12,9 +12,9 @@ from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from jsonschema import ValidationError
-from scenario import Scenario
 
 from contract import route, validate_reply
+from scenario import Scenario
 
 
 class Hub(HTTPServer):
@@ -25,6 +25,7 @@ class Hub(HTTPServer):
         self.calls = 0
         self.violations = 0
         self.file = None
+        self.fields = {}
 
     def handle_error(self, request, client_address):
         self.violations += 1
@@ -38,7 +39,7 @@ class Hub(HTTPServer):
         if method == "POST" and path == "/bucket":
             if "Authorization" in headers or self.file is None:
                 raise ValueError("unexpected credentials or upload")
-            archive = unpack(headers, raw)
+            archive = unpack(headers, raw, self.fields)
             if (
                 len(archive) != self.file["size"]
                 or hashlib.sha256(archive).hexdigest() != self.file["sha256"]
@@ -59,21 +60,26 @@ class Hub(HTTPServer):
         validate_reply(method, template, status, reply)
         if status == 201 and template == "/api/cli/v1/submissions":
             self.file = body["file"]
+            self.fields = reply["upload"]["fields"]
         self.scenario = state
         return status, reply
 
 
-def unpack(headers, raw):
+def unpack(headers, raw, fields):
     prefix = f"Content-Type: {headers['Content-Type']}\r\n\r\n".encode()
     form = BytesParser(policy=policy.default).parsebytes(prefix + raw)
     if form.get_content_type() != "multipart/form-data":
         raise ValueError("expected a multipart upload")
-    (file,) = [
-        part
-        for part in form.iter_parts()
-        if part.get_param("name", header="content-disposition") == "file"
-    ]
-    return file.get_payload(decode=True)
+    parts = {}
+    for part in form.iter_parts():
+        name = part.get_param("name", header="content-disposition")
+        if name in parts:
+            raise ValueError("duplicate upload field")
+        parts[name] = part.get_payload(decode=True)
+    archive = parts.pop("file", None)
+    if archive is None or parts != {k: v.encode() for k, v in fields.items()}:
+        raise ValueError("expected the issued upload fields and one file")
+    return archive
 
 
 class Handler(BaseHTTPRequestHandler):

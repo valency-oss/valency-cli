@@ -1,7 +1,5 @@
-"""One new paper, finalized with review only, and its author's replies."""
-
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from secrets import token_hex, token_urlsafe
 
 from contract import example
@@ -67,6 +65,9 @@ class Scenario:
             )
             created = example("CreatedV1")
             created["upload"]["url"] = f"{self.origin}/bucket"
+            created["upload"]["expires_at"] = (
+                datetime.now(UTC) + timedelta(minutes=15)
+            ).isoformat()
             self.work["raw_sha256"] = body["file"]["sha256"]
             self.phase = "created"
             return 201, created

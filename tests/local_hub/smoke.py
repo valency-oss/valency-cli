@@ -143,6 +143,12 @@ def run_flow(hub, binary, home):
     )
     current = edit["response"]["revision"]
     assert current != revision
+    (saved,) = cli(*show)["items"][0]["findings"][0]["responses"]
+    assert (
+        saved["status"] == "addressed"
+        and saved["body"] == "We clarified the assumption."
+    )
+    assert saved["revision"] == current
     done = ["reviews", "done", *target, "--yes"]
     cli(*done, "--seen-review", review["id"])
     assert cli(*show)["responses_done"]["covers_latest"]

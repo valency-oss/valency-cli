@@ -1,5 +1,3 @@
-"""Validate local HTTP exchanges against the vendored CLI contract."""
-
 import json
 import re
 from copy import deepcopy
