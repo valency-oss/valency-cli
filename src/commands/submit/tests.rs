@@ -96,6 +96,7 @@ fn states(
 
 fn finalized(by: FinalizedBy) -> Outcome {
     Outcome::Finalized {
+        submission: SUBMISSION,
         work: Some(WORK),
         review_url: status(Finalized).review_url,
         document: None,
@@ -1459,6 +1460,7 @@ async fn the_folder_must_have_a_valid_valency_toml() {
 #[test]
 fn a_pdf_finalized_on_its_seed_parse_says_the_render_is_still_running() {
     let outcome = Outcome::Finalized {
+        submission: SUBMISSION,
         work: Some(WORK),
         review_url: "https://hub.valency.io/submit/x".into(),
         document: Some(DocumentState::Processing),
@@ -1475,7 +1477,8 @@ fn a_pdf_finalized_on_its_seed_parse_says_the_render_is_still_running() {
     );
     assert_eq!(
         outcome.json(),
-        json!({ "status": "finalized", "review_url": "https://hub.valency.io/submit/x",
+        json!({ "status": "finalized", "submission_id": SUBMISSION.to_string(),
+                "review_url": "https://hub.valency.io/submit/x",
                 "work_id": WORK.to_string(), "document": "processing", "finalized_by": "this_run",
                 "review_choice": null })
     );

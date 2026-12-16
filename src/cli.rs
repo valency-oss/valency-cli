@@ -76,7 +76,7 @@ fn init_help() -> String {
          that file removes it once valency.toml is written.\n\n\
          With --questions, writes nothing. It reads Hub's lists, your account and your author book,\n\
          and sends Hub the start of each .tex file to draft the author list. With --json, it prints\n\
-         {\"reference\": {...}, \"draft\": {...}, \"paper\": {...}}: everything an agent asks the\n\
+         {\"reference\": {...}, \"draft\": {...}, \"paper\": {...}, \"review_choice\": {\"options\": [...], \"suggested\": ...}}: everything an agent asks the\n\
          researcher about. paper has ambiguous, candidates (each {\"pdf\": path} or {\"tex\": path};\n\
          PDFs first, a single offered PDF with \"recommended\": true), chosen (from\n\
          --pdf or --tex, else valency.toml) and hub_reads ({\"format\", \"main_file\"}).\n\
@@ -352,8 +352,9 @@ fn reviews_delete_help() -> String {
 fn reviews_done_help() -> String {
     format!(
         "Sends Hub the researcher's statement that they read these reviews and finished \
-         responding, which publishing waits for; --undo clears it. Only the researcher can say \
-         so. At a terminal it reads every review, lists them with how many findings still have no \
+         responding, which publishing waits for; --undo clears it. Hub accepts the acknowledgment \
+         even when findings remain unanswered, so only the researcher can say so. At a terminal it \
+         reads every review, lists them with how many findings still have no \
          response, and asks. Otherwise, and with --yes, it needs an exact target and a \
          --seen-review for each review the researcher read (every id in --json's review_ids): a \
          review that arrived since is refused (review_responses_stale), so a newer review is \
@@ -380,9 +381,11 @@ fn reviews_show_help() -> String {
          Filters never change the status or the done mark.\n\n\
          --wait works as for reviews status, then reads the reviews in full. With --json, prints \
          the same object as reviews status, with items: each review, with only the findings the \
-         filters keep, every one whole and with its response_state (needs_response, unanswered, \
-         addressed, will_address, clarified, disputed or unknown), plus counts (reviews_total, \
-         reviews_shown, findings_total, findings_shown, needs_response) and the filters given.\n\n\
+         filters keep, every one whole with its response_state (needs_response, unanswered, \
+         addressed, will_address, clarified, disputed or unknown) and responses (each with id and \
+         revision), plus counts (reviews_total, reviews_shown, findings_total, findings_shown, \
+         needs_response across all reviews, needs_response_shown in the filtered view) and the \
+         filters given.\n\n\
          Exit 2: no target (review_target_missing), an id the target doesn't show \
          (review_selection_invalid), or DIR isn't a folder (dir_invalid).\n\
          {REVIEWS_EXIT_75}"
@@ -428,7 +431,8 @@ pub enum Command {
         yes: bool,
 
         /// Print what the questions need, from Hub and your author book, and write nothing:
-        /// the licenses, fields, topics, credit roles and AI templates, and the author draft
+        /// the licenses, fields, topics, credit roles, AI templates, review/DOI choices, and the
+        /// author draft
         #[arg(long, conflicts_with_all = ["answers", "yes"])]
         questions: bool,
 

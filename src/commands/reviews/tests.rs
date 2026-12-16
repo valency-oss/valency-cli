@@ -859,8 +859,39 @@ fn unmatched_responses_stay_only_without_finding_filters_and_counts_cover_everyt
         view.counts.json(),
         json!({
             "reviews_total": 1, "reviews_shown": 1, "findings_total": 8, "findings_shown": 1,
-            "needs_response": 5,
+            "needs_response": 5, "needs_response_shown": 0,
         })
+    );
+    let text = render::show(&Page::plain(), &s, &view, &narrowed, false, "").join("\n");
+    assert!(
+        text.contains(
+            "Showing 1 of 8 findings from 1 review. 0 shown need a response (5 overall)."
+        ),
+        "{text}"
+    );
+    let major = FindingFilter::new(&FilterFlags {
+        min_severity: Some(Level::Major),
+        ..Default::default()
+    });
+    let major_view = major.apply(&s);
+    assert_eq!(major_view.counts.needs_response, 5);
+    assert_eq!(major_view.counts.needs_response_shown, 1);
+    let major_text = render::show(&Page::plain(), &s, &major_view, &major, false, "").join("\n");
+    assert!(
+        major_text.contains("1 shown needs a response (5 overall)."),
+        "{major_text}"
+    );
+    let minor = FindingFilter::new(&FilterFlags {
+        min_severity: Some(Level::Minor),
+        ..Default::default()
+    });
+    let minor_view = minor.apply(&s);
+    assert_eq!(minor_view.counts.needs_response, 5);
+    assert_eq!(minor_view.counts.needs_response_shown, 2);
+    let minor_text = render::show(&Page::plain(), &s, &minor_view, &minor, false, "").join("\n");
+    assert!(
+        minor_text.contains("2 shown need a response (5 overall)."),
+        "{minor_text}"
     );
     assert_eq!(narrowed.json()["kind"], json!(["comment"]));
 }

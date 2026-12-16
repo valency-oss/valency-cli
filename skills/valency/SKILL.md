@@ -103,8 +103,8 @@ Complete an authors-only draft through `init` before submission.
      earlier answers still hold and what changed. If they changed, write them again (step 4,
      `--yes`). Go to step 5, with `--version-note "<what changed>"` in steps 5, 6 and every retry.
    - **No `[hub]` table**: if the researcher confirms the earlier answers, go to step 5.
-2. **Gather the choices.** Run `valency init --questions --json`. It prints `reference`, the lists
-   Hub accepts, `draft`, the author draft, and `paper`, the files that could be the paper.
+2. **Gather the choices.** Run `valency init --questions --json`. It prints `reference` (Hub's
+   lists), `draft` (the author draft), `paper` (candidate files), and `review_choice` (`options` and `suggested`).
 3. **Ask** for each of the researcher's calls above, one topic at a time, in that order. On the
    unattended path, fill them instead.
 4. **Write the answers** in the format `valency init --help` gives, then run

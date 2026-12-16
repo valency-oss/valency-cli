@@ -314,6 +314,10 @@ impl FindingFilter {
                 .filter(|f| self.matches(f.finding, f.state))
                 .collect();
             counts.findings_shown += findings.len();
+            counts.needs_response_shown += findings
+                .iter()
+                .filter(|f| f.state == ResponseState::NeedsResponse)
+                .count();
             let unmatched: &'a [ReviewResponse] = if self.narrows_findings() {
                 &[]
             } else {
@@ -354,6 +358,7 @@ pub struct Counts {
     pub findings_total: usize,
     pub findings_shown: usize,
     pub needs_response: usize,
+    pub needs_response_shown: usize,
 }
 
 impl Counts {
@@ -364,6 +369,7 @@ impl Counts {
             "findings_total": self.findings_total,
             "findings_shown": self.findings_shown,
             "needs_response": self.needs_response,
+            "needs_response_shown": self.needs_response_shown,
         })
     }
 }
