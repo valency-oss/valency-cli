@@ -21,13 +21,28 @@ const NEW_PAPER: &str = "To send this folder as a separate new paper, leave off 
                          one, then run the command again.";
 const WHICH_HUB: &str = "Check that VALENCY_HUB_URL is unset or names the Hub you meant, and that \
                          VALENCY_TOKEN is a token for the account you meant.";
+macro_rules! token_step {
+    ($action:literal) => {
+        concat!(
+            $action,
+            " Use https://hub.valency.io/settings#access-tokens for the default Hub. \
+             If VALENCY_HUB_URL is set, use that Hub's Settings > Access tokens. \
+             Check access from an empty folder with valency init --questions --json."
+        )
+    };
+}
+
 const NEW_TOKEN: &str = if cfg!(windows) {
-    "Create a token in Hub under Settings > Access tokens with \"Submit papers\" on, save it for \
-     your user in PowerShell with [Environment]::SetEnvironmentVariable(\"VALENCY_TOKEN\", \
-     \"<token>\", \"User\"), then open a new terminal."
+    token_step!(
+        "Create a token with \"Submit papers\" enabled. In PowerShell, run \
+         [Environment]::SetEnvironmentVariable(\"VALENCY_TOKEN\", \"<token>\", \"User\"), \
+         then open a new terminal."
+    )
 } else {
-    "Create a token in Hub under Settings > Access tokens with \"Submit papers\" on, set \
-     VALENCY_TOKEN to it in your shell profile, then open a new terminal."
+    token_step!(
+        "Create a token with \"Submit papers\" enabled, set VALENCY_TOKEN to it in your shell \
+         profile, then open a new terminal."
+    )
 };
 const REPORT: &str = "Update valency; if it still fails, send Valency the message.";
 
@@ -60,6 +75,11 @@ const fn researcher(step: &'static str, retry: bool) -> Next {
     }
 }
 
+pub const TOKEN_MALFORMED: Next = researcher(
+    "Copy the token into VALENCY_TOKEN again as a single line without whitespace. \
+     Check access from an empty folder with valency init --questions --json.",
+    false,
+);
 pub const UNKNOWN: Next = researcher(
     "Follow the message. A newer valency may know a more specific next step.",
     false,
@@ -134,8 +154,9 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
     match code {
         "cli_token_missing" | "cli_token_invalid" => researcher(NEW_TOKEN, false),
         "token_permission" => researcher(
-            "Turn on \"Submit papers\" for this token in Hub under Settings > Access tokens, or set \
-             VALENCY_TOKEN to the token you turned it on for.",
+            token_step!(
+                "Turn on \"Submit papers\" for this token or set VALENCY_TOKEN to one with that permission."
+            ),
             false,
         ),
         "not_entitled" => researcher("Contact Valency to get Hub access for this account.", false),

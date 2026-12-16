@@ -6,8 +6,8 @@
 
 ### 1. Prepare your token and answers
 
-1. In Hub **Settings > Access tokens**, create a token with **Submit papers** enabled.
-2. Add it to your repository secrets as `VALENCY_TOKEN`.
+1. On the default Hub, open [Settings > Access tokens](https://hub.valency.io/settings#access-tokens). If you use a custom `VALENCY_HUB_URL`, open **Settings > Access tokens** on that Hub instead. Create a token with **Submit papers** enabled.
+2. Add it to your repository secrets as `VALENCY_TOKEN`. Keep `init --questions --json` output out of CI logs because it can include author emails.
 3. Commit `valency.toml` with all required fields, including `attested = true` and every co-author's email.
    - Setting up an unattended job is your confirmation of the attestation.
    - To have each upload ask for a Valency review and a DOI, add `review_choice = "review_and_doi"` (or `"review_only"`, or `"neither"`). Without it, the job asks for neither and leaves the upload's choice on Hub as it is. `--review-choice` sets it for one run instead. v0.1.0 refuses the key, so pin v0.2.0 or later.

@@ -330,3 +330,114 @@ fn local_status_names_the_paper_and_gives_one_command_for_the_same_folder() {
         "{missing}"
     );
 }
+
+fn assert_token_setup(text: &str) {
+    for part in [
+        "default Hub",
+        "https://hub.valency.io/settings#access-tokens",
+        "VALENCY_HUB_URL",
+        "Settings > Access tokens",
+        "Submit papers",
+        "VALENCY_TOKEN",
+    ] {
+        assert!(text.contains(part), "missing {part} in {text}");
+    }
+}
+
+#[test]
+fn root_help_explains_token_setup() {
+    let text = help(&[]);
+    assert_token_setup(&text);
+    assert!(text.contains("valency init --questions --json"));
+}
+
+async fn check_token_error(token: Option<&str>, status: Option<u16>, code: &str) {
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    if let Some(status) = status {
+        Mock::given(wiremock::matchers::path("/api/cli/v1/reference"))
+            .respond_with(
+                ResponseTemplate::new(status).set_body_json(serde_json::json!({
+                    "error": {"code": code, "message": "Access denied."}
+                })),
+            )
+            .mount(&server)
+            .await;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    for json in [false, true] {
+        let mut cmd = valency();
+        cmd.current_dir(dir.path())
+            .env("VALENCY_HUB_URL", server.uri())
+            .args(["init", "--questions"]);
+        if let Some(token) = token {
+            cmd.env("VALENCY_TOKEN", token);
+        }
+        if json {
+            cmd.arg("--json");
+        }
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        for stream in [&stderr, &stdout] {
+            assert!(!stream.contains("secret_marker"));
+            assert!(!stream.contains(&server.uri()));
+        }
+        assert!(stderr.contains(code), "{stderr}");
+        let step = stderr.lines().last().unwrap();
+        if json {
+            let body: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+            let error = &body["error"];
+            assert_eq!(error["code"], code);
+            assert_eq!(error["next"], step);
+            assert_eq!(error["who"], "researcher");
+            assert_eq!(error["retry"], false);
+        } else {
+            assert!(stdout.is_empty());
+        }
+        if token.is_some() && status.is_none() {
+            assert!(step.contains("whitespace"), "{step}");
+            assert!(!step.contains("Create a token"));
+        } else {
+            assert_token_setup(step);
+        }
+        for part in ["empty folder", "valency init --questions --json"] {
+            assert!(step.contains(part), "missing {part} in {step}");
+        }
+    }
+    if status.is_none() {
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn missing_token_setup() {
+    check_token_error(None, None, "cli_token_missing").await;
+}
+
+#[tokio::test]
+async fn malformed_token_setup() {
+    check_token_error(Some("tok_secret_marker abc"), None, "cli_token_invalid").await;
+}
+
+#[tokio::test]
+async fn rejected_token_setup() {
+    check_token_error(
+        Some("tok_AbCd_secret_marker_Qex8"),
+        Some(401),
+        "cli_token_invalid",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn insufficient_token_setup() {
+    check_token_error(
+        Some("tok_AbCd_secret_marker_Qex8"),
+        Some(403),
+        "token_permission",
+    )
+    .await;
+}

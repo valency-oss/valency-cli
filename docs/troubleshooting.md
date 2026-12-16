@@ -2,13 +2,19 @@
 
 ## Token and account errors
 
-### `VALENCY_TOKEN` is missing or rejected (`cli_token_invalid`)
+On the default Hub, open [Settings > Access tokens](https://hub.valency.io/settings#access-tokens). If you use a custom `VALENCY_HUB_URL`, open **Settings > Access tokens** on that Hub instead.
 
-Follow [Connect to Hub](../README.md#connect-to-hub) to set a token with **Submit papers** permission. In the same terminal, run `valency init --questions` to check that the CLI can reach Hub.
+### `VALENCY_TOKEN` is missing or rejected (`cli_token_missing` or `cli_token_invalid`)
+
+If the CLI reports spaces or invalid characters, copy the token again as a single line without internal whitespace. Otherwise, check that the token belongs to the selected Hub. If you need a new token, enable **Submit papers** and [save it as `VALENCY_TOKEN`](../README.md#connect-to-hub).
 
 ### `VALENCY_TOKEN` can't submit papers (`token_permission`)
 
-The error names the token as Hub's token list shows it, such as `tok_AbCd…Qex8`. Find that token in Valency Hub **Settings > Access tokens** and turn on **Submit papers** for it, or set `VALENCY_TOKEN` to the token you turned it on for.
+Turn on **Submit papers** for the current token or set `VALENCY_TOKEN` to one with that permission. If the error includes a hint such as `tok_AbCd…Qex8`, use it to find the token in the list.
+
+### Check access after fixing a token
+
+To check access, run `valency init --questions --json` in an empty folder. It writes nothing. In a paper folder it may send LaTeX excerpts to Hub to draft the author list.
 
 ### Missing account profile name
 

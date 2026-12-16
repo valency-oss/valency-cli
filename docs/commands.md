@@ -322,9 +322,13 @@ valency upgrade [--json]
 
 ## Environment variables
 
+On the default Hub, open [Settings > Access tokens](https://hub.valency.io/settings#access-tokens). If you use a custom `VALENCY_HUB_URL`, open **Settings > Access tokens** on that Hub instead. Set `VALENCY_TOKEN` to a token with **Submit papers** enabled.
+
+To check access, run `valency init --questions --json` in an empty folder. It writes nothing. In a paper folder it may send LaTeX excerpts to Hub to draft the author list.
+
 | Variable | Description |
 | --- | --- |
-| `VALENCY_TOKEN` | Personal access token from Hub **Settings > Access tokens** with **Submit papers** enabled. Required for Hub commands. |
+| `VALENCY_TOKEN` | Personal access token with **Submit papers** enabled. Required for Hub commands. |
 | `VALENCY_HUB_URL` | Base URL for Hub. Defaults to `https://hub.valency.io`. |
 | `VALENCY_NO_UPDATE_CHECK` | Set to any non-empty value to disable the daily update check. |
 | `CI`, `BUILD_NUMBER`, `RUN_ID` | When any of these is non-empty, disables the daily update check. (The check is also skipped when stdin, stdout, or stderr is not a terminal, or with `--json` or `--yes`.) |

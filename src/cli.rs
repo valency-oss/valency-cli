@@ -22,6 +22,13 @@ use crate::update::{self, UpdateError};
 use crate::valency_toml::FileError;
 
 const MAIN_HELP: &str = "\
+Hub access:
+  Open https://hub.valency.io/settings#access-tokens for the default Hub.
+  If VALENCY_HUB_URL is set, use that Hub's Settings > Access tokens.
+  Create a token with \"Submit papers\" enabled and set VALENCY_TOKEN to it.
+  Check access from an empty folder with
+  valency init --questions --json
+
 Exit codes:
   0    Done.
   1    Failed. The error's code says why.
@@ -1237,6 +1244,7 @@ impl CliError {
 
     pub(crate) fn next(&self) -> Next {
         match self {
+            CliError::TokenMalformed => next::TOKEN_MALFORMED,
             CliError::Hub(err) => err.next(),
             CliError::FinalizeRefused { err, .. } => next::for_finalize_refused(
                 err.reason.as_deref(),
