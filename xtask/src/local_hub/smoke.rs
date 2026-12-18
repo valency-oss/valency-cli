@@ -76,6 +76,11 @@ pub fn run_flow(server: &ServerHandle, binary: &Path) -> Result<()> {
         invalid.pointer("/error/code").and_then(Value::as_str) == Some("cli_token_invalid"),
         "expected cli_token_invalid, got {invalid}"
     );
+    ensure!(
+        server.rejected_invalid_tokens() == 1,
+        "expected fixture to reject Bearer invalid with 401 (count={})",
+        server.rejected_invalid_tokens()
+    );
 
     let questions = runner.run(&init, 0, Some("tok_fixture"), None)?;
     let license = questions
@@ -393,7 +398,7 @@ struct CommandOutput {
 
 struct PipeDrain {
     buf: Arc<Mutex<Vec<u8>>>,
-    done: mpsc::Receiver<()>,
+    done: mpsc::Receiver<std::result::Result<(), String>>,
 }
 
 impl PipeDrain {
@@ -403,24 +408,35 @@ impl PipeDrain {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let mut chunk = [0u8; 4096];
-            while let Ok(n) = reader.read(&mut chunk) {
-                if n == 0 {
-                    break;
+            let result = loop {
+                match reader.read(&mut chunk) {
+                    Ok(0) => break Ok(()),
+                    Ok(n) => {
+                        if let Ok(mut guard) = buf_clone.lock() {
+                            guard.extend_from_slice(&chunk[..n]);
+                        }
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(err) => break Err(err.to_string()),
                 }
-                if let Ok(mut guard) = buf_clone.lock() {
-                    guard.extend_from_slice(&chunk[..n]);
-                }
-            }
-            let _ = tx.send(());
+            };
+            let _ = tx.send(result);
         });
         Self { buf, done: rx }
     }
 
-    fn finish(self, deadline: Instant) -> (Vec<u8>, bool) {
+    fn finish(self, deadline: Instant) -> Result<(Vec<u8>, bool)> {
         let remaining = deadline.saturating_duration_since(Instant::now());
-        let closed = self.done.recv_timeout(remaining).is_ok();
+        let closed = match self.done.recv_timeout(remaining) {
+            Ok(Ok(())) => true,
+            Ok(Err(err)) => bail!("reading child pipe failed: {err}"),
+            Err(mpsc::RecvTimeoutError::Timeout) => false,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                bail!("child pipe reader thread terminated unexpectedly")
+            }
+        };
         let bytes = self.buf.lock().map(|g| g.clone()).unwrap_or_default();
-        (bytes, closed)
+        Ok((bytes, closed))
     }
 }
 
@@ -450,8 +466,8 @@ fn run_command_with_timeout(
             let _ = child.kill();
             let _ = child.wait();
             let drain_deadline = Instant::now() + Duration::from_millis(200);
-            let (stdout, _) = stdout_drain.finish(drain_deadline);
-            let (stderr, _) = stderr_drain.finish(drain_deadline);
+            let (stdout, _) = stdout_drain.finish(drain_deadline).unwrap_or_default();
+            let (stderr, _) = stderr_drain.finish(drain_deadline).unwrap_or_default();
             bail!(
                 "{label} timed out after {}s\nstderr:\n{}\nstdout:\n{}",
                 timeout.as_secs_f64(),
@@ -462,8 +478,8 @@ fn run_command_with_timeout(
         thread::sleep(Duration::from_millis(20));
     };
 
-    let (stdout, stdout_closed) = stdout_drain.finish(deadline);
-    let (stderr, stderr_closed) = stderr_drain.finish(deadline);
+    let (stdout, stdout_closed) = stdout_drain.finish(deadline)?;
+    let (stderr, stderr_closed) = stderr_drain.finish(deadline)?;
     if !stdout_closed || !stderr_closed {
         bail!(
             "{label} left stdout or stderr open past {}s\nstderr:\n{}\nstdout:\n{}",
@@ -506,15 +522,28 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn inherited_open_pipe_times_out_promptly() {
+        let dir = TempDir::new().expect("tempdir");
+        let pidfile = dir.path().join("holder.pid");
         let mut cmd = Command::new("sh");
-        cmd.args(["-c", "(sleep 30) & printf partial; exit 0"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        cmd.args([
+            "-c",
+            "sleep 30 & echo $! > \"$1\"; printf partial; exit 0",
+            "--",
+            pidfile.to_str().expect("utf8 path"),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
         let start = Instant::now();
         let err = run_command_with_timeout(&mut cmd, None, Duration::from_millis(250), "sh test")
             .err()
             .expect("expected pipe-drain timeout error");
+        if let Ok(pid) = fs::read_to_string(&pidfile) {
+            let pid = pid.trim();
+            if !pid.is_empty() {
+                let _ = Command::new("kill").args(["-TERM", pid]).status();
+            }
+        }
         assert!(
             start.elapsed() < Duration::from_secs(3),
             "timeout took too long: {:?}",

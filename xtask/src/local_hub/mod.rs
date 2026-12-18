@@ -33,6 +33,7 @@ struct HubState {
     scenario: Scenario,
     calls: usize,
     violations: usize,
+    rejected_invalid_tokens: usize,
     expected_file: Option<(usize, String)>,
     expected_fields: BTreeMap<String, String>,
 }
@@ -47,6 +48,13 @@ pub struct ServerHandle {
 impl ServerHandle {
     pub fn calls(&self) -> usize {
         self.state.lock().expect("hub state mutex").calls
+    }
+
+    pub fn rejected_invalid_tokens(&self) -> usize {
+        self.state
+            .lock()
+            .expect("hub state mutex")
+            .rejected_invalid_tokens
     }
 
     pub fn release(&self) {
@@ -79,7 +87,7 @@ pub fn run(root: &Path, hold: bool, smoke_cli: Option<PathBuf>) -> Result<()> {
         .context("starting tokio runtime")?;
 
     runtime.block_on(async move {
-        let server = start_server(contract, hold || smoke_cli.is_some()).await?;
+        let mut server = start_server(contract, hold || smoke_cli.is_some()).await?;
         let outcome = if let Some(cli) = smoke_cli {
             let origin = server.origin.clone();
             let state = Arc::clone(&server.state);
@@ -96,8 +104,26 @@ pub fn run(root: &Path, hold: bool, smoke_cli: Option<PathBuf>) -> Result<()> {
             let mut stdout = io::stdout().lock();
             let _ = writeln!(stdout, "{}", server.origin);
             let _ = stdout.flush();
-            let _ = tokio::signal::ctrl_c().await;
-            Ok(())
+            drop(stdout);
+            let join = server.join.take().expect("server join handle");
+            let ctrl_c = tokio::signal::ctrl_c();
+            tokio::pin!(ctrl_c);
+            tokio::pin!(join);
+            tokio::select! {
+                res = &mut ctrl_c => {
+                    res.context("waiting for Ctrl-C")?;
+                    if let Some(tx) = server.shutdown.take() {
+                        let _ = tx.send(());
+                    }
+                    join.await.context("joining local Hub server task")??;
+                    Ok(())
+                }
+                res = &mut join => {
+                    server.shutdown.take();
+                    res.context("joining local Hub server task")??;
+                    Ok(())
+                }
+            }
         };
 
         let (calls, violations) = server.stop().await?;
@@ -123,6 +149,7 @@ async fn start_server(contract: Contract, hold: bool) -> Result<ServerHandle> {
         scenario,
         calls: 0,
         violations: 0,
+        rejected_invalid_tokens: 0,
         expected_file: None,
         expected_fields: BTreeMap::new(),
     }));
@@ -283,6 +310,9 @@ impl HubState {
             .get(http::header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok());
         let (status, reply) = if auth != Some("Bearer tok_fixture") {
+            if auth == Some("Bearer invalid") {
+                self.rejected_invalid_tokens += 1;
+            }
             (
                 401,
                 Some(json!({
@@ -573,6 +603,7 @@ mod tests {
             scenario,
             calls: 0,
             violations: 0,
+            rejected_invalid_tokens: 0,
             expected_file: None,
             expected_fields: BTreeMap::new(),
         };
