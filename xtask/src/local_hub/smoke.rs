@@ -114,10 +114,15 @@ pub fn run_flow(server: &ServerHandle, binary: &Path) -> Result<()> {
         Some(&answers),
     )?;
 
+    let checks_before = server.check_calls();
     let dry_run = runner.run(&["submit", "--dry-run"], 0, Some("tok_fixture"), None)?;
     ensure!(
         dry_run.get("status").and_then(Value::as_str) == Some("ready"),
         "expected dry-run ready, got {dry_run}"
+    );
+    ensure!(
+        server.check_calls() > checks_before,
+        "expected dry-run to call POST /api/cli/v1/check"
     );
 
     let submitted = runner.run(
@@ -440,31 +445,42 @@ impl PipeDrain {
     }
 }
 
+struct ChildGuard(std::process::Child);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
 fn run_command_with_timeout(
     cmd: &mut Command,
     stdin_bytes: Option<&[u8]>,
     timeout: Duration,
     label: &str,
 ) -> Result<CommandOutput> {
-    let mut child = cmd.spawn().with_context(|| format!("spawning {label}"))?;
+    let mut child = ChildGuard(cmd.spawn().with_context(|| format!("spawning {label}"))?);
     if let Some(payload) = stdin_bytes {
-        let mut stdin = child.stdin.take().context("opening child stdin")?;
+        let mut stdin = child.0.stdin.take().context("opening child stdin")?;
         stdin.write_all(payload)?;
     } else {
-        drop(child.stdin.take());
+        drop(child.0.stdin.take());
     }
 
-    let stdout_drain = PipeDrain::spawn(child.stdout.take().context("opening child stdout")?);
-    let stderr_drain = PipeDrain::spawn(child.stderr.take().context("opening child stderr")?);
+    let stdout_drain = PipeDrain::spawn(child.0.stdout.take().context("opening child stdout")?);
+    let stderr_drain = PipeDrain::spawn(child.0.stderr.take().context("opening child stderr")?);
 
     let deadline = Instant::now() + timeout;
     let status = loop {
-        if let Some(status) = child.try_wait()? {
+        if let Some(status) = child.0.try_wait()? {
             break status;
         }
         if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
+            let _ = child.0.kill();
+            let _ = child.0.wait();
             let drain_deadline = Instant::now() + Duration::from_millis(200);
             let (stdout, _) = stdout_drain.finish(drain_deadline).unwrap_or_default();
             let (stderr, _) = stderr_drain.finish(drain_deadline).unwrap_or_default();

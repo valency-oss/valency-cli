@@ -34,6 +34,7 @@ struct HubState {
     calls: usize,
     violations: usize,
     rejected_invalid_tokens: usize,
+    check_calls: usize,
     expected_file: Option<(usize, String)>,
     expected_fields: BTreeMap<String, String>,
 }
@@ -55,6 +56,10 @@ impl ServerHandle {
             .lock()
             .expect("hub state mutex")
             .rejected_invalid_tokens
+    }
+
+    pub fn check_calls(&self) -> usize {
+        self.state.lock().expect("hub state mutex").check_calls
     }
 
     pub fn release(&self) {
@@ -150,6 +155,7 @@ async fn start_server(contract: Contract, hold: bool) -> Result<ServerHandle> {
         calls: 0,
         violations: 0,
         rejected_invalid_tokens: 0,
+        check_calls: 0,
         expected_file: None,
         expected_fields: BTreeMap::new(),
     }));
@@ -157,24 +163,33 @@ async fn start_server(contract: Contract, hold: bool) -> Result<ServerHandle> {
 
     let server_state = Arc::clone(&state);
     let join = tokio::spawn(async move {
-        loop {
+        let mut connections = tokio::task::JoinSet::new();
+        let outcome = loop {
             tokio::select! {
-                _ = &mut shutdown_rx => return Ok(()),
+                _ = &mut shutdown_rx => break Ok(()),
+                Some(_) = connections.join_next(), if !connections.is_empty() => {}
                 accepted = listener.accept() => {
                     match accepted {
                         Ok((stream, _)) => {
                             let conn_state = Arc::clone(&server_state);
-                            tokio::spawn(async move {
+                            connections.spawn(async move {
                                 let io = TokioIo::new(stream);
+                                let service_state = Arc::clone(&conn_state);
                                 let service = service_fn(move |req| {
-                                    let req_state = Arc::clone(&conn_state);
+                                    let req_state = Arc::clone(&service_state);
                                     async move {
                                         Ok::<_, std::convert::Infallible>(
                                             handle_http(req, req_state).await,
                                         )
                                     }
                                 });
-                                let _ = http1::Builder::new().serve_connection(io, service).await;
+                                if let Err(err) = http1::Builder::new().serve_connection(io, service).await
+                                    && !err.is_incomplete_message()
+                                    && !err.is_closed()
+                                {
+                                    conn_state.lock().expect("hub state mutex").violations += 1;
+                                    let _ = writeln!(io::stderr(), "HTTP connection error: {err}");
+                                }
                             });
                         }
                         Err(err) if matches!(
@@ -187,12 +202,18 @@ async fn start_server(contract: Contract, hold: bool) -> Result<ServerHandle> {
                             tokio::time::sleep(Duration::from_millis(50)).await;
                         }
                         Err(err) => {
-                            return Err(anyhow!(err)).context("accepting loopback connection");
+                            break Err(anyhow!(err)).context("accepting loopback connection");
                         }
                     }
                 }
             }
-        }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(2), async {
+            while connections.join_next().await.is_some() {}
+        })
+        .await;
+        connections.abort_all();
+        outcome
     });
 
     Ok(ServerHandle {
@@ -336,6 +357,9 @@ impl HubState {
         self.contract
             .validate_reply(method, &routed.template, status, reply.as_ref())?;
 
+        if status == 204 && routed.template == "/api/cli/v1/check" {
+            self.check_calls += 1;
+        }
         if status == 201 && routed.template == "/api/cli/v1/submissions" {
             let req_body = routed.body.as_ref().context("missing submissions body")?;
             let size = req_body
@@ -604,6 +628,7 @@ mod tests {
             calls: 0,
             violations: 0,
             rejected_invalid_tokens: 0,
+            check_calls: 0,
             expected_file: None,
             expected_fields: BTreeMap::new(),
         };
