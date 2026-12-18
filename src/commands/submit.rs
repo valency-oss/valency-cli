@@ -1619,7 +1619,7 @@ impl ReviewSent {
                     if receipt.doi_requested {
                         "DOI preference saved on the upload. Confirm it when you publish on Hub."
                     } else {
-                        "No DOI preference saved on the upload."
+                        "No DOI requested for this upload."
                     }
                     .into(),
                 ];

@@ -752,7 +752,7 @@ async fn a_saved_review_choice_is_planned_and_never_sent() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
     let message = "Before finalizing, would save review_choice = \"review_only\" on the upload: \
-                   a Valency review and no DOI preference. Hub decides what it can grant; a dry \
+                   a Valency review without a DOI. Hub decides what it can grant; a dry \
                    run doesn't ask it.";
     assert_eq!(
         body["review_choice"],
@@ -838,8 +838,8 @@ async fn the_review_choice_flag_is_planned_with_its_source_and_the_file_stays_as
 
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let message = "Before finalizing, would save --review-choice neither on the upload: no \
-                   Valency review and no DOI preference. Hub decides what it can grant; a dry \
+    let message = "Before finalizing, would save --review-choice neither on the upload: neither a \
+                   Valency review nor a DOI. Hub decides what it can grant; a dry \
                    run doesn't ask it.";
     assert_eq!(
         body["review_choice"],

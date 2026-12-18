@@ -1219,7 +1219,7 @@ fn a_wait_stopped_on_a_state_that_wont_move_by_itself_says_what_will_move_it() {
             request: None,
         };
         let (message, hint) = report::stopped(&seen, again(&seen));
-        let (step, retry, who) = ReviewState::AwaitingUpload.next(false);
+        let (step, retry, who) = ReviewState::AwaitingUpload.next();
         assert!(
             message.ends_with(ReviewState::AwaitingUpload.message()),
             "{message}"

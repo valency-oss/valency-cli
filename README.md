@@ -83,7 +83,7 @@ valency submit
 
 If a run stops partway through, repeat the same command in the same folder to resume. Include `--pdf` again if you used it. To see where the paper stands, run `valency status`.
 
-If you asked for Valency's review, wait for it with `valency reviews status --wait 20m`, read it with `valency reviews show`, and answer its findings with `valency reviews respond`. [Command reference](docs/commands.md#valency-reviews)
+If you asked for Valency's review, wait for it with `valency reviews status --wait 20m`, read it with `valency reviews show`, and reply as needed with `valency reviews respond`. After reading every review, run `valency reviews done` when you are finished responding. Publishing requires this acknowledgment even if you choose to post no replies. [Command reference](docs/commands.md#valency-reviews)
 
 ## Automation and CI
 

@@ -111,9 +111,9 @@ When `submit` asked for the review, its JSON has `review_choice.review_requested
 valency reviews status --wait 20m --json
 ```
 
-From another checkout, add `--work "$WORK_ID"`, and `--request` with `review_choice.review_request_id` when it is set. The first answer's `target.work_version_id` names the exact version; use it as `--version` from then on.
+From another checkout, add `--work "$WORK_ID"`, and `--request` with `review_choice.review_request_id` when it is set. Once `target.work_version_id` is set, use it as `--version`. For an upload, use `--submission` with `target.submission_id`.
 
-Exit `0` means the review is ready, `1` that it won't arrive (`status` says why, or an `error` object when Hub refused the read), and `75` that it is still on its way: run it again, with `--version` once `target.work_version_id` names a version, and `--request` when `request.id` is set.
+Exit `0` means the review is ready, `1` that it won't arrive (`status` says why, or an `error` object when Hub refused the read), and `75` that the wait stopped early. Follow `next` and `who`. Repeat only if `retry` is true, keeping the exact target and `--request` when `request.id` is set.
 
 Keep review files out of the checkout: the paper folder's files can be packed into the next submission. Write them to the runner's temporary folder:
 
@@ -196,7 +196,7 @@ valency authors show --json
 
 ### Error handling contract for automation
 
-Every `--json` error returns `code`, `message`, `next`, `retry`, and `who`:
+For `--json`, read `next`, `retry`, and `who` from `error` when present, otherwise alongside `status`. Invalid flags can exit 2 with only stderr.
 
 - When `who` is `"researcher"`, stop and report `next` (and `review_url` if present) to the user.
 - When `retry` is `true`, wait for the interval in `next` and run the same command again. Check `retry`, not only the exit code: exit `75` with `retry` `false` (`review_write_uncertain`) means follow `next` instead of rerunning unchanged.

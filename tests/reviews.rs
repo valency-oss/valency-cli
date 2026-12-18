@@ -112,13 +112,25 @@ async fn ready_hub() -> MockServer {
 
 #[tokio::test]
 async fn status_prints_one_object_with_every_key() {
-    let server = ready_hub().await;
+    let server = MockServer::start().await;
+    let request = "2f1e0d9c-8b7a-4654-9321-0fedcba98765";
+    Mock::given(path("/api/cli/v1/works/W_7h3pd2qa_v2/reviews"))
+        .and(query_param("view", "status"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(status_view(snapshot())))
+        .mount(&server)
+        .await;
+    Mock::given(path(format!("/api/cli/v1/work-versions/{VERSION}/reviews")))
+        .and(query_param("view", "full"))
+        .and(query_param("request_id", request))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot()))
+        .mount(&server)
+        .await;
     let dir = TempDir::new().unwrap();
 
     let out = valency(
         &server,
         &dir,
-        &["reviews", "status", "--version", VERSION, "--json"],
+        &["reviews", "status", "--work", "W_7h3pd2qa_v2", "--json"],
     )
     .output()
     .unwrap();
@@ -159,10 +171,64 @@ async fn status_prints_one_object_with_every_key() {
     assert_eq!(body["items"], Value::Null);
     assert_eq!(body["review_ids"], json!([REVIEW]));
     assert_eq!(body["target"]["work_version_id"], VERSION);
+    let next = body["next"].as_str().unwrap();
     assert_eq!(
-        text(&out.stderr),
-        "The review is ready.\nRun valency reviews show for this target to read the findings.\n"
+        next,
+        format!("Run valency reviews show --version {VERSION} --request {request} --json")
     );
+    assert_eq!(text(&out.stderr), format!("The review is ready.\n{next}\n"));
+    let shown = run_suggestion(&server, &dir, next);
+    let body = one_object(&shown);
+    assert_eq!(body["items"][0]["id"], REVIEW);
+    assert_eq!(body["next"], Value::Null);
+    assert!(!text(&shown.stderr).contains("valency reviews show"));
+}
+
+fn run_suggestion(server: &MockServer, dir: &TempDir, next: &str) -> Output {
+    let args = next
+        .strip_prefix("Run valency ")
+        .unwrap()
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    let out = valency(server, dir, &args).output().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    out
+}
+
+#[tokio::test]
+async fn ready_upload_without_a_request_suggests_a_runnable_show() {
+    let server = MockServer::start().await;
+    let dir = TempDir::new().unwrap();
+    let mut upload = snapshot();
+    upload["target"] = json!({"kind":"upload", "lifecycle":"upload", "submission_id":SUBMISSION});
+    upload["request"] = Value::Null;
+    for (view, body) in [("status", status_view(upload.clone())), ("full", upload)] {
+        Mock::given(path(format!(
+            "/api/cli/v1/submissions/{SUBMISSION}/reviews"
+        )))
+        .and(query_param("view", view))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&server)
+        .await;
+    }
+    let out = valency(
+        &server,
+        &dir,
+        &["reviews", "status", "--submission", SUBMISSION],
+    )
+    .output()
+    .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    let next = stdout.lines().last().unwrap();
+    assert_eq!(
+        next,
+        format!("Run valency reviews show --submission {SUBMISSION}")
+    );
+    let shown = run_suggestion(&server, &dir, next);
+    let findings = text(&shown.stdout);
+    assert!(findings.contains("What about a singular kernel?"));
+    assert!(!findings.contains("valency reviews show"));
 }
 
 #[tokio::test]

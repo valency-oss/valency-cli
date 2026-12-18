@@ -39,7 +39,7 @@ valency init [OPTIONS] [DIR]
 - `valency init` adds confirmed authors to your local author book (`~/.config/valency/authors.json` on macOS and Linux, `%APPDATA%\valency\authors.json` on Windows).
 - The interview asks for the Valency review and DOI (`review_choice`). It suggests a review and a DOI, or the choice in the `valency.toml` it replaces. With `--answers`, `valency.toml` gets `review_choice` only when the answers include it.
 - With `--questions --json`, `valency init` outputs `{"reference": {...}, "draft": {...}, "paper": {...}, "review_choice": {"options": [...], "suggested": "..."}}`. `suggested` is the choice in the existing `valency.toml`, or `review_and_doi`.
-- When a PDF could be the paper beside the LaTeX main file (see [A PDF beside the LaTeX source](valency-toml.md#a-pdf-beside-the-latex-source)), the interview asks which file is the paper, with the PDFs first and one selected (prefer submitting PDFs over LaTeX files where possible), then the LaTeX main file, then "Another file…" for a path. It drafts the author list from the LaTeX main file even when you choose an offered PDF. With `--questions --json`, `paper.candidates` lists the offered PDFs first, a single one with `"recommended": true`, and `paper.ambiguous` is `true`. `--pdf` naming an offered PDF drafts the authors from the main file.
+- When a PDF could be the paper beside the LaTeX main file (see [A PDF beside the LaTeX source](valency-toml.md#a-pdf-beside-the-latex-source)), the interview asks which file is the paper, with the PDFs first and one selected (prefer submitting PDFs over LaTeX files where possible), then the LaTeX main file, then "Another file…" for a path. It drafts the author list from the LaTeX main file even when you choose an offered PDF. With `--questions --json`, `paper.candidates` lists the offered PDFs first, a single one with `"recommended": true`, and `paper.ambiguous` is `true`. It describes the folder even after selection. Ask only when `paper.needs_choice` is true. Copy the selected `pdf` or `tex` from `paper.chosen` into the answers. `--pdf` naming an offered PDF drafts the authors from the main file.
 - A re-run keeps `stale_pdf` from the `valency.toml` it replaces.
 
 ---
@@ -196,7 +196,7 @@ valency reviews done    [DIR] [TARGET] --undo [--yes]
 | --- | --- |
 | (none) | `valency.toml`'s `[hub]` table: its open upload (`submission`), or else its paper (`work`). A `[hub]` submission Hub no longer has fails with `hub_pointer_not_found` and suggests `--work`. |
 | `--work <WORK_KEY>` | A paper by its UUID or Hub identifier: `W_7h3pd2qa` is its newest draft you can see, `W_7h3pd2qa_v2` its version 2. |
-| `--version <WORK_VERSION_ID>` | One exact version. `target.work_version_id` in every JSON result names it. |
+| `--version <WORK_VERSION_ID>` | One exact version, identified by `target.work_version_id` when resolved. |
 | `--submission <SUBMISSION_ID>` | An upload. Reads follow it into the version it became once finalized; writes to a finalized upload fail with `review_target_moved`. |
 
 `EXACT_TARGET` is `--version` or `--submission`. Every write without a terminal needs one (`review_exact_target_required`), so a repeated command can't reach a newer draft.
@@ -207,9 +207,9 @@ Both read with GETs only. Without `--wait` they read once and exit `0` whatever 
 
 | Exit | When |
 | --- | --- |
-| `0` | `ready`. |
+| `0` | `ready`. For `reviews status`, `next` gives a `reviews show` command pinned to the observed target and request when available. |
 | `1` | `not_requested`, `failed`, `cancelled`, `unavailable` or `unknown`: it won't arrive. |
-| `75` | `incomplete`: stopped at the `--wait` limit, on Ctrl-C, or because Hub was rate limiting or unavailable for a minute. Run it again. Once `target.work_version_id` names a version, pass it as `--version`, and `--request` with `request.id` when there is one, in place of the target flags; until then, and when `target` is `null`, keep the same target flags, such as `--submission` for an upload. |
+| `75` | `incomplete`: stopped at the `--wait` limit, on Ctrl-C, or because Hub was rate limiting or unavailable for a minute. Follow `next` and `who`. If `retry` is false, resolve the blocker first. Once `target.work_version_id` names a version, pass it as `--version`, and `--request` with `request.id` when there is one, in place of the target flags; until then, and when `target` is `null`, keep the same target flags, such as `--submission` for an upload. |
 
 `--wait 0` checks once. A wait pins the exact version and the review request it first sees, so a newer draft or request can't end it. `status` values: `not_requested`, `awaiting_upload`, `awaiting_parse`, `awaiting_request`, `requested`, `sent`, `running`, `delivering`, `ready`, `failed`, `cancelled`, `unavailable`, `unknown`.
 
@@ -346,7 +346,7 @@ To check access, run `valency init --questions --json` in an empty folder. It wr
 | `0` | Success. Submission finalized, unchanged, dry run passed, status read, or the review ready. |
 | `1` | Failure. Check the error message or JSON `error.code`. |
 | `2` | Usage error. Covers invalid flags, `dir_invalid`, `paper_file_invalid`, `archive_empty`, `work_mismatch`, `duplicate_answer_invalid`, the `reviews` input errors (`review_target_missing`, `review_exact_target_required`, `review_input_required`, `review_input_invalid`, `review_selection_invalid`), and prompts that require a terminal (`not_a_terminal`, `valency_toml_exists`, `confirmation_needed`). |
-| `75` | Unfinished (`EX_TEMPFAIL`). Triggered by `--wait`, Ctrl-C, a Hub rate limit or outage, an unconfirmed review choice, a review write whose answer was lost, or an inline CLI update at a terminal. Run the same command again to continue, unless the error's `retry` is `false` (`review_write_uncertain`): then follow `next`. |
+| `75` | Unfinished (`EX_TEMPFAIL`). Triggered by `--wait`, Ctrl-C, a Hub rate limit or outage, an unconfirmed review choice, a review write whose answer was lost, or an inline CLI update at a terminal. Follow `next` and `who`. Repeat unchanged only when `retry` is true. A lost reply may require reusing the returned response ID. |
 | `141` | Downstream pipe closed early (for example when piped to `head`). |
 
 ## JSON error contract

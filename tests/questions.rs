@@ -190,6 +190,7 @@ async fn json_nests_the_reference_and_the_merged_draft_and_writes_nothing() {
         body["paper"],
         json!({
             "ambiguous": false,
+            "needs_choice": false,
             "candidates": [],
             "chosen": null,
             "hub_reads": { "format": null, "main_file": null },
@@ -296,6 +297,7 @@ async fn an_ambiguous_folder_lists_the_candidates_and_a_flag_drafts_for_one() {
         body["paper"],
         json!({
             "ambiguous": true,
+            "needs_choice": true,
             "candidates": [
                 { "pdf": "main.pdf", "recommended": true },
                 { "tex": "main.tex" },
@@ -314,6 +316,8 @@ async fn an_ambiguous_folder_lists_the_candidates_and_a_flag_drafts_for_one() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(body["paper"]["chosen"], json!({ "tex": "v2/main.tex" }));
+    assert_eq!(body["paper"]["ambiguous"], true);
+    assert_eq!(body["paper"]["needs_choice"], false);
     let sent = &drafted(&server).await[1]["tex"];
     assert_eq!(sent.as_array().unwrap().len(), 1);
     assert_eq!(sent[0]["path"], "v2/main.tex");
@@ -367,6 +371,7 @@ async fn an_ignored_built_pdf_is_a_recommended_candidate() {
         body["paper"],
         json!({
             "ambiguous": true,
+            "needs_choice": true,
             "candidates": [{ "pdf": "build/main.pdf", "recommended": true }, { "tex": "main.tex" }],
             "chosen": null,
             "hub_reads": { "format": "latex", "main_file": "main.tex" },

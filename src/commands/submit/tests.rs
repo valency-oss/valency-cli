@@ -3086,12 +3086,12 @@ mod review_choice {
                 ],
                 ReviewChoice::ReviewOnly => vec![
                     "Valency review requested on the upload.",
-                    "No DOI preference saved on the upload.",
+                    "No DOI requested for this upload.",
                     on_its_way,
                 ],
                 ReviewChoice::Neither => vec![
                     "No Valency review requested on the upload.",
-                    "No DOI preference saved on the upload.",
+                    "No DOI requested for this upload.",
                 ],
             };
             assert_eq!(lines[1..], expected, "{choice:?}");

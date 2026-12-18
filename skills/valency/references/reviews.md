@@ -29,12 +29,15 @@ JSON fields, and exit codes.
 valency reviews status --json --wait 20m
 ```
 
-- **Exit 0 (`status` `ready`):** Done waiting; keep `target.work_version_id` and `request.id`.
-  (`submit`'s `review_choice.review_request_id` can be `null` while Hub finishes parsing; `reviews status`
-  resolves `target.work_version_id` and `request.id` from `[hub]`.)
+- **Exit 0 (`status` `ready`):** Read with the command in `next`. Use `--version` with
+  `target.work_version_id` or, for an upload, `--submission` with `target.submission_id`.
+  `request` may be null. A null `review_choice.review_request_id` at submission can mean Hub
+  is still parsing. Check status from the linked folder before requesting another review.
 - **Exit 1:** Settled without a review (`not_requested`, `failed`, `cancelled`, `unavailable`,
   `unknown`) or Hub refused the read. Report `message`, `next`, and `review_url`.
-- **Exit 75 (`status` `incomplete`):** Wait as `next` says and rerun. Switch to `--version` once
+- **Exit 75 (`status` `incomplete`):** Follow `next` and `who`. If `retry` is false,
+  resolve the blocker first (for example, resume the upload). Otherwise wait as directed and
+  rerun. Switch to `--version` once
   `target.work_version_id` is set, and add `--request` only with an id you were given or saw in
   `request.id`. After about an hour of exit 75, stop and hand back the command to continue later.
 - Without `[hub]` in `valency.toml`, pass `--work <id>` (and `--request <id>` when set).
@@ -73,7 +76,7 @@ Batch file (`{"version": 1, "responses": [...]}`):
 valency reviews respond --json --version <id> --batch "$REVIEWS/replies.json"
 ```
 
-On a batch `uncertain` entry, rate limit, or exit 75, rerun the same command with the same file.
+On a retryable batch interruption, rerun the same command with the same file and response ids.
 On `failed`, follow the batch's `next` and `who`.
 
 Edit or delete (`--yes` is required on `delete` with `--json`):
@@ -85,6 +88,7 @@ valency reviews delete --json --version <id> --review <review_id> --response <re
 
 ## Mark done
 
+`responses_pending` means acknowledgment is outstanding even when `counts.needs_response` is zero.
 Repeat `--seen-review` for every id in `review_ids` (`--undo --yes` clears the mark):
 
 ```sh
