@@ -126,7 +126,7 @@ A copy that a package manager installed is updated by that package manager. `val
 
 ## Development
 
-[Exercise the installed CLI against a local Hub](tests/local_hub/README.md).
+[Exercise the installed CLI against a local Hub](docs/local-hub.md).
 
 ## License
 

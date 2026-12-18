@@ -109,7 +109,6 @@
             packages = [
               t.rust
               t.skills-ref
-              (pkgs.python3.withPackages (ps: [ ps.jsonschema ]))
               pkgs.cargo-deny
               pkgs.cargo-dist
               # Available, not enabled. Set RUSTC_WRAPPER=sccache yourself to use it.

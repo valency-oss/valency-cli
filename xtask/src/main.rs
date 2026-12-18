@@ -1,6 +1,8 @@
+mod local_hub;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -25,14 +27,23 @@ struct Xtask {
 enum Task {
     /// Regenerate src/hub/wire.rs from contract/cli_v1.openapi.json
     GenWire,
+    /// Run a stateful, contract-checked local Hub for manual or smoke testing
+    LocalHub {
+        /// Hold reviews until POST /release
+        #[arg(long)]
+        hold: bool,
+        /// Exercise this built valency binary end-to-end and exit
+        #[arg(long, value_name = "CLI")]
+        smoke: Option<PathBuf>,
+    },
 }
 
 fn main() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .context("xtask sits in the workspace")?;
     match Xtask::parse().command {
         Task::GenWire => {
-            let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .context("xtask sits in the workspace")?;
             let contract = root.join(CONTRACT);
             let doc: Value = serde_json::from_slice(
                 &fs::read(&contract).with_context(|| format!("reading {}", contract.display()))?,
@@ -41,6 +52,7 @@ fn main() -> Result<()> {
             fs::write(&wire, gen_wire(&doc)?)?;
             rustfmt(&wire)
         }
+        Task::LocalHub { hold, smoke } => local_hub::run(root, hold, smoke),
     }
 }
 

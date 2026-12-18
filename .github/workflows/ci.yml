@@ -37,7 +37,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-      - run: cargo build --locked && python3 tests/local_hub/hub.py --smoke target/debug/valency
+      - run: cargo build --locked && cargo xtask local-hub --smoke target/debug/valency
       - run: cargo xtask gen-wire && git diff --exit-code src/hub/wire.rs
       - run: agentskills validate skills/valency
       - run: cargo deny check
@@ -53,3 +53,4 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked --no-fail-fast
+      - run: cargo build --locked && cargo xtask local-hub --smoke target/debug/valency
