@@ -1,7 +1,10 @@
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use http::{HeaderMap, HeaderValue};
@@ -322,12 +325,14 @@ impl Runner {
 
         for (k, _) in std::env::vars_os() {
             if let Some(name) = k.to_str()
-                && name.starts_with("VALENCY_")
+                && name.len() >= 8
+                && name[..8].eq_ignore_ascii_case("VALENCY_")
             {
                 cmd.env_remove(&k);
             }
         }
-        cmd.env("HOME", &self.home)
+        cmd.env_remove("VALENCY_TOKEN")
+            .env("HOME", &self.home)
             .env("USERPROFILE", &self.home)
             .env("XDG_CONFIG_HOME", &self.home)
             .env("APPDATA", &self.home)
@@ -339,17 +344,16 @@ impl Runner {
             cmd.env("VALENCY_TOKEN", token);
         }
 
-        let mut child = cmd
-            .spawn()
-            .with_context(|| format!("spawning {} {:?}", self.binary.display(), args))?;
-        if let Some(answers) = answers {
-            let payload = serde_json::to_vec(answers)?;
-            let mut stdin = child.stdin.take().context("opening child stdin")?;
-            stdin.write_all(&payload)?;
-        } else {
-            drop(child.stdin.take());
-        }
-        let output = child.wait_with_output()?;
+        let stdin_bytes = match answers {
+            Some(answers) => Some(serde_json::to_vec(answers)?),
+            None => None,
+        };
+        let output = run_command_with_timeout(
+            &mut cmd,
+            stdin_bytes.as_deref(),
+            Duration::from_secs(15),
+            &format!("valency {args:?}"),
+        )?;
         let code = output.status.code().unwrap_or(-1);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -370,6 +374,101 @@ impl Runner {
     }
 }
 
+struct CommandOutput {
+    status: ExitStatus,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+struct PipeDrain {
+    buf: Arc<Mutex<Vec<u8>>>,
+    done: mpsc::Receiver<()>,
+}
+
+impl PipeDrain {
+    fn spawn(mut reader: impl Read + Send + 'static) -> Self {
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        let buf_clone = Arc::clone(&buf);
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            while let Ok(n) = reader.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                if let Ok(mut guard) = buf_clone.lock() {
+                    guard.extend_from_slice(&chunk[..n]);
+                }
+            }
+            let _ = tx.send(());
+        });
+        Self { buf, done: rx }
+    }
+
+    fn finish(self, deadline: Instant) -> (Vec<u8>, bool) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let closed = self.done.recv_timeout(remaining).is_ok();
+        let bytes = self.buf.lock().map(|g| g.clone()).unwrap_or_default();
+        (bytes, closed)
+    }
+}
+
+fn run_command_with_timeout(
+    cmd: &mut Command,
+    stdin_bytes: Option<&[u8]>,
+    timeout: Duration,
+    label: &str,
+) -> Result<CommandOutput> {
+    let mut child = cmd.spawn().with_context(|| format!("spawning {label}"))?;
+    if let Some(payload) = stdin_bytes {
+        let mut stdin = child.stdin.take().context("opening child stdin")?;
+        stdin.write_all(payload)?;
+    } else {
+        drop(child.stdin.take());
+    }
+
+    let stdout_drain = PipeDrain::spawn(child.stdout.take().context("opening child stdout")?);
+    let stderr_drain = PipeDrain::spawn(child.stderr.take().context("opening child stderr")?);
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let drain_deadline = Instant::now() + Duration::from_millis(200);
+            let (stdout, _) = stdout_drain.finish(drain_deadline);
+            let (stderr, _) = stderr_drain.finish(drain_deadline);
+            bail!(
+                "{label} timed out after {}s\nstderr:\n{}\nstdout:\n{}",
+                timeout.as_secs_f64(),
+                String::from_utf8_lossy(&stderr),
+                String::from_utf8_lossy(&stdout)
+            );
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+
+    let (stdout, stdout_closed) = stdout_drain.finish(deadline);
+    let (stderr, stderr_closed) = stderr_drain.finish(deadline);
+    if !stdout_closed || !stderr_closed {
+        bail!(
+            "{label} left stdout or stderr open past {}s\nstderr:\n{}\nstdout:\n{}",
+            timeout.as_secs_f64(),
+            String::from_utf8_lossy(&stderr),
+            String::from_utf8_lossy(&stdout)
+        );
+    }
+
+    Ok(CommandOutput {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 fn resolve_binary(binary: &Path) -> Result<PathBuf> {
     if binary.exists() {
         return binary
@@ -387,4 +486,33 @@ fn resolve_binary(binary: &Path) -> Result<PathBuf> {
         }
     }
     bail!("CLI binary not found at {}", binary.display())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn inherited_open_pipe_times_out_promptly() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "(sleep 30) & printf partial; exit 0"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let start = Instant::now();
+        let err = run_command_with_timeout(&mut cmd, None, Duration::from_millis(250), "sh test")
+            .err()
+            .expect("expected pipe-drain timeout error");
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "timeout took too long: {:?}",
+            start.elapsed()
+        );
+        assert!(
+            err.to_string().contains("left stdout or stderr open"),
+            "{err}"
+        );
+        assert!(err.to_string().contains("partial"), "{err}");
+    }
 }

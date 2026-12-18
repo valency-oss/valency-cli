@@ -352,6 +352,7 @@ fn unpack_multipart(
         .ok_or_else(|| anyhow!("expected a multipart upload"))?;
 
     let mut parts: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut saw_file = false;
     loop {
         if rest.starts_with(b"--") {
             break;
@@ -372,8 +373,14 @@ fn unpack_multipart(
         rest = &rest[body_start + next_pos + next_delim.len()..];
 
         let name = parse_content_disposition_name(header_block)?;
+        if saw_file {
+            bail!("upload file part must be last");
+        }
         if parts.contains_key(&name) {
             bail!("duplicate upload field");
+        }
+        if name == "file" {
+            saw_file = true;
         }
         parts.insert(name, part_body.to_vec());
     }
@@ -423,7 +430,12 @@ fn parse_content_disposition_name(headers: &str) -> Result<String> {
         if !key.trim().eq_ignore_ascii_case("content-disposition") {
             continue;
         }
-        for param in value.split(';').skip(1) {
+        let mut sections = value.split(';');
+        let disposition = sections.next().unwrap_or("").trim();
+        if !disposition.eq_ignore_ascii_case("form-data") {
+            bail!("expected form-data Content-Disposition");
+        }
+        for param in sections {
             let Some((pk, pv)) = param.split_once('=') else {
                 continue;
             };
@@ -500,6 +512,203 @@ mod tests {
         );
         let err = unpack_multipart(&headers, dup_body.as_bytes(), &expected).unwrap_err();
         assert!(err.to_string().contains("duplicate upload field"), "{err}");
+
+        let wrong_order_body = concat!(
+            "--BOUND\r\n",
+            "Content-Disposition: form-data; name=\"file\"; filename=\"paper.tar.gz\"\r\n",
+            "Content-Type: application/gzip\r\n\r\n",
+            "ARCHIVE-BYTES\r\n",
+            "--BOUND\r\n",
+            "Content-Disposition: form-data; name=\"key\"\r\n\r\n",
+            "uploads/test.tar.gz\r\n",
+            "--BOUND--\r\n",
+        );
+        let err = unpack_multipart(&headers, wrong_order_body.as_bytes(), &expected).unwrap_err();
+        assert!(
+            err.to_string().contains("upload file part must be last"),
+            "{err}"
+        );
+
+        let attachment_body = concat!(
+            "--BOUND\r\n",
+            "Content-Disposition: form-data; name=\"key\"\r\n\r\n",
+            "uploads/test.tar.gz\r\n",
+            "--BOUND\r\n",
+            "Content-Disposition: attachment; name=\"file\"\r\n\r\n",
+            "ARCHIVE-BYTES\r\n",
+            "--BOUND--\r\n",
+        );
+        let err = unpack_multipart(&headers, attachment_body.as_bytes(), &expected).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("expected form-data Content-Disposition"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn scenario_rejects_stale_revision_and_preserves_edited_response() {
+        let c = contract();
+        let origin = "http://127.0.0.1:40000".to_owned();
+        let scenario = Scenario::new(&c, origin.clone(), false).expect("init scenario");
+        let mut hub = HubState {
+            contract: c,
+            scenario,
+            calls: 0,
+            violations: 0,
+            expected_file: None,
+            expected_fields: BTreeMap::new(),
+        };
+
+        let mut auth_json = HeaderMap::new();
+        auth_json.insert(
+            http::header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer tok_fixture"),
+        );
+        auth_json.insert(
+            http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+
+        let payload = b"archive";
+        let mut create_body = hub.contract.example("CreateSubmissionV1").unwrap();
+        create_body["target"] = Value::Null;
+        create_body["file"]["size"] = json!(payload.len());
+        create_body["file"]["sha256"] = json!(sha256_hex(payload));
+        let (status, created) = hub
+            .dispatch(
+                "POST",
+                "/api/cli/v1/submissions",
+                &auth_json,
+                &serde_json::to_vec(&create_body).unwrap(),
+            )
+            .expect("create submission");
+        assert_eq!(status, 201);
+        let sub_id = created.unwrap()["id"].as_str().unwrap().to_owned();
+        hub.scenario.upload().expect("upload");
+
+        let (_, meta) = hub
+            .dispatch(
+                "GET",
+                &format!("/api/cli/v1/submissions/{sub_id}/metadata"),
+                &auth_json,
+                b"",
+            )
+            .expect("get metadata");
+        let meta = meta.unwrap();
+        let etag = meta["etag"].as_str().unwrap().to_owned();
+        let mut patch_headers = auth_json.clone();
+        patch_headers.insert("If-Match", HeaderValue::from_str(&etag).unwrap());
+        let patch_body = json!({ "metadata": meta["metadata"] });
+        hub.dispatch(
+            "PATCH",
+            &format!("/api/cli/v1/submissions/{sub_id}"),
+            &patch_headers,
+            &serde_json::to_vec(&patch_body).unwrap(),
+        )
+        .expect("patch metadata");
+
+        let choice_body = json!({ "review": true, "doi": false });
+        hub.dispatch(
+            "PUT",
+            &format!("/api/cli/v1/submissions/{sub_id}/review-choice"),
+            &auth_json,
+            &serde_json::to_vec(&choice_body).unwrap(),
+        )
+        .expect("review choice");
+
+        let finalize_body = hub.contract.example("FinalizeV1").unwrap();
+        hub.dispatch(
+            "POST",
+            &format!("/api/cli/v1/submissions/{sub_id}/finalize"),
+            &auth_json,
+            &serde_json::to_vec(&finalize_body).unwrap(),
+        )
+        .expect("finalize");
+
+        let (_, reviews) = hub
+            .dispatch(
+                "GET",
+                &format!("/api/cli/v1/submissions/{sub_id}/reviews?view=full"),
+                &auth_json,
+                b"",
+            )
+            .expect("get reviews");
+        let reviews = reviews.unwrap();
+        let version_id = reviews["target"]["work_version_id"].as_str().unwrap();
+        let review_id = reviews["items"][0]["id"].as_str().unwrap();
+        let finding_id = reviews["items"][0]["findings"][0]["id"].as_str().unwrap();
+
+        let resp_id = uuid::Uuid::new_v4().to_string();
+        let post_body = json!({
+            "response_id": resp_id,
+            "finding_id": finding_id,
+            "status": "will_address",
+            "body": "Initial reply.",
+        });
+        let (_, posted) = hub
+            .dispatch(
+                "POST",
+                &format!("/api/cli/v1/work-versions/{version_id}/reviews/{review_id}/responses"),
+                &auth_json,
+                &serde_json::to_vec(&post_body).unwrap(),
+            )
+            .expect("post response");
+        let rev1 = posted.unwrap()["revision"].as_str().unwrap().to_owned();
+
+        let resp_path = format!(
+            "/api/cli/v1/work-versions/{version_id}/reviews/{review_id}/responses/{resp_id}"
+        );
+        let mut rev1_headers = auth_json.clone();
+        rev1_headers.insert(
+            "If-Match",
+            HeaderValue::from_str(&format!("\"{rev1}\"")).unwrap(),
+        );
+        let edit_body = json!({ "status": "addressed", "body": "Edited reply." });
+        let (_, edited) = hub
+            .dispatch(
+                "PATCH",
+                &resp_path,
+                &rev1_headers,
+                &serde_json::to_vec(&edit_body).unwrap(),
+            )
+            .expect("edit with current revision");
+        let rev2 = edited.unwrap()["revision"].as_str().unwrap().to_owned();
+        assert_ne!(rev1, rev2);
+
+        let stale_edit = hub.dispatch(
+            "PATCH",
+            &resp_path,
+            &rev1_headers,
+            &serde_json::to_vec(&json!({ "body": "Stale overwrite." })).unwrap(),
+        );
+        assert!(
+            stale_edit
+                .unwrap_err()
+                .to_string()
+                .contains("stale response revision")
+        );
+
+        let stale_delete = hub.dispatch("DELETE", &resp_path, &rev1_headers, b"");
+        assert!(
+            stale_delete
+                .unwrap_err()
+                .to_string()
+                .contains("stale response revision")
+        );
+
+        let (_, after) = hub
+            .dispatch(
+                "GET",
+                &format!("/api/cli/v1/work-versions/{version_id}/reviews?view=full"),
+                &auth_json,
+                b"",
+            )
+            .expect("read reviews after stale writes");
+        let saved = &after.unwrap()["items"][0]["findings"][0]["responses"][0];
+        assert_eq!(saved["body"], "Edited reply.");
+        assert_eq!(saved["status"], "addressed");
+        assert_eq!(saved["revision"], rev2);
     }
 
     #[test]

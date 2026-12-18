@@ -4,18 +4,50 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
 use http::HeaderMap;
+use jsonschema::Validator;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
 pub struct Contract {
     document: Value,
     routes: Vec<Route>,
+    operations: BTreeMap<(String, String), CompiledOperation>,
 }
 
 struct Route {
     template: String,
     regex: Regex,
     param_names: Vec<String>,
+}
+
+struct CompiledOperation {
+    parameters: Vec<CompiledParam>,
+    request_body: Option<Validator>,
+    responses: BTreeMap<u16, Option<Validator>>,
+}
+
+struct CompiledParam {
+    name: String,
+    location: ParamLocation,
+    required: bool,
+    validator: Validator,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ParamLocation {
+    Path,
+    Query,
+    Header,
+}
+
+impl ParamLocation {
+    fn as_str(self) -> &'static str {
+        match self {
+            ParamLocation::Path => "path",
+            ParamLocation::Query => "query",
+            ParamLocation::Header => "header",
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -30,6 +62,10 @@ impl Contract {
         let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         let document: Value = serde_json::from_slice(&bytes)
             .with_context(|| format!("parsing {}", path.display()))?;
+        let components = document
+            .get("components")
+            .cloned()
+            .unwrap_or_else(|| Value::Object(Map::new()));
         let paths = document
             .get("paths")
             .and_then(Value::as_object)
@@ -37,7 +73,9 @@ impl Contract {
 
         let param_re = Regex::new(r"\{(\w+)\}").expect("valid param regex");
         let mut routes = Vec::with_capacity(paths.len());
-        for template in paths.keys() {
+        let mut operations = BTreeMap::new();
+
+        for (template, path_item) in paths {
             let mut pattern = String::from("^");
             let mut param_names = Vec::new();
             let mut cursor = 0;
@@ -58,8 +96,28 @@ impl Contract {
                 regex,
                 param_names,
             });
+
+            let ops_obj = path_item
+                .as_object()
+                .with_context(|| format!("path item {template} must be an object"))?;
+            for (method, operation) in ops_obj {
+                let method_lower = method.to_ascii_lowercase();
+                if !matches!(
+                    method_lower.as_str(),
+                    "get" | "post" | "put" | "patch" | "delete"
+                ) {
+                    continue;
+                }
+                let compiled = compile_operation(&components, &method_lower, template, operation)?;
+                operations.insert((method_lower, template.clone()), compiled);
+            }
         }
-        Ok(Self { document, routes })
+
+        Ok(Self {
+            document,
+            routes,
+            operations,
+        })
     }
 
     pub fn example(&self, name: &str) -> Result<Value> {
@@ -84,50 +142,43 @@ impl Contract {
         let operation = self.operation(method, &template)?;
         let mut query = parse_query(search)?;
 
-        if let Some(parameters) = operation.get("parameters").and_then(Value::as_array) {
-            for parameter in parameters {
-                let name = parameter
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .context("parameter missing name")?;
-                let location = parameter
-                    .get("in")
-                    .and_then(Value::as_str)
-                    .context("parameter missing in")?;
-                let required = parameter
-                    .get("required")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                let schema = parameter
-                    .get("schema")
-                    .context("parameter missing schema")?;
+        for parameter in &operation.parameters {
+            let values: Vec<String> = match parameter.location {
+                ParamLocation::Path => params.get(&parameter.name).cloned().into_iter().collect(),
+                ParamLocation::Query => query.remove(&parameter.name).unwrap_or_default(),
+                ParamLocation::Header => headers
+                    .get_all(&parameter.name)
+                    .iter()
+                    .map(|v| {
+                        v.to_str()
+                            .map(str::to_owned)
+                            .map_err(|_| anyhow!("non-UTF-8 header {}", parameter.name))
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+            };
 
-                let values: Vec<String> = match location {
-                    "path" => params.get(name).cloned().into_iter().collect(),
-                    "query" => query.remove(name).unwrap_or_default(),
-                    "header" => headers
-                        .get_all(name)
-                        .iter()
-                        .map(|v| {
-                            v.to_str()
-                                .map(str::to_owned)
-                                .map_err(|_| anyhow!("non-UTF-8 header {name}"))
-                        })
-                        .collect::<Result<Vec<_>>>()?,
-                    other => bail!("unsupported parameter location {other}"),
-                };
-
-                if values.is_empty() && !required {
-                    continue;
-                }
-                if values.len() != 1 {
-                    bail!("Expected one {location} parameter {name}");
-                }
-                self.validate(schema, &Value::String(values[0].clone()))
-                    .with_context(|| format!("validating {location} parameter {name}"))?;
-                if location == "query" {
-                    params.insert(name.to_owned(), values[0].clone());
-                }
+            if values.is_empty() && !parameter.required {
+                continue;
+            }
+            if values.len() != 1 {
+                bail!(
+                    "Expected one {} parameter {}",
+                    parameter.location.as_str(),
+                    parameter.name
+                );
+            }
+            parameter
+                .validator
+                .validate(&Value::String(values[0].clone()))
+                .map_err(|err| {
+                    anyhow!(
+                        "validating {} parameter {}: {err}",
+                        parameter.location.as_str(),
+                        parameter.name
+                    )
+                })?;
+            if parameter.location == ParamLocation::Query {
+                params.insert(parameter.name.clone(), values[0].clone());
             }
         }
 
@@ -136,7 +187,7 @@ impl Contract {
             bail!("Unexpected query parameters {extra:?}");
         }
 
-        let body = if let Some(request_body) = operation.get("requestBody") {
+        let body = if let Some(validator) = &operation.request_body {
             let content_type = headers
                 .get(http::header::CONTENT_TYPE)
                 .and_then(|v| v.to_str().ok())
@@ -151,11 +202,9 @@ impl Contract {
                 bail!("Expected application/json");
             }
             let parsed: Value = serde_json::from_slice(raw).context("parsing JSON request body")?;
-            let schema = request_body
-                .pointer("/content/application~1json/schema")
-                .context("requestBody missing application/json schema")?;
-            self.validate(schema, &parsed)
-                .with_context(|| format!("validating request body for {method} {template}"))?;
+            validator
+                .validate(&parsed)
+                .map_err(|err| anyhow!("validating request body for {method} {template}: {err}"))?;
             Some(parsed)
         } else if !raw.is_empty() {
             bail!("Unexpected body for {method} {template}");
@@ -178,26 +227,19 @@ impl Contract {
         body: Option<&Value>,
     ) -> Result<()> {
         let operation = self.operation(method, template)?;
-        let responses = operation
-            .get("responses")
-            .and_then(Value::as_object)
-            .context("operation missing responses")?;
-        let status_key = status.to_string();
-        let response = responses
-            .get(&status_key)
+        let expected = operation
+            .responses
+            .get(&status)
             .ok_or_else(|| anyhow!("Unexpected status {status} for {method} {template}"))?;
 
-        if let Some(content) = response.get("content") {
-            let schema = content
-                .pointer("/application~1json/schema")
-                .context("response content missing application/json schema")?;
-            let value = body.ok_or_else(|| anyhow!("Expected JSON body for status {status}"))?;
-            self.validate(schema, value)
-                .with_context(|| format!("validating {status} reply for {method} {template}"))?;
-        } else if body.is_some() {
-            bail!("Unexpected body for status {status}");
+        match (expected, body) {
+            (Some(validator), Some(value)) => validator
+                .validate(value)
+                .map_err(|err| anyhow!("validating {status} reply for {method} {template}: {err}")),
+            (Some(_), None) => bail!("Expected JSON body for status {status}"),
+            (None, Some(_)) => bail!("Unexpected body for status {status}"),
+            (None, None) => Ok(()),
         }
-        Ok(())
     }
 
     fn match_path(&self, pathname: &str) -> Result<(String, BTreeMap<String, String>)> {
@@ -216,33 +258,111 @@ impl Contract {
         bail!("Unknown path {pathname}")
     }
 
-    fn operation(&self, method: &str, template: &str) -> Result<&Value> {
-        let lower = method.to_ascii_lowercase();
-        self.document
-            .get("paths")
-            .and_then(|p| p.get(template))
-            .and_then(|ops| ops.get(&lower))
+    fn operation(&self, method: &str, template: &str) -> Result<&CompiledOperation> {
+        let key = (method.to_ascii_lowercase(), template.to_owned());
+        self.operations
+            .get(&key)
             .ok_or_else(|| anyhow!("Unknown operation {method} {template}"))
     }
+}
 
-    fn validate(&self, schema: &Value, value: &Value) -> Result<()> {
-        let components = self
-            .document
-            .get("components")
-            .cloned()
-            .unwrap_or_else(|| Value::Object(Map::new()));
-        let root = json!({
-            "components": components,
-            "allOf": [schema],
-        });
-        let validator = jsonschema::draft202012::options()
-            .should_validate_formats(true)
-            .build(&root)
-            .map_err(|err| anyhow!("building JSON schema validator: {err}"))?;
-        validator
-            .validate(value)
-            .map_err(|err| anyhow!("schema validation failed: {err}"))
+fn compile_operation(
+    components: &Value,
+    method: &str,
+    template: &str,
+    operation: &Value,
+) -> Result<CompiledOperation> {
+    let mut parameters = Vec::new();
+    if let Some(list) = operation.get("parameters").and_then(Value::as_array) {
+        for parameter in list {
+            let name = parameter
+                .get("name")
+                .and_then(Value::as_str)
+                .context("parameter missing name")?
+                .to_owned();
+            let location = match parameter
+                .get("in")
+                .and_then(Value::as_str)
+                .context("parameter missing in")?
+            {
+                "path" => ParamLocation::Path,
+                "query" => ParamLocation::Query,
+                "header" => ParamLocation::Header,
+                other => bail!("unsupported parameter location {other}"),
+            };
+            let required = parameter
+                .get("required")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let schema = parameter
+                .get("schema")
+                .context("parameter missing schema")?;
+            let validator = build_validator(components, schema)
+                .with_context(|| format!("compiling parameter {name} for {method} {template}"))?;
+            parameters.push(CompiledParam {
+                name,
+                location,
+                required,
+                validator,
+            });
+        }
     }
+
+    let request_body = if let Some(req_body) = operation.get("requestBody") {
+        let schema = req_body
+            .pointer("/content/application~1json/schema")
+            .context("requestBody missing application/json schema")?;
+        Some(
+            build_validator(components, schema)
+                .with_context(|| format!("compiling request body for {method} {template}"))?,
+        )
+    } else {
+        None
+    };
+
+    let responses_obj = operation
+        .get("responses")
+        .and_then(Value::as_object)
+        .with_context(|| format!("operation {method} {template} missing responses"))?;
+    let mut responses = BTreeMap::new();
+    for (status_str, response) in responses_obj {
+        let Ok(status) = status_str.parse::<u16>() else {
+            continue;
+        };
+        let validator =
+            if let Some(content) = response.get("content") {
+                let schema = content
+                .pointer("/application~1json/schema")
+                .with_context(|| {
+                    format!(
+                        "response {status} for {method} {template} missing application/json schema"
+                    )
+                })?;
+                Some(build_validator(components, schema).with_context(|| {
+                    format!("compiling {status} response for {method} {template}")
+                })?)
+            } else {
+                None
+            };
+        responses.insert(status, validator);
+    }
+
+    Ok(CompiledOperation {
+        parameters,
+        request_body,
+        responses,
+    })
+}
+
+fn build_validator(components: &Value, schema: &Value) -> Result<Validator> {
+    let root = json!({
+        "components": components,
+        "allOf": [schema],
+    });
+    jsonschema::draft202012::options()
+        .should_validate_formats(true)
+        .build(&root)
+        .map_err(|err| anyhow!("building JSON schema validator: {err}"))
 }
 
 fn parse_query(search: Option<&str>) -> Result<BTreeMap<String, Vec<String>>> {
