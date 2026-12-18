@@ -124,6 +124,10 @@ A copy that a package manager installed is updated by that package manager. `val
 
 **npm, Scoop, winget, and crates.io.** Not available. Use the `curl` or PowerShell installer.
 
+## Development
+
+[Exercise the installed CLI against a local Hub](docs/local-hub.md).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
