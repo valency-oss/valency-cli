@@ -28,7 +28,7 @@ Open a new terminal and run `valency --version`. To install a specific version, 
 
 ## Connect to Hub
 
-In Valency Hub, open **Settings > Access tokens**, choose **Create token**, and leave **Valency CLI → Submit papers** enabled. Copy the token. [Open Valency Hub](https://hub.valency.io)
+On the default Hub, open [Settings > Access tokens](https://hub.valency.io/settings#access-tokens). If you use a custom `VALENCY_HUB_URL`, open **Settings > Access tokens** on that Hub instead. Choose **Create token**, leave **Valency CLI → Submit papers** enabled, and copy the token.
 
 Save the token as `VALENCY_TOKEN`, then open a new terminal. Never commit the token to a repository.
 
@@ -43,6 +43,8 @@ export VALENCY_TOKEN="<token>"
 ```powershell
 [Environment]::SetEnvironmentVariable("VALENCY_TOKEN", "<token>", "User")
 ```
+
+To check access, run `valency init --questions --json` in an empty folder. It writes nothing. In a paper folder it may send LaTeX excerpts to Hub to draft the author list.
 
 ## Prepare your first draft
 
