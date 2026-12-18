@@ -21,6 +21,15 @@ pub fn check_validator(contract: &Contract) -> Result<()> {
         http::header::CONTENT_TYPE,
         HeaderValue::from_static("application/json"),
     );
+    let valid_check = serde_json::to_vec(&contract.example("CheckV1")?)?;
+    contract
+        .route("POST", "/api/cli/v1/check", &headers, &valid_check)
+        .context("contract.route rejected valid CheckV1 example")?;
+    let valid_whoami = contract.example("WhoAmIV1")?;
+    contract
+        .validate_reply("GET", "/api/cli/v1/whoami", 200, Some(&valid_whoami))
+        .context("contract.validate_reply rejected valid WhoAmIV1 example")?;
+
     if contract
         .route("POST", "/api/cli/v1/check", &headers, b"{}")
         .is_ok()
@@ -325,8 +334,10 @@ impl Runner {
 
         for (k, _) in std::env::vars_os() {
             if let Some(name) = k.to_str()
-                && name.len() >= 8
-                && name[..8].eq_ignore_ascii_case("VALENCY_")
+                && name
+                    .as_bytes()
+                    .get(..8)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"VALENCY_"))
             {
                 cmd.env_remove(&k);
             }
@@ -355,15 +366,15 @@ impl Runner {
             &format!("valency {args:?}"),
         )?;
         let code = output.status.code().unwrap_or(-1);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout_lossy = String::from_utf8_lossy(&output.stdout);
+        let stderr_lossy = String::from_utf8_lossy(&output.stderr);
         ensure!(
             code == expected_code,
-            "valency {args:?} exited {code} (expected {expected_code})\nstderr:\n{stderr}\nstdout:\n{stdout}"
+            "valency {args:?} exited {code} (expected {expected_code})\nstderr:\n{stderr_lossy}\nstdout:\n{stdout_lossy}"
         );
-        let parsed: Value = serde_json::from_str(&stdout).with_context(|| {
+        let parsed: Value = serde_json::from_slice(&output.stdout).with_context(|| {
             format!(
-                "parsing JSON stdout from valency {args:?}\nstdout:\n{stdout}\nstderr:\n{stderr}"
+                "parsing JSON stdout from valency {args:?}\nstdout:\n{stdout_lossy}\nstderr:\n{stderr_lossy}"
             )
         })?;
         ensure!(

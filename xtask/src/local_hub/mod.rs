@@ -41,7 +41,7 @@ pub struct ServerHandle {
     pub origin: String,
     state: Arc<Mutex<HubState>>,
     shutdown: Option<oneshot::Sender<()>>,
-    join: Option<tokio::task::JoinHandle<()>>,
+    join: Option<tokio::task::JoinHandle<Result<()>>>,
 }
 
 impl ServerHandle {
@@ -53,15 +53,15 @@ impl ServerHandle {
         self.state.lock().expect("hub state mutex").scenario.hold = false;
     }
 
-    async fn stop(mut self) -> (usize, usize) {
+    async fn stop(mut self) -> Result<(usize, usize)> {
         if let Some(tx) = self.shutdown.take() {
             let _ = tx.send(());
         }
         if let Some(join) = self.join.take() {
-            let _ = join.await;
+            join.await.context("joining local Hub server task")??;
         }
         let guard = self.state.lock().expect("hub state mutex");
-        (guard.calls, guard.violations)
+        Ok((guard.calls, guard.violations))
     }
 }
 
@@ -100,7 +100,7 @@ pub fn run(root: &Path, hold: bool, smoke_cli: Option<PathBuf>) -> Result<()> {
             Ok(())
         };
 
-        let (calls, violations) = server.stop().await;
+        let (calls, violations) = server.stop().await?;
         let _ = writeln!(io::stderr(), "{calls} requests, {violations} violations");
         outcome?;
         if violations > 0 {
@@ -132,20 +132,37 @@ async fn start_server(contract: Contract, hold: bool) -> Result<ServerHandle> {
     let join = tokio::spawn(async move {
         loop {
             tokio::select! {
-                _ = &mut shutdown_rx => break,
+                _ = &mut shutdown_rx => return Ok(()),
                 accepted = listener.accept() => {
-                    let Ok((stream, _)) = accepted else {
-                        break;
-                    };
-                    let conn_state = Arc::clone(&server_state);
-                    tokio::spawn(async move {
-                        let io = TokioIo::new(stream);
-                        let service = service_fn(move |req| {
-                            let req_state = Arc::clone(&conn_state);
-                            async move { Ok::<_, std::convert::Infallible>(handle_http(req, req_state).await) }
-                        });
-                        let _ = http1::Builder::new().serve_connection(io, service).await;
-                    });
+                    match accepted {
+                        Ok((stream, _)) => {
+                            let conn_state = Arc::clone(&server_state);
+                            tokio::spawn(async move {
+                                let io = TokioIo::new(stream);
+                                let service = service_fn(move |req| {
+                                    let req_state = Arc::clone(&conn_state);
+                                    async move {
+                                        Ok::<_, std::convert::Infallible>(
+                                            handle_http(req, req_state).await,
+                                        )
+                                    }
+                                });
+                                let _ = http1::Builder::new().serve_connection(io, service).await;
+                            });
+                        }
+                        Err(err) if matches!(
+                            err.kind(),
+                            io::ErrorKind::Interrupted
+                                | io::ErrorKind::WouldBlock
+                                | io::ErrorKind::ConnectionAborted
+                                | io::ErrorKind::ConnectionReset
+                        ) => {
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                        }
+                        Err(err) => {
+                            return Err(anyhow!(err)).context("accepting loopback connection");
+                        }
+                    }
                 }
             }
         }
