@@ -133,6 +133,15 @@ impl Hub {
         url
     }
 
+    pub async fn work_versions(&self, work: &WorkKey) -> Result<WorkVersions, HubError> {
+        let url = self.api_url(&["works", &work.to_string(), "versions"]);
+        let response = self.send_once(self.request_url(Method::GET, url)).await?;
+        let status = response.status().as_u16();
+        let body = response.bytes().await.map_err(|e| no_answer(&e))?;
+        let versions: wire::WorkVersionsV1 = decode_private_json(&body, status, "versions")?;
+        WorkVersions::try_from(versions).map_err(|detail| HubError::unexpected(status, detail))
+    }
+
     /// A 429 is refused before Hub acts on the request, so sending it again is safe for every
     /// method.
     async fn send(&self, mut request: RequestBuilder) -> Result<Response, HubError> {
@@ -189,17 +198,7 @@ impl Hub {
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
         let body = response.bytes().await.map_err(|e| no_answer(&e))?;
-        let parsed = serde_json::from_slice(&body).map_err(|e| {
-            HubError::unexpected(
-                status,
-                format!(
-                    "the reviews' JSON doesn't match this CLI ({:?} error at line {}, column {})",
-                    e.classify(),
-                    e.line(),
-                    e.column()
-                ),
-            )
-        })?;
+        let parsed = decode_private_json(&body, status, "reviews")?;
         Ok((parsed, status, etag))
     }
 
@@ -210,6 +209,24 @@ impl Hub {
         serde_json::from_slice(&body)
             .map_err(|e| HubError::unexpected(status, format!("{e}, in {}", snippet(&body))))
     }
+}
+
+fn decode_private_json<T: DeserializeOwned>(
+    body: &[u8],
+    status: u16,
+    subject: &str,
+) -> Result<T, HubError> {
+    serde_json::from_slice(body).map_err(|e| {
+        HubError::unexpected(
+            status,
+            format!(
+                "the {subject}' JSON doesn't match this CLI ({:?} error at line {}, column {})",
+                e.classify(),
+                e.line(),
+                e.column()
+            ),
+        )
+    })
 }
 
 /// The budget runs on the clock from the first 429, so slow answers spend it as well as waits.

@@ -6,6 +6,7 @@ pub mod reviews;
 pub mod skill;
 pub mod submit;
 pub mod upgrade;
+pub mod versions;
 
 pub(super) fn dir_arg(dir: Option<&std::path::Path>) -> String {
     dir.map(|path| format!(" {}", shell_arg(path.display().to_string())))

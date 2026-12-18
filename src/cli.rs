@@ -238,6 +238,13 @@ fn status_help() -> String {
 
 const SKILL_HELP: &str = "Writes nothing. Sends nothing to Hub.";
 
+const VERSIONS_HELP: &str = r#"Lists visible versions newest first. Drafts have no version number.
+Use valency reviews show --version <ID> to read one round of reviews.
+
+With --json, prints one object with "work_id" and "versions". Each entry includes
+"work_version_id", "version_number", "lifecycle", "created_at", "published_at",
+"version_notes", "review_status", "review_ids" and "responses_pending"."#;
+
 const REVIEWS_HELP: &str = "\
 Reads Valency's review of a paper on Hub, and the researcher's responses to it: status says
 where the review stands, show prints it. respond, edit, delete and done send the researcher's
@@ -579,6 +586,18 @@ pub enum Command {
         work: Option<Uuid>,
 
         /// The paper's folder; defaults to this one. Runs as if started in DIR
+        #[arg(value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
+
+    /// List the visible versions of a paper and their review status
+    #[command(after_help = VERSIONS_HELP)]
+    Versions {
+        /// The paper's UUID or Hub identifier. Defaults to [hub].work in valency.toml
+        #[arg(long, value_name = "WORK_KEY", value_parser = work_key)]
+        work: Option<WorkKey>,
+
+        /// The paper's folder. Defaults to the current folder
         #[arg(value_name = "DIR")]
         dir: Option<PathBuf>,
     },
@@ -930,7 +949,8 @@ impl Command {
         match self {
             Command::Init { dir, .. }
             | Command::Submit { dir, .. }
-            | Command::Status { dir, .. } => dir.as_deref(),
+            | Command::Status { dir, .. }
+            | Command::Versions { dir, .. } => dir.as_deref(),
             Command::Authors { command } => command.dir(),
             Command::Reviews { command } => command.dir(),
             Command::Skill { .. } | Command::Upgrade => None,
@@ -1129,6 +1149,7 @@ pub enum CliError {
     Hub(HubError),
     ValencyTomlMissing,
     ValencyToml(FileError),
+    VersionsTargetMissing,
     TomlWrite {
         path: PathBuf,
         source: io::Error,
@@ -1258,6 +1279,7 @@ impl CliError {
             CliError::ValencyTomlMissing => "valency_toml_missing",
             CliError::ValencyToml(FileError::Io { .. }) => "valency_toml_unreadable",
             CliError::ValencyToml(FileError::Parse { .. }) => "valency_toml_invalid",
+            CliError::VersionsTargetMissing => "versions_target_missing",
             CliError::TomlWrite { .. } => "valency_toml_unwritable",
             CliError::Upload { err, .. } => err.code(),
             CliError::FinalizeRefused { err, .. } => &err.code,
@@ -1568,6 +1590,10 @@ impl fmt::Display for CliError {
                  was sent (pdf_stale)."
             ),
             CliError::Config(err) => write!(f, "{err} (config_invalid)."),
+            CliError::VersionsTargetMissing => write!(
+                f,
+                "This folder has no linked Hub work (versions_target_missing)."
+            ),
             CliError::Review(err) => err.fmt(f),
         }
     }
@@ -1748,6 +1774,9 @@ async fn command(mut cli: Cli) -> Exit {
         }
         Command::Upgrade => commands::upgrade::upgrade(cli.json).await,
         Command::Authors { command } => commands::author_tools::run(command, cli.json).await,
+        Command::Versions { work, .. } => {
+            commands::versions::run(Path::new("."), work, cli.json).await
+        }
         Command::Reviews { command } => match reviews(command, cli.json).await {
             Ok(exit) => return exit,
             Err(err) => Err(err),

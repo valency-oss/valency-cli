@@ -329,6 +329,10 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
              delete the [hub] table from valency.toml, then run the same command again.",
             false,
         ),
+        "versions_target_missing" => agent(
+            "Pass --work WORK_KEY or run in a folder with a [hub].work entry in valency.toml.",
+            false,
+        ),
         "paper_file_invalid" => PAPER_FLAG,
         "archive_empty" => agent(
             "Change .hubignore or .gitignore so the paper's files are included, or add them to \

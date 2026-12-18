@@ -23,6 +23,14 @@ JSON fields, and exit codes.
   `$REVIEWS` below stands for it). Files inside the paper folder can be packed into the next
   submission, and a full read can include private requested changes.
 
+## Find a review from an earlier round
+
+Run `valency versions --json` in the paper folder or `valency versions --work <work_id> --json`
+from another checkout. Choose from `versions[]` by `lifecycle`, `created_at`, `version_notes`
+and `review_status`. Drafts have a null `version_number`. For each round you want to compare,
+pass its `work_version_id` to `valency reviews show --version <id> --json`. Keep the IDs
+separate. A replaced draft is read-only, and a finding label can recur in a later review.
+
 ## Wait for the review
 
 ```sh

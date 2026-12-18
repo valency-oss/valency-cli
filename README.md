@@ -96,6 +96,7 @@ If you asked for Valency's review, wait for it with `valency reviews status --wa
 | Walk through the submission questions and browser review | [Getting started](docs/getting-started.md) |
 | Look up a flag, exit code, or JSON field | [Command reference](docs/commands.md) |
 | Wait for, read, and respond to Valency's review | [`valency reviews`](docs/commands.md#valency-reviews) |
+| Find an earlier draft or published version and its review status | [`valency versions`](docs/commands.md#valency-versions) |
 | Edit the byline, choose the main file, or exclude files | [`valency.toml` and packing](docs/valency-toml.md) |
 | Resolve a token, upload, or installation error | [Troubleshooting](docs/troubleshooting.md) |
 | Build, test, or release the CLI | [Development](docs/development.md) |

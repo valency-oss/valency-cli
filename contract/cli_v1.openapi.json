@@ -4556,6 +4556,141 @@
         ],
         "title": "WorkV1",
         "type": "object"
+      },
+      "WorkVersionV1": {
+        "description": "One version's dates, version notes and review status.",
+        "examples": [
+          {
+            "created_at": "2026-12-12T08:00:00Z",
+            "review": {
+              "author_team": true,
+              "pre_request": {
+                "status": "none"
+              },
+              "request": {
+                "finished_at": "2026-12-12T09:03:40Z",
+                "id": "2f1e0d9c-8b7a-4654-9321-0fedcba98765",
+                "requested_at": "2026-12-12T09:01:00Z",
+                "review_id": "53097077-186c-4952-8902-18d94b741c3b",
+                "sent_at": "2026-12-12T09:01:20Z",
+                "status": "done"
+              },
+              "responses_pending": true,
+              "review_ids": [
+                "53097077-186c-4952-8902-18d94b741c3b"
+              ],
+              "review_url": "https://hub.valency.io/works/0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d/manage",
+              "target": {
+                "kind": "version",
+                "lifecycle": "draft",
+                "work_id": "0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d",
+                "work_version_id": "64cc46fe-4739-47ed-9918-38a08c649407"
+              },
+              "title": "Sparse Kernel Estimation"
+            },
+            "version_notes": "Clarified the variance assumption."
+          }
+        ],
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "review": {
+            "$ref": "#/components/schemas/ReviewSnapshotV1",
+            "description": "The review snapshot as returned by `view=status`, with `items` set to null."
+          },
+          "version_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Notes"
+          }
+        },
+        "required": [
+          "created_at",
+          "review"
+        ],
+        "title": "WorkVersionV1",
+        "type": "object"
+      },
+      "WorkVersionsV1": {
+        "description": "The versions of a work the caller can see, newest first by creation time.",
+        "examples": [
+          {
+            "versions": [
+              {
+                "created_at": "2026-12-12T08:00:00Z",
+                "review": {
+                  "author_team": true,
+                  "pre_request": {
+                    "status": "none"
+                  },
+                  "request": {
+                    "finished_at": "2026-12-12T09:03:40Z",
+                    "id": "2f1e0d9c-8b7a-4654-9321-0fedcba98765",
+                    "requested_at": "2026-12-12T09:01:00Z",
+                    "review_id": "53097077-186c-4952-8902-18d94b741c3b",
+                    "sent_at": "2026-12-12T09:01:20Z",
+                    "status": "done"
+                  },
+                  "responses_pending": true,
+                  "review_ids": [
+                    "53097077-186c-4952-8902-18d94b741c3b"
+                  ],
+                  "review_url": "https://hub.valency.io/works/0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d/manage",
+                  "target": {
+                    "kind": "version",
+                    "lifecycle": "draft",
+                    "work_id": "0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d",
+                    "work_version_id": "64cc46fe-4739-47ed-9918-38a08c649407"
+                  },
+                  "title": "Sparse Kernel Estimation"
+                },
+                "version_notes": "Clarified the variance assumption."
+              }
+            ],
+            "work_id": "0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d"
+          }
+        ],
+        "properties": {
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/WorkVersionV1"
+            },
+            "title": "Versions",
+            "type": "array"
+          },
+          "work_id": {
+            "format": "uuid",
+            "title": "Work Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "work_id",
+          "versions"
+        ],
+        "title": "WorkVersionsV1",
+        "type": "object"
       }
     }
   },
@@ -7851,6 +7986,109 @@
           }
         },
         "summary": "Get Work Reviews",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/works/{work_key}/versions": {
+      "get": {
+        "description": "List the visible versions of a work, newest first by creation time. A work UUID,\n`W_…` identifier or visible `W_…_vN` version identifies the work. The author team also\nsees replaced drafts. Each version carries review status. 404 for a key the caller\ncan't resolve.",
+        "operationId": "get_work_versions_api_cli_v1_works__work_key__versions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "work_key",
+            "required": true,
+            "schema": {
+              "title": "Work Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkVersionsV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Get Work Versions",
         "tags": [
           "cli"
         ]

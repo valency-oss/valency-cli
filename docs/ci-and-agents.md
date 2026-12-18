@@ -147,6 +147,17 @@ To resolve it:
 
 ---
 
+### Compare review rounds
+
+To find the exact versions to compare, list the paper's history from any checkout:
+
+```sh
+valency versions --work "$WORK_ID" --json |
+  jq -r '.versions[] | [.created_at, .lifecycle, .review_status, .work_version_id] | @tsv'
+```
+
+Read each selected round with `valency reviews show --version "$VERSION_ID" --json`. Keep the version UUID with the findings so a later upload cannot change which draft a reply targets.
+
 ## Use `valency` with AI agents
 
 `valency` ships with a built-in agent skill for coding agents such as Claude Code and Codex: `skills/valency/SKILL.md`, plus the files under `skills/valency/references/` that it points to, such as the guide to Valency's review.
