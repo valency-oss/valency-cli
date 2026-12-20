@@ -318,9 +318,26 @@ async fn a_rate_limited_list_returns_hubs_error_after_one_request() {
 
 #[tokio::test]
 async fn a_version_from_another_work_fails_without_printing_its_notes() {
-    let server = MockServer::start().await;
     let mut history = fixture();
     history["versions"][0]["review"]["target"]["work_id"] = json!(OLDER);
+    assert_invalid_history(history).await;
+}
+
+#[tokio::test]
+async fn an_upload_after_a_valid_version_rejects_the_whole_history() {
+    let mut history = fixture();
+    let mut upload = history["versions"][0].clone();
+    upload["review"]["target"] = json!({
+        "kind": "upload",
+        "lifecycle": "upload",
+        "submission_id": OLDER,
+    });
+    history["versions"].as_array_mut().unwrap().push(upload);
+    assert_invalid_history(history).await;
+}
+
+async fn assert_invalid_history(mut history: Value) {
+    let server = MockServer::start().await;
     history["versions"][0]["version_notes"] = json!("Private draft notes");
     serve(
         &server,
