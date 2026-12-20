@@ -339,3 +339,23 @@ async fn a_version_from_another_work_fails_without_printing_its_notes() {
     assert!(!body.to_string().contains("Private draft notes"));
     assert!(!String::from_utf8_lossy(&out.stderr).contains("Private draft notes"));
 }
+
+#[tokio::test]
+async fn a_consistent_history_for_the_wrong_work_uuid_is_rejected() {
+    let server = MockServer::start().await;
+    serve(
+        &server,
+        OLDER,
+        ResponseTemplate::new(200).set_body_json(fixture()),
+    )
+    .await;
+    let dir = TempDir::new().unwrap();
+    let out = valency(&server, &dir)
+        .args(["--work", OLDER, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["error"]["code"], "hub_response_invalid");
+    assert!(body.get("versions").is_none());
+}

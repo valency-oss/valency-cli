@@ -134,11 +134,20 @@ impl Hub {
     }
 
     pub async fn work_versions(&self, work: &WorkKey) -> Result<WorkVersions, HubError> {
-        let url = self.api_url(&["works", &work.to_string(), "versions"]);
+        let key = work.to_string();
+        let url = self.api_url(&["works", &key, "versions"]);
         let response = self.send_once(self.request_url(Method::GET, url)).await?;
         let status = response.status().as_u16();
         let body = response.bytes().await.map_err(|e| no_answer(&e))?;
         let versions: wire::WorkVersionsV1 = decode_private_json(&body, status, "versions")?;
+        if let Ok(id) = uuid::Uuid::parse_str(&key)
+            && id != versions.work_id
+        {
+            return Err(HubError::unexpected(
+                status,
+                "the version history belongs to a different work".to_owned(),
+            ));
+        }
         WorkVersions::try_from(versions).map_err(|detail| HubError::unexpected(status, detail))
     }
 
