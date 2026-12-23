@@ -3638,6 +3638,18 @@ mod request_tests {
             .await
             .unwrap_err();
         assert_eq!(err.code(), "review_limit_reached");
+        let rendered = err.to_string();
+        assert!(
+            rendered.contains("next_review_at: 2026-12-24T10:30:00Z"),
+            "{rendered}"
+        );
+        let mut extra = serde_json::Map::new();
+        if let CliError::Review(review_err) = &err {
+            review_err.extra(&mut extra);
+        } else {
+            panic!("expected CliError::Review, got {err:?}");
+        }
+        assert_eq!(extra["next_review_at"], "2026-12-24T10:30:00Z");
         let next = err.next().step;
         assert!(next.contains("valency reviews request"), "{next}");
         assert!(!next.contains("--review-choice"), "{next}");
@@ -3661,13 +3673,14 @@ mod request_tests {
             "{step}"
         );
 
+        let at: jiff::Timestamp = "2026-12-24T10:31:00Z".parse().unwrap();
         failed.valency_review = Some(ValencyReviewOffer {
             again: true,
             available: false,
             unavailable_reason: Some(
                 "Valency’s review of this paper has failed 5 times in the last 24 hours.".into(),
             ),
-            next_review_at: None,
+            next_review_at: Some(at),
         });
         let blocked = hint_for(&failed, ReviewState::of(&failed), false, None, true);
         let step = blocked.step.unwrap();
@@ -3675,6 +3688,18 @@ mod request_tests {
             step.contains("failed 5 times in the last 24 hours"),
             "{step}"
         );
+        assert!(step.contains("2026-12-24T10:31:00Z"), "{step}");
+        assert!(step.contains("continue without this review"), "{step}");
+
+        failed.valency_review = Some(ValencyReviewOffer {
+            again: true,
+            available: false,
+            unavailable_reason: None,
+            next_review_at: Some(at),
+        });
+        let time_only = hint_for(&failed, ReviewState::of(&failed), false, None, true);
+        let step = time_only.step.unwrap();
+        assert!(step.contains("2026-12-24T10:31:00Z"), "{step}");
         assert!(step.contains("continue without this review"), "{step}");
     }
 }

@@ -528,7 +528,12 @@ impl HubApi for Hub {
                 "requesting a review answers 201 or 200",
             ));
         }
-        convert::requested_review(w).map_err(|detail| receipt_invalid(status, &detail))
+        let requested =
+            convert::requested_review(w).map_err(|detail| receipt_invalid(status, &detail))?;
+        if requested.target.scope() != scope {
+            return Err(receipt_invalid(status, "the answer names another target"));
+        }
+        Ok(requested)
     }
 }
 
@@ -1838,6 +1843,52 @@ mod tests {
                 "finding_id stays the duplicate question's"
             );
             assert_eq!(changed.code(), "review_response_changed");
+        }
+
+        #[tokio::test]
+        async fn request_valency_review_rejects_mismatched_target_receipts() {
+            let server = MockServer::start().await;
+            let other_version = WorkVersionId(Uuid::from_u128(0xdead_beef));
+            let other_submission = SubmissionId(Uuid::from_u128(0xfeed_face));
+
+            let mut wrong_version = example("ValencyReviewRequestedV1");
+            wrong_version["target"]["work_version_id"] = other_version.to_string().into();
+            Mock::given(method("POST"))
+                .and(path(format!(
+                    "/api/cli/v1/work-versions/{VERSION}/valency-review"
+                )))
+                .respond_with(ResponseTemplate::new(201).set_body_json(wrong_version))
+                .mount(&server)
+                .await;
+
+            let mut wrong_submission = example("ValencyReviewRequestedV1");
+            wrong_submission["target"] = json!({
+                "kind": "upload",
+                "lifecycle": "upload",
+                "submission_id": other_submission.to_string(),
+                "work_id": null,
+                "work_version_id": null,
+                "version_number": null,
+            });
+            Mock::given(method("POST"))
+                .and(path(format!(
+                    "/api/cli/v1/submissions/{SUBMISSION}/valency-review"
+                )))
+                .respond_with(ResponseTemplate::new(200).set_body_json(wrong_submission))
+                .mount(&server)
+                .await;
+
+            let hub = hub(&server);
+            for scope in [
+                ReviewScope::Version(VERSION),
+                ReviewScope::Submission(SUBMISSION),
+            ] {
+                let err = hub.request_valency_review(scope).await.unwrap_err();
+                assert!(
+                    matches!(err, HubError::Unexpected { ref detail, .. } if detail.contains("another target")),
+                    "{scope:?}: {err:?}"
+                );
+            }
         }
     }
 

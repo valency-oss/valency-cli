@@ -268,10 +268,23 @@ fn hint_for(
                      or continue without one."
                 )
             }
-        } else if let Some(reason) = &offer.unavailable_reason {
-            format!("{} You can continue without this review.", reason.trim())
         } else {
-            default_step.unwrap_or("").to_owned()
+            match (&offer.unavailable_reason, offer.next_review_at) {
+                (Some(reason), Some(at)) => format!(
+                    "{} (next_review_at: {at}) You can continue without this review.",
+                    reason.trim()
+                ),
+                (Some(reason), None) => {
+                    format!("{} You can continue without this review.", reason.trim())
+                }
+                (None, Some(at)) => {
+                    format!(
+                        "You can request a review again from {at}. You can continue without this \
+                         review."
+                    )
+                }
+                (None, None) => default_step.unwrap_or("").to_owned(),
+            }
         };
         return Hint {
             step: (!step.is_empty()).then_some(step),
