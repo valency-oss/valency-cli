@@ -431,8 +431,8 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
         ),
         "review_retry_limit_reached" => researcher(
             "Valency's review of this target reached the 24-hour retry cap. Wait until \
-             next_review_at, or check availability later if no time is given, before running \
-             valency reviews request again, or continue without this review.",
+             next_review_at, or check availability later if no time is given, before running the \
+             same command again, or pass --review-choice neither to finalize without a review.",
             false,
         ),
         "review_responses_closed" => researcher(

@@ -45,7 +45,7 @@ valency reviews status --json --wait 20m
   new request is created, `existing` if an active or delivered review is already on the target,
   or `awaiting_parse` while parsing finishes. Hub enforces the weekly review quota
   (`review_limit_reached`) and a 24-hour failed-attempt cap (`review_retry_limit_reached`); both
-  carry `next_review_at`.
+  include `next_review_at` when known (otherwise check availability later with `valency reviews status`).
 - **Exit 75 (`status` `incomplete`):** Follow `next` and `who`. If `retry` is false,
   resolve the blocker first (for example, resume the upload). Otherwise wait as directed and
   rerun. Switch to `--version` once

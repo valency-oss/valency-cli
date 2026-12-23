@@ -533,6 +533,15 @@ impl HubApi for Hub {
         if requested.target.scope() != scope {
             return Err(receipt_invalid(status, "the answer names another target"));
         }
+        if matches!(
+            requested.lifecycle,
+            ReviewLifecycle::Published | ReviewLifecycle::Retracted | ReviewLifecycle::Replaced
+        ) {
+            return Err(receipt_invalid(
+                status,
+                "a review request receipt cannot name a closed version",
+            ));
+        }
         match (status, requested.outcome, &requested.request) {
             (201, ValencyReviewOutcome::Requested, Some(req))
             | (200, ValencyReviewOutcome::Existing, Some(req)) => {
@@ -1941,6 +1950,9 @@ mod tests {
             existing_cancelled["status"] = "existing".into();
             existing_cancelled["request"]["status"] = "cancelled".into();
 
+            let mut closed_version = example("ValencyReviewRequestedV1");
+            closed_version["target"]["lifecycle"] = "published".into();
+
             for (http_status, body, expected_fragment) in [
                 (200, missing_request, "must carry a request"),
                 (200, awaiting_with_request, "cannot carry a request"),
@@ -1948,6 +1960,7 @@ mod tests {
                 (200, requested_with_200, "HTTP status does not match"),
                 (200, existing_failed, "failed or cancelled"),
                 (200, existing_cancelled, "failed or cancelled"),
+                (201, closed_version, "closed version"),
             ] {
                 let server = MockServer::start().await;
                 Mock::given(method("POST"))
