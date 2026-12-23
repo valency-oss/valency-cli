@@ -74,6 +74,9 @@ pub enum Call {
         scope: ReviewScope,
         change: CompletionChange,
     },
+    RequestValencyReview {
+        scope: ReviewScope,
+    },
 }
 
 type Queue<T, E = HubError> = VecDeque<Result<T, E>>;
@@ -118,6 +121,7 @@ routes! {
     edit_response / edit_response_replies: ReviewResponse;
     delete_response / delete_response_replies: ();
     set_done / set_done_replies: Option<ResponsesDone>;
+    request_valency_review / request_valency_review_replies: RequestedReview;
 }
 
 #[derive(Default)]
@@ -350,6 +354,15 @@ impl HubApi for FakeHub {
             change: change.clone(),
         };
         self.slow(self.answer(call, |r| &mut r.set_done)).await
+    }
+
+    async fn request_valency_review(
+        &self,
+        scope: ReviewScope,
+    ) -> Result<RequestedReview, HubError> {
+        let call = Call::RequestValencyReview { scope };
+        self.slow(self.answer(call, |r| &mut r.request_valency_review))
+            .await
     }
 }
 

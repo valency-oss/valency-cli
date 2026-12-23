@@ -170,6 +170,22 @@ impl Scenario {
             let view = params.get("view").map(String::as_str).unwrap_or("full");
             return Ok((200, Some(self.reviews(view))));
         }
+        if method == "POST" && route.ends_with("/valency-review") {
+            require(
+                params.contains_key("work_version_id"),
+                "request on the finalized version",
+            )?;
+            let snapshot = self.reviews("status");
+            return Ok((
+                200,
+                Some(json!({
+                    "status": "existing",
+                    "target": snapshot["target"],
+                    "request": snapshot["request"],
+                    "review_url": snapshot["review_url"],
+                })),
+            ));
+        }
 
         require(!self.hold, "review still running")?;
         require(

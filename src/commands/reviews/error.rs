@@ -26,6 +26,10 @@ pub enum ReviewError {
         what: String,
         visible: Vec<String>,
     },
+    RequestLimitReached {
+        message: String,
+        next_review_at: Option<jiff::Timestamp>,
+    },
     Interrupted,
     Uncertain {
         cause: UncertainCause,
@@ -153,6 +157,12 @@ const SELECTION: Next = agent(
     "Use an id from valency reviews show --json (or the list in the message), then run the \
      command again.",
 );
+const REQUEST_LIMIT: Next = Next {
+    step: "Wait until next_review_at before running valency reviews request again, or continue \
+           without this review.",
+    retry: false,
+    who: Who::Researcher,
+};
 const INTERRUPTED: Next = Next {
     step: "Nothing more was sent. Run the same command again when you're ready.",
     retry: true,
@@ -213,6 +223,7 @@ impl ReviewError {
             ReviewError::InputRequired { .. } => "review_input_required",
             ReviewError::InputInvalid(_) => "review_input_invalid",
             ReviewError::SelectionInvalid { .. } => "review_selection_invalid",
+            ReviewError::RequestLimitReached { .. } => "review_limit_reached",
             ReviewError::Interrupted => "interrupted",
             ReviewError::Uncertain { .. } => "review_write_uncertain",
         }
@@ -226,6 +237,7 @@ impl ReviewError {
             ReviewError::InputRequired { .. } => INPUT,
             ReviewError::InputInvalid(_) => INVALID,
             ReviewError::SelectionInvalid { .. } => SELECTION,
+            ReviewError::RequestLimitReached { .. } => REQUEST_LIMIT,
             ReviewError::Interrupted => INTERRUPTED,
             ReviewError::Uncertain { write, .. } => match write {
                 Write::Post {
@@ -240,7 +252,9 @@ impl ReviewError {
 
     pub fn exit(&self) -> Exit {
         match self {
-            ReviewError::PointerGone { .. } => Exit::Error,
+            ReviewError::PointerGone { .. } | ReviewError::RequestLimitReached { .. } => {
+                Exit::Error
+            }
             ReviewError::Interrupted | ReviewError::Uncertain { .. } => Exit::Incomplete,
             ReviewError::TargetMissing
             | ReviewError::ExactTargetRequired
@@ -254,6 +268,12 @@ impl ReviewError {
         match self {
             ReviewError::SelectionInvalid { visible, .. } => {
                 error.insert("visible".into(), json!(visible));
+            }
+            ReviewError::RequestLimitReached {
+                next_review_at: Some(at),
+                ..
+            } => {
+                error.insert("next_review_at".into(), json!(at));
             }
             ReviewError::PointerGone { submission, work } => {
                 error.insert("submission_id".into(), json!(submission.to_string()));
@@ -333,6 +353,16 @@ impl fmt::Display for ReviewError {
                 if !visible.is_empty() {
                     let shown: Vec<String> = visible.iter().map(|v| line(v)).collect();
                     write!(f, "\n  These are: {}", shown.join(", "))?;
+                }
+                Ok(())
+            }
+            ReviewError::RequestLimitReached {
+                message,
+                next_review_at,
+            } => {
+                write!(f, "{message} (review_limit_reached)")?;
+                if let Some(at) = next_review_at {
+                    write!(f, "\n  next_review_at: {at}")?;
                 }
                 Ok(())
             }

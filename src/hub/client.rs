@@ -513,6 +513,23 @@ impl HubApi for Hub {
             _ => Ok(done),
         }
     }
+
+    async fn request_valency_review(
+        &self,
+        scope: ReviewScope,
+    ) -> Result<RequestedReview, HubError> {
+        let path = format!("{}/valency-review", scope.path());
+        let request = self.request(Method::POST, &path);
+        let (w, status, _): (wire::ValencyReviewRequestedV1, _, _) =
+            Self::read_review(self.send(request).await?).await?;
+        if !matches!(status, 200 | 201) {
+            return Err(receipt_invalid(
+                status,
+                "requesting a review answers 201 or 200",
+            ));
+        }
+        convert::requested_review(w).map_err(|detail| receipt_invalid(status, &detail))
+    }
 }
 
 fn receipt_invalid(status: u16, why: &str) -> HubError {

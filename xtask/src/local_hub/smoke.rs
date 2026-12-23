@@ -159,6 +159,16 @@ pub fn run_flow(server: &ServerHandle, binary: &Path) -> Result<()> {
         .pointer("/target/work_version_id")
         .and_then(Value::as_str)
         .context("ready status missing target.work_version_id")?;
+    let requested = runner.run(
+        &["reviews", "request", "--version", version_id],
+        0,
+        Some("tok_fixture"),
+        None,
+    )?;
+    ensure!(
+        requested.get("status").and_then(Value::as_str) == Some("existing"),
+        "expected existing status for delivered review, got {requested}"
+    );
     let show_args = ["reviews", "show", "--version", version_id];
     let shown = runner.run(&show_args, 0, Some("tok_fixture"), None)?;
     let review_id = shown

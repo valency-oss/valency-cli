@@ -102,6 +102,8 @@ pub trait HubApi {
         scope: ReviewScope,
         change: &CompletionChange,
     ) -> Result<Option<ResponsesDone>, HubError>;
+    async fn request_valency_review(&self, scope: ReviewScope)
+    -> Result<RequestedReview, HubError>;
 }
 
 /// What the submission holds once Hub saved a review choice. Hub can hold more than was asked,

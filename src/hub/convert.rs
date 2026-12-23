@@ -679,6 +679,38 @@ pub(super) fn review_snapshot(w: wire::ReviewSnapshotV1) -> Result<ReviewSnapsho
         contents,
         responses_done: w.responses_done.map(ResponsesDone::from),
         responses_pending: w.responses_pending,
+        valency_review: w.valency_review.map(ValencyReviewOffer::from),
+    })
+}
+
+impl From<wire::ValencyReviewOfferV1> for ValencyReviewOffer {
+    fn from(w: wire::ValencyReviewOfferV1) -> Self {
+        ValencyReviewOffer {
+            again: w.again,
+            available: w.available,
+            unavailable_reason: w.unavailable_reason,
+            next_review_at: w.next_review_at,
+        }
+    }
+}
+
+pub(super) fn requested_review(
+    w: wire::ValencyReviewRequestedV1,
+) -> Result<RequestedReview, String> {
+    use wire::ValencyReviewRequestOutcomeV1 as O;
+    let target = review_target(&w.target)?;
+    let outcome = match w.status {
+        O::Requested => ValencyReviewOutcome::Requested,
+        O::Existing => ValencyReviewOutcome::Existing,
+        O::AwaitingParse => ValencyReviewOutcome::AwaitingParse,
+        O::Unknown => ValencyReviewOutcome::Unknown,
+    };
+    Ok(RequestedReview {
+        outcome,
+        target,
+        lifecycle: review_lifecycle(w.target.lifecycle),
+        request: w.request.map(ReviewRequest::from),
+        review_url: w.review_url,
     })
 }
 

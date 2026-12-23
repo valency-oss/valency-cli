@@ -1137,6 +1137,7 @@ fn the_json_has_every_key_whatever_happened() {
         "review_ids",
         "responses_done",
         "responses_pending",
+        "valency_review",
         "items",
         "counts",
         "filters",
@@ -3411,4 +3412,269 @@ fn a_response_revision_stays_dim_after_the_cyan_id() {
         .find(|l| l.contains("revision q8v1"))
         .unwrap_or_else(|| panic!("{text:?}"));
     assert!(line.contains("\u{1b}[2m · revision q8v1"), "{line:?}");
+}
+
+mod request_tests {
+    use super::*;
+    use crate::hub::{
+        RequestedReview, ReviewLifecycle, ReviewScope, ValencyReviewOffer, ValencyReviewOutcome,
+    };
+
+    fn requested_reply(
+        outcome: ValencyReviewOutcome,
+        stage: Option<RequestStage>,
+    ) -> RequestedReview {
+        let mut req = ready().request.unwrap();
+        if let Some(stage) = stage {
+            req.stage = stage;
+            if stage != RequestStage::Done {
+                req.review = None;
+                req.finished_at = None;
+            }
+        }
+        RequestedReview {
+            outcome,
+            target: ReviewTarget::Version {
+                work: fake::EXAMPLE_WORK,
+                version: VERSION,
+                number: None,
+            },
+            lifecycle: ReviewLifecycle::Draft,
+            request: stage.map(|_| req),
+            review_url: Some(format!(
+                "https://hub.example/works/{}/manage",
+                fake::EXAMPLE_WORK
+            )),
+        }
+    }
+
+    #[tokio::test]
+    async fn exact_version_calls_post_directly_without_reading_status_first() {
+        let hub = FakeHub::default().request_valency_review_replies([Ok(requested_reply(
+            ValencyReviewOutcome::Requested,
+            Some(RequestStage::Requested),
+        ))]);
+        let opts = RequestOptions {
+            target: TargetFlags {
+                version: Some(VERSION.0),
+                ..TargetFlags::default()
+            },
+            wait: Wait {
+                wait: None,
+                jitter: Box::new(|| Duration::ZERO),
+            },
+            json: true,
+        };
+
+        let exit = request(&hub, &Script::default(), Path::new("."), opts, never())
+            .await
+            .unwrap();
+        assert_eq!(exit, Exit::Ok);
+        assert_eq!(
+            hub.calls(),
+            vec![Call::RequestValencyReview {
+                scope: ReviewScope::Version(VERSION),
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn no_flag_resolves_hub_table_and_follows_finalized_submission_to_version() {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(
+            dir.path().join("valency.toml"),
+            format!(
+                "[hub]\nsubmission = \"{}\"\nwork = \"{}\"\n",
+                fake::SUBMISSION,
+                fake::EXAMPLE_WORK
+            ),
+        )
+        .unwrap();
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(on_its_way(RequestStage::Failed))])
+            .request_valency_review_replies([Ok(requested_reply(
+                ValencyReviewOutcome::Requested,
+                Some(RequestStage::Requested),
+            ))]);
+        let opts = RequestOptions {
+            target: TargetFlags::default(),
+            wait: Wait {
+                wait: None,
+                jitter: Box::new(|| Duration::ZERO),
+            },
+            json: true,
+        };
+
+        let exit = request(&hub, &Script::default(), dir.path(), opts, never())
+            .await
+            .unwrap();
+        assert_eq!(exit, Exit::Ok);
+        assert_eq!(
+            hub.calls(),
+            vec![
+                Call::Reviews {
+                    selector: ReviewSelector::Submission(fake::SUBMISSION),
+                    view: ReviewReadView::Status,
+                    request: None,
+                },
+                Call::RequestValencyReview {
+                    scope: ReviewScope::Version(VERSION),
+                },
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn implicit_target_follows_review_target_moved_once() {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(
+            dir.path().join("valency.toml"),
+            format!("[hub]\nsubmission = \"{}\"\n", fake::SUBMISSION),
+        )
+        .unwrap();
+        let moved = fake::api_error_body(
+            409,
+            json!({
+                "error": {
+                    "code": "review_target_moved",
+                    "message": "Finalized.",
+                    "work_version_id": VERSION.to_string(),
+                }
+            }),
+        );
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(upload(preparing(PreparationStatus::None)))])
+            .request_valency_review_replies([
+                Err(moved),
+                Ok(requested_reply(
+                    ValencyReviewOutcome::Requested,
+                    Some(RequestStage::Requested),
+                )),
+            ]);
+        let opts = RequestOptions {
+            target: TargetFlags::default(),
+            wait: Wait {
+                wait: None,
+                jitter: Box::new(|| Duration::ZERO),
+            },
+            json: true,
+        };
+
+        let exit = request(&hub, &Script::default(), dir.path(), opts, never())
+            .await
+            .unwrap();
+        assert_eq!(exit, Exit::Ok);
+        assert_eq!(
+            hub.calls(),
+            vec![
+                Call::Reviews {
+                    selector: ReviewSelector::Submission(fake::SUBMISSION),
+                    view: ReviewReadView::Status,
+                    request: None,
+                },
+                Call::RequestValencyReview {
+                    scope: ReviewScope::Submission(fake::SUBMISSION),
+                },
+                Call::RequestValencyReview {
+                    scope: ReviewScope::Version(VERSION),
+                },
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn request_with_wait_polls_until_ready() {
+        let hub = FakeHub::default()
+            .request_valency_review_replies([Ok(requested_reply(
+                ValencyReviewOutcome::Requested,
+                Some(RequestStage::Requested),
+            ))])
+            .reviews_replies([Ok(ready())]);
+        let opts = RequestOptions {
+            target: TargetFlags {
+                version: Some(VERSION.0),
+                ..TargetFlags::default()
+            },
+            wait: Wait {
+                wait: Some(Duration::from_secs(30)),
+                jitter: Box::new(|| Duration::ZERO),
+            },
+            json: true,
+        };
+
+        let exit = request(&hub, &Script::default(), Path::new("."), opts, never())
+            .await
+            .unwrap();
+        assert_eq!(exit, Exit::Ok);
+        assert_eq!(hub.calls().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn weekly_limit_on_request_gives_reviews_next_step_and_keeps_timestamp() {
+        let limit = fake::api_error_body(
+            422,
+            json!({
+                "error": {
+                    "code": "review_limit_reached",
+                    "message": "This paper has had its 20 reviews for this week.",
+                    "next_review_at": "2026-12-24T10:30:00Z",
+                }
+            }),
+        );
+        let hub = FakeHub::default().request_valency_review_replies([Err(limit)]);
+        let opts = RequestOptions {
+            target: TargetFlags {
+                version: Some(VERSION.0),
+                ..TargetFlags::default()
+            },
+            wait: Wait {
+                wait: None,
+                jitter: Box::new(|| Duration::ZERO),
+            },
+            json: true,
+        };
+
+        let err = request(&hub, &Script::default(), Path::new("."), opts, never())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "review_limit_reached");
+        let next = err.next().step;
+        assert!(next.contains("valency reviews request"), "{next}");
+        assert!(!next.contains("--review-choice"), "{next}");
+    }
+
+    #[test]
+    fn failed_snapshot_uses_valency_review_offer_for_next_hint() {
+        let mut failed = on_its_way(RequestStage::Failed);
+        failed.valency_review = Some(ValencyReviewOffer {
+            again: true,
+            available: true,
+            unavailable_reason: None,
+            next_review_at: None,
+        });
+        let hint = hint_for(&failed, ReviewState::of(&failed), false, None, true);
+        let step = hint.step.unwrap();
+        assert!(
+            step.contains(&format!(
+                "valency reviews request --version {VERSION} --json"
+            )),
+            "{step}"
+        );
+
+        failed.valency_review = Some(ValencyReviewOffer {
+            again: true,
+            available: false,
+            unavailable_reason: Some(
+                "Valency’s review of this paper has failed 5 times in the last 24 hours.".into(),
+            ),
+            next_review_at: None,
+        });
+        let blocked = hint_for(&failed, ReviewState::of(&failed), false, None, true);
+        let step = blocked.step.unwrap();
+        assert!(
+            step.contains("failed 5 times in the last 24 hours"),
+            "{step}"
+        );
+        assert!(step.contains("continue without this review"), "{step}");
+    }
 }

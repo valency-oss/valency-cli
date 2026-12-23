@@ -1040,7 +1040,7 @@
                 "type": "null"
               }
             ],
-            "description": "`review_limit_reached`: when Hub can take the next review request, if known.",
+            "description": "`review_limit_reached` and `review_retry_limit_reached`: when Hub can take the next\nreview request, if known.",
             "title": "Next Review At"
           },
           "notice_status": {
@@ -3916,6 +3916,17 @@
               }
             ],
             "title": "Title"
+          },
+          "valency_review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValencyReviewOfferV1"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether Valency's review can be requested for this target right now; None when a\nreview is already waiting, on its way or delivered, on a closed version, or off the\nauthor team."
           }
         },
         "required": [
@@ -4313,6 +4324,126 @@
           "organizations"
         ],
         "title": "UserV1",
+        "type": "object"
+      },
+      "ValencyReviewOfferV1": {
+        "description": "Whether Valency's review can be requested for this target right now. Present on an\nopen upload or current draft with no review on its way or back; None once a review is\non its way or delivered, on a closed version, or off the author team.",
+        "examples": [
+          {
+            "again": true,
+            "available": true
+          }
+        ],
+        "properties": {
+          "again": {
+            "description": "True after a previous Valency review failed or was cancelled; false when none was\nrequested yet.",
+            "title": "Again",
+            "type": "boolean"
+          },
+          "available": {
+            "description": "Whether the caller can request it now.",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "next_review_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When a limit clears and the caller can request it again, if known.",
+            "title": "Next Review At"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the caller cannot request it now, when `available` is false.",
+            "title": "Unavailable Reason"
+          }
+        },
+        "required": [
+          "again",
+          "available"
+        ],
+        "title": "ValencyReviewOfferV1",
+        "type": "object"
+      },
+      "ValencyReviewRequestOutcomeV1": {
+        "description": "What requesting a Valency review did.",
+        "enum": [
+          "requested",
+          "existing",
+          "awaiting_parse"
+        ],
+        "title": "ValencyReviewRequestOutcomeV1",
+        "type": "string"
+      },
+      "ValencyReviewRequestedV1": {
+        "description": "Result of requesting a Valency review for a version or upload.",
+        "examples": [
+          {
+            "request": {
+              "id": "2f1e0d9c-8b7a-4654-9321-0fedcba98765",
+              "requested_at": "2026-12-12T09:01:00Z",
+              "status": "requested"
+            },
+            "review_url": "https://hub.valency.io/works/0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d/manage",
+            "status": "requested",
+            "target": {
+              "kind": "version",
+              "lifecycle": "draft",
+              "work_id": "0b6f3c2d-1e4f-4a5b-9c8d-7e6f5a4b3c2d",
+              "work_version_id": "64cc46fe-4739-47ed-9918-38a08c649407"
+            }
+          }
+        ],
+        "properties": {
+          "request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewRequestV1"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Valency review request now tracking this target; None while `status` is\n`awaiting_parse`."
+          },
+          "review_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where to read this target's reviews on Hub.",
+            "title": "Review Url"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ValencyReviewRequestOutcomeV1",
+            "description": "`requested` when Hub created a new review request (201), `existing` when an active\nor delivered Valency review is already on this target (200), or `awaiting_parse` when\nthe request is recorded and waits for parsing to finish before starting (200)."
+          },
+          "target": {
+            "$ref": "#/components/schemas/ReviewTargetV1"
+          }
+        },
+        "required": [
+          "status",
+          "target"
+        ],
+        "title": "ValencyReviewRequestedV1",
         "type": "object"
       },
       "WhoAmIV1": {
@@ -5567,7 +5698,7 @@
     },
     "/api/cli/v1/submissions/{submission_id}/review-choice": {
       "put": {
-        "description": "Saves the researcher's answers on Valency's review and a DOI, before\nfinalize, as the web asks after an upload. Finalize carries them to the\nversion. Asking again is a no-op unless the review asked for failed or was\ncancelled. The review starts once Hub has read the paper in full. 422\n`review_limit_reached` carries `next_review_at`. 404 for a discarded or\nfinalized submission, or anyone else's.",
+        "description": "Saves the researcher's answers on Valency's review and a DOI, before\nfinalize, as the web asks after an upload. Finalize carries them to the\nversion. Asking again is a no-op unless the review asked for failed or was\ncancelled. The review starts once Hub has read the paper in full. 422\n`review_limit_reached` and `review_retry_limit_reached` carry\n`next_review_at`. 404 for a discarded or finalized submission, or anyone\nelse's.",
         "operationId": "put_review_choice_api_cli_v1_submissions__submission_id__review_choice_put",
         "parameters": [
           {
@@ -5650,7 +5781,7 @@
                 }
               }
             },
-            "description": "`request_invalid`, `review_limit_reached`"
+            "description": "`request_invalid`, `review_limit_reached`, `review_retry_limit_reached`"
           },
           "426": {
             "content": {
@@ -6408,6 +6539,130 @@
           }
         },
         "summary": "Patch Upload Response",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/submissions/{submission_id}/valency-review": {
+      "post": {
+        "description": "Ensures a Valency review is requested for this target. Safe to repeat:\nreturns 201 `requested` when a new request is created, 200 `existing` when an active or\ndelivered Valency review is already on this target, or 200 `awaiting_parse` when the request\nis waiting for parsing to finish. After a failed or cancelled review, creates a new request\nunless the weekly review limit (`422 review_limit_reached`) or the 24-hour failed-attempt\ncap (`422 review_retry_limit_reached`) is reached; both carry `next_review_at`. Preserves any saved DOI preference on the upload. Only the uploader may request one:\nanyone else gets 404. 409 `review_target_moved` once the upload is finalized; 409\n`review_request_closed` if the upload failed.",
+        "operationId": "post_upload_valency_review_api_cli_v1_submissions__submission_id__valency_review_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValencyReviewRequestedV1"
+                }
+              }
+            },
+            "description": "A Valency review is already active or delivered (`existing`), or the request is recorded and waiting for parsing to finish (`awaiting_parse`)."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValencyReviewRequestedV1"
+                }
+              }
+            },
+            "description": "Review request created."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`review_request_closed`, `review_target_moved`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`, `review_limit_reached`, `review_retry_limit_reached`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Post Upload Valency Review",
         "tags": [
           "cli"
         ]
@@ -7234,6 +7489,130 @@
           }
         },
         "summary": "Patch Version Response",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/work-versions/{work_version_id}/valency-review": {
+      "post": {
+        "description": "Ensures a Valency review is requested for this target. Safe to repeat:\nreturns 201 `requested` when a new request is created, 200 `existing` when an active or\ndelivered Valency review is already on this target, or 200 `awaiting_parse` when the request\nis waiting for parsing to finish. After a failed or cancelled review, creates a new request\nunless the weekly review limit (`422 review_limit_reached`) or the 24-hour failed-attempt\ncap (`422 review_retry_limit_reached`) is reached; both carry `next_review_at`. Drafts only: a published, retracted, or replaced version answers 409\n`review_request_closed`. Only the submitting author may request one: a co-author gets 403\n`review_not_author`, and anyone else 404.",
+        "operationId": "post_version_valency_review_api_cli_v1_work_versions__work_version_id__valency_review_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "work_version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Work Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValencyReviewRequestedV1"
+                }
+              }
+            },
+            "description": "A Valency review is already active or delivered (`existing`), or the request is recorded and waiting for parsing to finish (`awaiting_parse`)."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValencyReviewRequestedV1"
+                }
+              }
+            },
+            "description": "Review request created."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`, `review_not_author`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`review_request_closed`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`, `review_limit_reached`, `review_retry_limit_reached`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Post Version Valency Review",
         "tags": [
           "cli"
         ]
