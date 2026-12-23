@@ -533,17 +533,27 @@ impl HubApi for Hub {
         if requested.target.scope() != scope {
             return Err(receipt_invalid(status, "the answer names another target"));
         }
-        match (status, requested.outcome, requested.request.is_some()) {
-            (201, ValencyReviewOutcome::Requested, true)
-            | (200, ValencyReviewOutcome::Existing, true)
-            | (200, ValencyReviewOutcome::AwaitingParse, false)
+        match (status, requested.outcome, &requested.request) {
+            (201, ValencyReviewOutcome::Requested, Some(req))
+            | (200, ValencyReviewOutcome::Existing, Some(req)) => {
+                if matches!(req.stage, RequestStage::Failed | RequestStage::Cancelled) {
+                    return Err(receipt_invalid(
+                        status,
+                        "a requested or existing review receipt cannot carry a failed or \
+                         cancelled request",
+                    ));
+                }
+                Ok(requested)
+            }
+            (200, ValencyReviewOutcome::AwaitingParse, None)
             | (200 | 201, ValencyReviewOutcome::Unknown, _) => Ok(requested),
-            (_, ValencyReviewOutcome::Requested, false)
-            | (_, ValencyReviewOutcome::Existing, false) => Err(receipt_invalid(
-                status,
-                "a requested or existing review receipt must carry a request",
-            )),
-            (_, ValencyReviewOutcome::AwaitingParse, true) => Err(receipt_invalid(
+            (_, ValencyReviewOutcome::Requested | ValencyReviewOutcome::Existing, None) => {
+                Err(receipt_invalid(
+                    status,
+                    "a requested or existing review receipt must carry a request",
+                ))
+            }
+            (_, ValencyReviewOutcome::AwaitingParse, Some(_)) => Err(receipt_invalid(
                 status,
                 "an awaiting_parse receipt cannot carry a request",
             )),
@@ -1923,11 +1933,21 @@ mod tests {
 
             let requested_with_200 = example("ValencyReviewRequestedV1");
 
+            let mut existing_failed = example("ValencyReviewRequestedV1");
+            existing_failed["status"] = "existing".into();
+            existing_failed["request"]["status"] = "failed".into();
+
+            let mut existing_cancelled = example("ValencyReviewRequestedV1");
+            existing_cancelled["status"] = "existing".into();
+            existing_cancelled["request"]["status"] = "cancelled".into();
+
             for (http_status, body, expected_fragment) in [
                 (200, missing_request, "must carry a request"),
                 (200, awaiting_with_request, "cannot carry a request"),
                 (201, existing_with_201, "HTTP status does not match"),
                 (200, requested_with_200, "HTTP status does not match"),
+                (200, existing_failed, "failed or cancelled"),
+                (200, existing_cancelled, "failed or cancelled"),
             ] {
                 let server = MockServer::start().await;
                 Mock::given(method("POST"))

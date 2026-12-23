@@ -239,7 +239,7 @@ With `--json`, both print one object with these keys, always:
 | `request` | `{"id", "status", "review_id", "failure_kind", "requested_at", "sent_at", "finished_at"}` or `null`. |
 | `review_ids` | Every review the caller can see, oldest first. |
 | `responses_done`, `responses_pending` | The done mark, `{"done_at", "done_by", "covers_latest"}` or `null`, and whether publishing waits for one. |
-| `valency_review` | `{"again", "available", "unavailable_reason", "next_review_at"}` when a Valency review can be requested (or retried) on this target, else `null`. |
+| `valency_review` | `{"again", "available", "unavailable_reason", "next_review_at"}` describing eligibility to request a Valency review on an open upload or live draft (check `available` before requesting; `unavailable_reason` and `next_review_at` explain when it is `false`), or `null` when a review is already waiting, on its way, or delivered, on a closed version, or off the author team. |
 | `items` | `null` for `status`. For `show`, each review with only the findings the filters keep, each whole, with `response_state` and `responses` (each response carries `id` and `revision`). |
 | `counts` | `{"reviews_total", "reviews_shown", "findings_total", "findings_shown", "needs_response", "needs_response_shown"}` for `show` (`needs_response` is across all visible reviews; `needs_response_shown` matches the filters). |
 | `filters` | The filters, normalized, for `show`. |

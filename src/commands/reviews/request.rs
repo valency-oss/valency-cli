@@ -46,7 +46,11 @@ pub async fn request(
     let requested = match hub.request_valency_review(scope).await {
         Ok(res) => res,
         Err(HubError::Api(api))
-            if !exact && api.code == "review_target_moved" && api.work_version_id.is_some() =>
+            if !exact
+                && matches!(scope, ReviewScope::Submission(_))
+                && api.status == 409
+                && api.code == "review_target_moved"
+                && api.work_version_id.is_some() =>
         {
             let moved = ReviewScope::Version(api.work_version_id.expect("checked above"));
             hub.request_valency_review(moved)

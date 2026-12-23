@@ -3606,7 +3606,118 @@ mod request_tests {
             .await
             .unwrap();
         assert_eq!(exit, Exit::Ok);
-        assert_eq!(hub.calls().len(), 2);
+        assert_eq!(
+            hub.calls(),
+            vec![
+                Call::RequestValencyReview {
+                    scope: ReviewScope::Version(VERSION),
+                },
+                Call::Reviews {
+                    selector: ReviewSelector::Version(VERSION),
+                    view: ReviewReadView::Status,
+                    request: Some(REQUEST),
+                },
+            ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn awaiting_parse_wait_polls_without_request_id_until_ready() {
+        let mut waiting = requested_reply(ValencyReviewOutcome::AwaitingParse, None);
+        waiting.target = ReviewTarget::Upload(fake::SUBMISSION);
+        waiting.lifecycle = ReviewLifecycle::Upload;
+        let hub = FakeHub::default()
+            .request_valency_review_replies([Ok(waiting)])
+            .reviews_replies([
+                Ok(upload(preparing(PreparationStatus::AwaitingParse))),
+                Ok(ready()),
+            ]);
+        let opts = RequestOptions {
+            target: TargetFlags {
+                submission: Some(fake::SUBMISSION.0),
+                ..TargetFlags::default()
+            },
+            wait: Wait {
+                wait: Some(Duration::from_secs(30)),
+                jitter: Box::new(|| Duration::ZERO),
+            },
+            json: true,
+        };
+
+        let exit = request(&hub, &Script::default(), Path::new("."), opts, never())
+            .await
+            .unwrap();
+        assert_eq!(exit, Exit::Ok);
+        assert_eq!(
+            hub.calls(),
+            vec![
+                Call::RequestValencyReview {
+                    scope: ReviewScope::Submission(fake::SUBMISSION),
+                },
+                Call::Reviews {
+                    selector: ReviewSelector::Submission(fake::SUBMISSION),
+                    view: ReviewReadView::Status,
+                    request: None,
+                },
+                Call::Reviews {
+                    selector: ReviewSelector::Submission(fake::SUBMISSION),
+                    view: ReviewReadView::Status,
+                    request: None,
+                },
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn implicit_version_scope_does_not_follow_review_target_moved() {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(
+            dir.path().join("valency.toml"),
+            format!("[hub]\nwork = \"{}\"\n", fake::EXAMPLE_WORK),
+        )
+        .unwrap();
+        let other = WorkVersionId(Uuid::from_u128(0x9999));
+        let moved = fake::api_error_body(
+            409,
+            json!({
+                "error": {
+                    "code": "review_target_moved",
+                    "message": "Moved.",
+                    "work_version_id": other.to_string(),
+                }
+            }),
+        );
+        let hub = FakeHub::default()
+            .reviews_replies([Ok(on_its_way(RequestStage::Failed))])
+            .request_valency_review_replies([Err(moved)]);
+        let opts = RequestOptions {
+            target: TargetFlags::default(),
+            wait: Wait {
+                wait: None,
+                jitter: Box::new(|| Duration::ZERO),
+            },
+            json: true,
+        };
+
+        let err = request(&hub, &Script::default(), dir.path(), opts, never())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "review_target_moved");
+        assert_eq!(
+            hub.calls(),
+            vec![
+                Call::Reviews {
+                    selector: ReviewSelector::Work(
+                        WorkKey::parse(&fake::EXAMPLE_WORK.to_string()).unwrap(),
+                    ),
+                    view: ReviewReadView::Status,
+                    request: None,
+                },
+                Call::RequestValencyReview {
+                    scope: ReviewScope::Version(VERSION),
+                },
+            ]
+        );
     }
 
     #[tokio::test]
