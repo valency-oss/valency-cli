@@ -3653,6 +3653,77 @@ mod request_tests {
         let next = err.next().step;
         assert!(next.contains("valency reviews request"), "{next}");
         assert!(!next.contains("--review-choice"), "{next}");
+
+        for code in ["review_limit_reached", "review_retry_limit_reached"] {
+            let no_time = fake::api_error_body(
+                422,
+                json!({
+                    "error": {
+                        "code": code,
+                        "message": "Limit reached.",
+                    }
+                }),
+            );
+            let hub = FakeHub::default().request_valency_review_replies([Err(no_time)]);
+            let opts = RequestOptions {
+                target: TargetFlags {
+                    version: Some(VERSION.0),
+                    ..TargetFlags::default()
+                },
+                wait: Wait {
+                    wait: None,
+                    jitter: Box::new(|| Duration::ZERO),
+                },
+                json: true,
+            };
+            let err = request(&hub, &Script::default(), Path::new("."), opts, never())
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), code);
+            let next = err.next().step;
+            assert!(!next.contains("next_review_at"), "{code}: {next}");
+            assert!(
+                next.contains("Check availability again later"),
+                "{code}: {next}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn explicit_submission_preserves_review_target_moved_without_second_post() {
+        let moved = fake::api_error_body(
+            409,
+            json!({
+                "error": {
+                    "code": "review_target_moved",
+                    "message": "Finalized.",
+                    "work_version_id": VERSION.to_string(),
+                }
+            }),
+        );
+        let hub = FakeHub::default().request_valency_review_replies([Err(moved)]);
+        let opts = RequestOptions {
+            target: TargetFlags {
+                submission: Some(fake::SUBMISSION.0),
+                ..TargetFlags::default()
+            },
+            wait: Wait {
+                wait: None,
+                jitter: Box::new(|| Duration::ZERO),
+            },
+            json: true,
+        };
+
+        let err = request(&hub, &Script::default(), Path::new("."), opts, never())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "review_target_moved");
+        assert_eq!(
+            hub.calls(),
+            vec![Call::RequestValencyReview {
+                scope: ReviewScope::Submission(fake::SUBMISSION),
+            }]
+        );
     }
 
     #[test]

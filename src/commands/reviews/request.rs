@@ -88,8 +88,14 @@ pub async fn request(
 
 fn map_request_error(err: HubError) -> CliError {
     match err {
-        HubError::Api(api) if api.code == "review_limit_reached" => {
+        HubError::Api(api)
+            if matches!(
+                api.code.as_str(),
+                "review_limit_reached" | "review_retry_limit_reached"
+            ) =>
+        {
             error::ReviewError::RequestLimitReached {
+                retry_cap: api.code == "review_retry_limit_reached",
                 message: api.message,
                 next_review_at: api.next_review_at,
             }

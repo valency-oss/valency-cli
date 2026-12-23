@@ -533,7 +533,25 @@ impl HubApi for Hub {
         if requested.target.scope() != scope {
             return Err(receipt_invalid(status, "the answer names another target"));
         }
-        Ok(requested)
+        match (status, requested.outcome, requested.request.is_some()) {
+            (201, ValencyReviewOutcome::Requested, true)
+            | (200, ValencyReviewOutcome::Existing, true)
+            | (200, ValencyReviewOutcome::AwaitingParse, false)
+            | (200 | 201, ValencyReviewOutcome::Unknown, _) => Ok(requested),
+            (_, ValencyReviewOutcome::Requested, false)
+            | (_, ValencyReviewOutcome::Existing, false) => Err(receipt_invalid(
+                status,
+                "a requested or existing review receipt must carry a request",
+            )),
+            (_, ValencyReviewOutcome::AwaitingParse, true) => Err(receipt_invalid(
+                status,
+                "an awaiting_parse receipt cannot carry a request",
+            )),
+            _ => Err(receipt_invalid(
+                status,
+                "HTTP status does not match the review request outcome",
+            )),
+        }
     }
 }
 
@@ -1887,6 +1905,45 @@ mod tests {
                 assert!(
                     matches!(err, HubError::Unexpected { ref detail, .. } if detail.contains("another target")),
                     "{scope:?}: {err:?}"
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn request_valency_review_rejects_inconsistent_status_outcome_and_request_presence() {
+            let mut missing_request = example("ValencyReviewRequestedV1");
+            missing_request["status"] = "existing".into();
+            missing_request["request"] = Value::Null;
+
+            let mut awaiting_with_request = example("ValencyReviewRequestedV1");
+            awaiting_with_request["status"] = "awaiting_parse".into();
+
+            let mut existing_with_201 = example("ValencyReviewRequestedV1");
+            existing_with_201["status"] = "existing".into();
+
+            let requested_with_200 = example("ValencyReviewRequestedV1");
+
+            for (http_status, body, expected_fragment) in [
+                (200, missing_request, "must carry a request"),
+                (200, awaiting_with_request, "cannot carry a request"),
+                (201, existing_with_201, "HTTP status does not match"),
+                (200, requested_with_200, "HTTP status does not match"),
+            ] {
+                let server = MockServer::start().await;
+                Mock::given(method("POST"))
+                    .and(path(format!(
+                        "/api/cli/v1/work-versions/{VERSION}/valency-review"
+                    )))
+                    .respond_with(ResponseTemplate::new(http_status).set_body_json(body))
+                    .mount(&server)
+                    .await;
+                let err = hub(&server)
+                    .request_valency_review(ReviewScope::Version(VERSION))
+                    .await
+                    .unwrap_err();
+                assert!(
+                    matches!(err, HubError::Unexpected { ref detail, .. } if detail.contains(expected_fragment)),
+                    "{http_status}: {err:?}"
                 );
             }
         }
