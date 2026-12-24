@@ -100,6 +100,8 @@ fn parsers() -> BTreeMap<String, Parse> {
         ValencyReviewRequestedV1,
         WhoAmIv1,
         WorkV1,
+        WorkVersionV1,
+        WorkVersionsV1,
     ]
     .into_iter()
     .map(|(name, parse)| (name.to_lowercase(), parse))

@@ -144,6 +144,26 @@ impl fmt::Display for WorkKey {
     }
 }
 
+impl From<Uuid> for WorkKey {
+    fn from(id: Uuid) -> Self {
+        WorkKey(id.to_string())
+    }
+}
+
+pub struct WorkVersions {
+    pub work: WorkId,
+    pub versions: Vec<WorkVersion>,
+}
+
+pub struct WorkVersion {
+    pub id: WorkVersionId,
+    pub number: Option<i64>,
+    pub created_at: jiff::Timestamp,
+    pub published_at: Option<jiff::Timestamp>,
+    pub version_notes: Option<String>,
+    pub review: ReviewSnapshot,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewScope {
     Version(WorkVersionId),

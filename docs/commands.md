@@ -10,7 +10,7 @@ All commands accept `--json` and `-h` (`--help`). The top-level `valency` comman
 | `-h`, `--help` | Print help text for the command. |
 | `-V`, `--version` | Print the `valency` version. Supported on the top-level `valency` command only. |
 
-Commands that operate on a paper folder (`init`, `authors`, `submit`, `status`, `reviews`) accept an optional `[DIR]` argument at the end. When `DIR` is provided, `valency` runs as if started in `DIR`. File flags such as `--answers FILE`, `authors import FILE`, `reviews respond --body-file FILE` and `reviews respond --batch FILE` still resolve relative to your current working directory.
+Commands that operate on a paper folder (`init`, `authors`, `submit`, `status`, `versions`, `reviews`) accept an optional `[DIR]` argument at the end. When `DIR` is provided, `valency` runs as if started in `DIR`. File flags such as `--answers FILE`, `authors import FILE`, `reviews respond --body-file FILE` and `reviews respond --batch FILE` still resolve relative to your current working directory.
 
 ---
 
@@ -173,6 +173,31 @@ valency status [OPTIONS] [DIR]
 - For `on_hub`, `review_url` links to the author's management page for the work. If Hub cannot supply its browser origin, the status is still returned and the link is `null`.
 
 ---
+
+## `valency versions`
+
+```text
+valency versions [DIR] [--work WORK_KEY] [--json]
+```
+
+List the versions of one paper that your account can see, newest first by creation time. Run it in the paper folder to use `[hub].work` from `valency.toml`, or give a work UUID or Hub identifier from any directory.
+
+```sh
+valency versions
+valency versions --work W_7h3pd2qa
+valency versions --work W_7h3pd2qa --json
+```
+
+A versioned key such as `W_7h3pd2qa_v2` also lists the whole visible history. Copy the version UUID from any row into `valency reviews show --version <UUID>` to read that round of feedback. Drafts have no version number. A replaced draft stays available to its author team for reading. An upload still being processed has no version yet.
+
+The JSON object has `work_id` and a `versions` array. Each entry includes:
+
+| Fields | Meaning |
+| --- | --- |
+| `work_version_id`, `version_number`, `lifecycle` | Exact UUID, number (null for drafts), and state, such as `draft`, `replaced`, `published` or `retracted`. |
+| `created_at`, `published_at`, `version_notes` | Creation time, publication time if published, and the author's notes if supplied. |
+| `review_status`, `review_ids` | Status as in `reviews status` and the visible review IDs. Use `reviews show` for the findings. |
+| `responses_pending` | Whether Hub still needs the author's acknowledgment. Null if you're outside the author team or there are no visible reviews. Individual findings can remain unanswered after acknowledgment. |
 
 ## `valency reviews`
 
@@ -355,7 +380,7 @@ To check access, run `valency init --questions --json` in an empty folder. It wr
 | --- | --- |
 | `0` | Success. Submission finalized, unchanged, dry run passed, status read, or the review ready. |
 | `1` | Failure. Check the error message or JSON `error.code`. |
-| `2` | Usage error. Covers invalid flags, `dir_invalid`, `paper_file_invalid`, `archive_empty`, `work_mismatch`, `duplicate_answer_invalid`, the `reviews` input errors (`review_target_missing`, `review_exact_target_required`, `review_input_required`, `review_input_invalid`, `review_selection_invalid`), and prompts that require a terminal (`not_a_terminal`, `valency_toml_exists`, `confirmation_needed`). |
+| `2` | Usage error. Covers invalid flags, `dir_invalid`, `paper_file_invalid`, `archive_empty`, `work_mismatch`, `duplicate_answer_invalid`, `versions_target_missing`, the `reviews` input errors (`review_target_missing`, `review_exact_target_required`, `review_input_required`, `review_input_invalid`, `review_selection_invalid`), and prompts that require a terminal (`not_a_terminal`, `valency_toml_exists`, `confirmation_needed`). |
 | `75` | Unfinished (`EX_TEMPFAIL`). Triggered by `--wait`, Ctrl-C, a Hub rate limit or outage, an unconfirmed review choice, a review write whose answer was lost, or an inline CLI update at a terminal. Follow `next` and `who`. Repeat unchanged only when `retry` is true. A lost reply may require reusing the returned response ID. |
 | `141` | Downstream pipe closed early (for example when piped to `head`). |
 

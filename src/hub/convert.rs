@@ -648,6 +648,43 @@ impl From<wire::IntegrityAnsweredV1> for Answered {
     }
 }
 
+impl TryFrom<wire::WorkVersionsV1> for WorkVersions {
+    type Error = String;
+
+    fn try_from(w: wire::WorkVersionsV1) -> Result<Self, String> {
+        let work = WorkId(w.work_id);
+        let versions = w
+            .versions
+            .into_iter()
+            .enumerate()
+            .map(|(index, version)| {
+                let review = review_snapshot(version.review)
+                    .map_err(|detail| format!("versions[{index}].review: {detail}"))?;
+                let ReviewTarget::Version {
+                    work: target_work,
+                    version: id,
+                    number,
+                } = review.target
+                else {
+                    return Err(format!("versions[{index}].review has an upload target"));
+                };
+                if target_work != work {
+                    return Err(format!("versions[{index}].review names a different work"));
+                }
+                Ok(WorkVersion {
+                    id,
+                    number,
+                    created_at: version.created_at,
+                    published_at: version.published_at,
+                    version_notes: version.version_notes,
+                    review,
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(WorkVersions { work, versions })
+    }
+}
+
 pub(super) fn review_snapshot(w: wire::ReviewSnapshotV1) -> Result<ReviewSnapshot, String> {
     let target = review_target(&w.target)?;
     let ids: Vec<ReviewId> = w.review_ids.iter().copied().map(ReviewId).collect();

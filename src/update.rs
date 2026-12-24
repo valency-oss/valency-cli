@@ -49,6 +49,7 @@ impl UpdateCheck {
                 }
                 | Command::Upgrade
                 | Command::Reviews { .. }
+                | Command::Versions { .. }
                 | Command::Init {
                     answers: Some(_),
                     ..

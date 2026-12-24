@@ -60,6 +60,7 @@ impl From<&CliError> for Exit {
             | CliError::ValencyTomlExists
             | CliError::WorkMismatch { .. }
             | CliError::DirInvalid { .. }
+            | CliError::VersionsTargetMissing
             | CliError::Paper(_)
             | CliError::ArchiveEmpty { .. }
             | CliError::PaperChoiceNeeded { .. }

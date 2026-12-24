@@ -3080,6 +3080,23 @@ pub struct WorkV1 {
     pub removed: bool,
     pub title: ::std::string::String,
 }
+///One version's dates, version notes and review status.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct WorkVersionV1 {
+    pub created_at: ::jiff::Timestamp,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub published_at: ::std::option::Option<::jiff::Timestamp>,
+    ///The review snapshot as returned by `view=status`, with `items` set to null.
+    pub review: ReviewSnapshotV1,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub version_notes: ::std::option::Option<::std::string::String>,
+}
+///The versions of a work the caller can see, newest first by creation time.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct WorkVersionsV1 {
+    pub versions: ::std::vec::Vec<WorkVersionV1>,
+    pub work_id: ::uuid::Uuid,
+}
 /// Generation of default values for serde.
 pub mod defaults {
     pub(super) fn machine_contributor_v1_attribution_level()

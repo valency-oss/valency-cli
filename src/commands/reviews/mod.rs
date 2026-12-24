@@ -17,6 +17,7 @@ pub use error::ReviewError;
 #[cfg(test)]
 pub use error::{UncertainCause, Write};
 pub use filter::{FilterFlags, KindFlag, Level, SeverityFlag, StateFlag};
+pub(super) use lifecycle::ReviewState;
 pub use lifecycle::{Wait, jitter};
 pub use request::{RequestOptions, request};
 pub use respond::{
@@ -32,7 +33,7 @@ use crate::output::{self, errln, outln};
 use crate::ui::Ui;
 use crate::valency_toml;
 use filter::FindingFilter;
-use lifecycle::{FailedWhy, Observation, ReadError, ReviewState};
+use lifecycle::{FailedWhy, Observation, ReadError};
 use render::Page;
 use report::Hint;
 
@@ -77,9 +78,7 @@ impl TargetFlags {
                 from_hub_table: Some((SubmissionId(submission), work.map(WorkId))),
             }),
             (None, Some(work)) => Ok(Target {
-                selector: ReviewSelector::Work(
-                    WorkKey::parse(&work.to_string()).expect("a UUID is a work key"),
-                ),
+                selector: ReviewSelector::Work(work.into()),
                 from_hub_table: None,
             }),
             (None, None) => Err(ReviewError::TargetMissing.into()),
