@@ -148,6 +148,17 @@ pub fn run_flow(server: &ServerHandle, binary: &Path) -> Result<()> {
         "expected wait_expired timeout, got {timeout}"
     );
 
+    let in_flight = runner.run(&["reviews", "request"], 0, Some("tok_fixture"), None)?;
+    ensure!(
+        in_flight.get("status").and_then(Value::as_str) == Some("existing")
+            && in_flight.get("retry").and_then(Value::as_bool) == Some(true)
+            && in_flight
+                .get("next")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n.contains("valency reviews status") && n.contains("--wait")),
+        "expected in-flight existing status recommending wait, got {in_flight}"
+    );
+
     server.release();
     let ready = runner.run(&wait, 0, Some("tok_fixture"), None)?;
     ensure!(
@@ -159,6 +170,20 @@ pub fn run_flow(server: &ServerHandle, binary: &Path) -> Result<()> {
         .pointer("/target/work_version_id")
         .and_then(Value::as_str)
         .context("ready status missing target.work_version_id")?;
+    let requested = runner.run(
+        &["reviews", "request", "--version", version_id],
+        0,
+        Some("tok_fixture"),
+        None,
+    )?;
+    ensure!(
+        requested.get("status").and_then(Value::as_str) == Some("existing")
+            && requested.get("retry").and_then(Value::as_bool) == Some(false)
+            && requested.get("next").and_then(Value::as_str).is_some_and(
+                |n| n.contains(&format!("valency reviews show --version {version_id}"))
+            ),
+        "expected delivered existing status recommending show, got {requested}"
+    );
     let show_args = ["reviews", "show", "--version", version_id];
     let shown = runner.run(&show_args, 0, Some("tok_fixture"), None)?;
     let review_id = shown

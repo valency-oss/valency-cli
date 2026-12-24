@@ -4,8 +4,8 @@ use console::Style;
 
 use super::filter::{self, FindingFilter, FindingView, ResponseState, View};
 use crate::hub::{
-    Evidence, Finding, ReplyStance, ResponseStance, Review, ReviewLifecycle, ReviewResponse,
-    ReviewSnapshot, ReviewTarget, Severity,
+    Evidence, Finding, ReplyStance, RequestedReview, ResponseStance, Review, ReviewLifecycle,
+    ReviewResponse, ReviewSnapshot, ReviewTarget, Severity,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -213,6 +213,42 @@ pub fn status(page: &Page, snapshot: &ReviewSnapshot, message: &str) -> Vec<Stri
             ids.iter()
                 .map(|id| format!("  {}", page.id(&id.to_string()))),
         );
+    }
+    out
+}
+
+pub fn requested(page: &Page, requested: &RequestedReview, message: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let heading = match requested.target {
+        ReviewTarget::Upload(_) => "Upload",
+        ReviewTarget::Version { .. } => "Version",
+    };
+    out.push(format!(
+        "{} · {}",
+        page.strong(heading),
+        requested.lifecycle.key()
+    ));
+    out.push(match requested.target {
+        ReviewTarget::Upload(submission) => format!("Submission {submission}"),
+        ReviewTarget::Version {
+            work,
+            version,
+            number,
+        } => match number {
+            Some(n) => format!("Version {version} (version {n} of work {work})"),
+            None => format!("Version {version} (work {work})"),
+        },
+    });
+    out.push(message.to_owned());
+    if let Some(req) = &requested.request {
+        out.push(format!(
+            "Request {} ({})",
+            page.id(&req.id.to_string()),
+            req.stage.key()
+        ));
+    }
+    if let Some(url) = &requested.review_url {
+        out.push(format!("On Hub: {}", line(url)));
     }
     out
 }

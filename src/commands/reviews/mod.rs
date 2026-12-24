@@ -3,6 +3,7 @@ mod filter;
 mod lifecycle;
 mod render;
 mod report;
+mod request;
 mod respond;
 #[cfg(test)]
 mod tests;
@@ -17,6 +18,7 @@ pub use error::ReviewError;
 pub use error::{UncertainCause, Write};
 pub use filter::{FilterFlags, KindFlag, Level, SeverityFlag, StateFlag};
 pub use lifecycle::{Wait, jitter};
+pub use request::{RequestOptions, request};
 pub use respond::{
     BodySource, ChangeOptions, DoneOptions, RespondOptions, delete, done, edit, respond,
 };
@@ -30,7 +32,7 @@ use crate::output::{self, errln, outln};
 use crate::ui::Ui;
 use crate::valency_toml;
 use filter::FindingFilter;
-use lifecycle::{Observation, ReadError, ReviewState};
+use lifecycle::{FailedWhy, Observation, ReadError, ReviewState};
 use render::Page;
 use report::Hint;
 
@@ -146,72 +148,158 @@ pub async fn read(
         (ReadError::Initial(err), None) => target.explain(err),
         (ReadError::Initial(err) | ReadError::Subsequent(err), _) => err,
     })?;
+    if options.show.is_none() {
+        return Ok(status_result(
+            &seen,
+            options.json,
+            options.wait.wait.is_some(),
+        ));
+    }
     if seen.stop.is_some() {
-        let (message, hint) = report::stopped(&seen, again(&seen));
-        let json = report::snapshot_json(&seen, None, &message, &hint);
-        let text = || match &seen.snapshot {
-            Some(s) => render::status(&Page::stdout(), s, &message),
-            None => vec![message.clone()],
-        };
-        print(options.json, text, &json, &message, &hint);
-        return Ok(Exit::Incomplete);
+        return Ok(render_stopped(&seen, options.json));
     }
     let snapshot = seen
         .snapshot
         .as_ref()
         .expect("a read that didn't stop has one");
     let state = ReviewState::of(snapshot);
-    let (step, retry, who) = state.next();
-    let step = if state == ReviewState::Ready && !full {
-        let scope = error::scope_flag(snapshot.target.scope());
-        let mut command = format!("Run valency reviews show {scope}");
-        if let Some(request) = seen.request {
-            command += &format!(" --request {request}");
-        }
-        if options.json {
-            command.push_str(" --json");
-        }
-        Some(command)
-    } else {
-        step.map(str::to_owned)
-    };
-    let hint = Hint { step, retry, who };
+    let hint = hint_for(snapshot, state, true, seen.request, options.json);
     let message = state.message();
     let exit = if options.wait.wait.is_some() && state != ReviewState::Ready {
         Exit::Error
     } else {
         Exit::Ok
     };
-    match &options.show {
-        None => {
-            let json = report::snapshot_json(&seen, None, message, &hint);
-            let text = || render::status(&Page::stdout(), snapshot, message);
-            print(options.json, text, &json, message, &hint);
-        }
-        Some((flags, show_full)) => {
-            let filter = FindingFilter::new(flags);
-            if let Some(reviews) = snapshot.reviews().filter(|r| !r.is_empty()) {
-                filter.check(reviews)?;
-            }
-            let view = filter.apply(snapshot);
-            let json = report::snapshot_json(&seen, Some((&view, &filter)), message, &hint);
-            let text = || {
-                render::show(
-                    &Page::stdout(),
-                    snapshot,
-                    &view,
-                    &filter,
-                    *show_full,
-                    message,
-                )
-            };
-            print(options.json, text, &json, message, &hint);
-        }
+    let (flags, show_full) = options.show.expect("checked above");
+    let filter = FindingFilter::new(&flags);
+    if let Some(reviews) = snapshot.reviews().filter(|r| !r.is_empty()) {
+        filter.check(reviews)?;
     }
+    let view = filter.apply(snapshot);
+    let json = report::snapshot_json(&seen, Some((&view, &filter)), message, &hint);
+    let text = || {
+        render::show(
+            &Page::stdout(),
+            snapshot,
+            &view,
+            &filter,
+            show_full,
+            message,
+        )
+    };
+    print(options.json, text, &json, message, &hint);
     Ok(exit)
 }
 
-fn print(
+pub(super) fn status_result(seen: &Observation, json: bool, waited: bool) -> Exit {
+    if seen.stop.is_some() {
+        return render_stopped(seen, json);
+    }
+    let snapshot = seen
+        .snapshot
+        .as_ref()
+        .expect("a read that didn't stop has one");
+    let state = ReviewState::of(snapshot);
+    let hint = hint_for(snapshot, state, false, seen.request, json);
+    let message = state.message();
+    let exit = if waited && state != ReviewState::Ready {
+        Exit::Error
+    } else {
+        Exit::Ok
+    };
+    let json_value = report::snapshot_json(seen, None, message, &hint);
+    let text = || render::status(&Page::stdout(), snapshot, message);
+    print(json, text, &json_value, message, &hint);
+    exit
+}
+
+fn render_stopped(seen: &Observation, json: bool) -> Exit {
+    let (message, hint) = report::stopped(seen, again(seen));
+    let json_value = report::snapshot_json(seen, None, &message, &hint);
+    let text = || match &seen.snapshot {
+        Some(s) => render::status(&Page::stdout(), s, &message),
+        None => vec![message.clone()],
+    };
+    print(json, text, &json_value, &message, &hint);
+    Exit::Incomplete
+}
+
+fn hint_for(
+    snapshot: &crate::hub::ReviewSnapshot,
+    state: ReviewState,
+    full: bool,
+    request: Option<ReviewRequestId>,
+    json: bool,
+) -> Hint {
+    let (default_step, retry, who) = state.next();
+    if state == ReviewState::Ready && !full {
+        let scope = error::scope_flag(snapshot.target.scope());
+        let mut command = format!("Run valency reviews show {scope}");
+        if let Some(request) = request {
+            command += &format!(" --request {request}");
+        }
+        if json {
+            command.push_str(" --json");
+        }
+        return Hint {
+            step: Some(command),
+            retry,
+            who,
+        };
+    }
+    if matches!(
+        state,
+        ReviewState::NotRequested
+            | ReviewState::Cancelled
+            | ReviewState::Failed(FailedWhy::Budget | FailedWhy::Other)
+    ) && let Some(offer) = &snapshot.valency_review
+    {
+        let step = if offer.available {
+            let scope = error::scope_flag(snapshot.target.scope());
+            let json_flag = if json { " --json" } else { "" };
+            if offer.again {
+                format!(
+                    "Run valency reviews request {scope}{json_flag} to try again, or continue \
+                     without this review."
+                )
+            } else {
+                format!(
+                    "Run valency reviews request {scope}{json_flag} to request a Valency review, \
+                     or continue without one."
+                )
+            }
+        } else {
+            match (&offer.unavailable_reason, offer.next_review_at) {
+                (Some(reason), Some(at)) => format!(
+                    "{} (next_review_at: {at}) You can continue without this review.",
+                    reason.trim()
+                ),
+                (Some(reason), None) => {
+                    format!("{} You can continue without this review.", reason.trim())
+                }
+                (None, Some(at)) => {
+                    format!(
+                        "You can request a review again from {at}. You can continue without this \
+                         review."
+                    )
+                }
+                (None, None) => default_step.unwrap_or("").to_owned(),
+            }
+        };
+        return Hint {
+            step: (!step.is_empty()).then_some(step),
+            retry: false,
+            who,
+        };
+    }
+    Hint {
+        step: default_step.map(str::to_owned),
+        retry,
+        who,
+    }
+}
+
+pub(super) fn print(
     json: bool,
     text: impl FnOnce() -> Vec<String>,
     value: &serde_json::Value,

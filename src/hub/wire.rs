@@ -773,7 +773,8 @@ pub struct ErrorBodyV1 {
     ///`cli_upgrade_required`: the oldest CLI Hub serves.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub min_version: ::std::option::Option<::std::string::String>,
-    ///`review_limit_reached`: when Hub can take the next review request, if known.
+    /**`review_limit_reached` and `review_retry_limit_reached`: when Hub can take the next
+    review request, if known.*/
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub next_review_at: ::std::option::Option<::jiff::Timestamp>,
     /**`finalize_refused` with reason `integrity_response_required`: the question
@@ -2686,6 +2687,11 @@ pub struct ReviewSnapshotV1 {
     pub target: ReviewTargetV1,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub title: ::std::option::Option<::std::string::String>,
+    /**Whether Valency's review can be requested for this target right now; None when a
+    review is already waiting, on its way or delivered, on a closed version, or off the
+    author team.*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub valency_review: ::std::option::Option<ValencyReviewOfferV1>,
 }
 ///A rewrite a requested change proposes.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -2957,6 +2963,98 @@ pub struct UserV1 {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub orcid: ::std::option::Option<::std::string::String>,
     pub organizations: ::std::vec::Vec<OrganizationV1>,
+}
+/**Whether Valency's review can be requested for this target right now. Present on an
+open upload or current draft with no review on its way or back; None once a review is
+on its way or delivered, on a closed version, or off the author team.*/
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ValencyReviewOfferV1 {
+    /**True after a previous Valency review failed or was cancelled; false when none was
+    requested yet.*/
+    pub again: bool,
+    ///Whether the caller can request it now.
+    pub available: bool,
+    ///When a limit clears and the caller can request it again, if known.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub next_review_at: ::std::option::Option<::jiff::Timestamp>,
+    ///Why the caller cannot request it now, when `available` is false.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub unavailable_reason: ::std::option::Option<::std::string::String>,
+}
+///What requesting a Valency review did.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ValencyReviewRequestOutcomeV1 {
+    #[serde(rename = "requested")]
+    Requested,
+    #[serde(rename = "existing")]
+    Existing,
+    #[serde(rename = "awaiting_parse")]
+    AwaitingParse,
+    /// A value Hub added after this CLI was built.
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+impl ::std::fmt::Display for ValencyReviewRequestOutcomeV1 {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Requested => f.write_str("requested"),
+            Self::Existing => f.write_str("existing"),
+            Self::AwaitingParse => f.write_str("awaiting_parse"),
+            Self::Unknown => f.write_str("unknown"),
+        }
+    }
+}
+impl ::std::str::FromStr for ValencyReviewRequestOutcomeV1 {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "requested" => Ok(Self::Requested),
+            "existing" => Ok(Self::Existing),
+            "awaiting_parse" => Ok(Self::AwaitingParse),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for ValencyReviewRequestOutcomeV1 {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ValencyReviewRequestOutcomeV1 {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///Result of requesting a Valency review for a version or upload.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ValencyReviewRequestedV1 {
+    /**The Valency review request now tracking this target; None while `status` is
+    `awaiting_parse`.*/
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub request: ::std::option::Option<ReviewRequestV1>,
+    ///Where to read this target's reviews on Hub.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub review_url: ::std::option::Option<::std::string::String>,
+    /**`requested` when Hub created a new review request (201), `existing` when an active
+    or delivered Valency review is already on this target (200), or `awaiting_parse` when
+    the request is recorded and waits for parsing to finish before starting (200).*/
+    pub status: ValencyReviewRequestOutcomeV1,
+    pub target: ReviewTargetV1,
 }
 ///`WhoAmIv1`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]

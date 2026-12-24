@@ -164,6 +164,7 @@ async fn status_prints_one_object_with_every_key() {
             "stop",
             "target",
             "title",
+            "valency_review",
             "who",
         ]
     );
@@ -1225,4 +1226,175 @@ async fn a_revision_may_start_with_a_dash_and_must_be_one_revision() {
         }
     }
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn reviews_request_handles_created_existing_awaiting_parse_and_refusals() {
+    let server = MockServer::start().await;
+    let route = format!("/api/cli/v1/work-versions/{VERSION}/valency-review");
+    let created_body = example("ValencyReviewRequestedV1");
+    let mut existing_body = example("ValencyReviewRequestedV1");
+    existing_body["status"] = "existing".into();
+    let mut waiting_body = example("ValencyReviewRequestedV1");
+    waiting_body["status"] = "awaiting_parse".into();
+    waiting_body["request"] = Value::Null;
+
+    Mock::given(method("POST"))
+        .and(path(&route))
+        .respond_with(ResponseTemplate::new(201).set_body_json(created_body))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(&route))
+        .respond_with(ResponseTemplate::new(200).set_body_json(existing_body))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(&route))
+        .respond_with(ResponseTemplate::new(200).set_body_json(waiting_body))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(&route))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({
+            "error": {
+                "code": "review_retry_limit_reached",
+                "message": "Valency's review of this paper has failed 5 times in the last 24 hours.",
+                "next_review_at": "2026-12-24T10:31:00Z",
+            }
+        })))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(&route))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+            "error": {
+                "code": "review_not_author",
+                "message": "Only the author who submitted this version can request a Valency review.",
+            }
+        })))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(&route))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+            "error": {
+                "code": "review_request_closed",
+                "message": "This target can no longer take a Valency review request.",
+            }
+        })))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+
+    let dir = TempDir::new().unwrap();
+    let args = ["reviews", "request", "--version", VERSION, "--json"];
+
+    let created = valency(&server, &dir, &args).output().unwrap();
+    assert_eq!(created.status.code(), Some(0), "{}", text(&created.stderr));
+    let created_json = one_object(&created);
+    assert_eq!(created_json["status"], "requested");
+    assert!(
+        created_json["next"]
+            .as_str()
+            .unwrap()
+            .contains("valency reviews status --version"),
+        "{created_json}"
+    );
+
+    let existing = valency(&server, &dir, &args).output().unwrap();
+    assert_eq!(
+        existing.status.code(),
+        Some(0),
+        "{}",
+        text(&existing.stderr)
+    );
+    assert_eq!(one_object(&existing)["status"], "existing");
+
+    let waiting = valency(&server, &dir, &args).output().unwrap();
+    assert_eq!(waiting.status.code(), Some(0), "{}", text(&waiting.stderr));
+    let waiting_json = one_object(&waiting);
+    assert_eq!(waiting_json["status"], "awaiting_parse");
+    assert!(waiting_json["request"].is_null());
+
+    let capped = valency(&server, &dir, &args).output().unwrap();
+    assert_eq!(capped.status.code(), Some(1));
+    let capped_json = one_object(&capped);
+    assert_eq!(capped_json["error"]["code"], "review_retry_limit_reached");
+    assert_eq!(
+        capped_json["error"]["next_review_at"],
+        "2026-12-24T10:31:00Z"
+    );
+
+    let forbidden = valency(&server, &dir, &args).output().unwrap();
+    assert_eq!(forbidden.status.code(), Some(1));
+    assert_eq!(one_object(&forbidden)["error"]["code"], "review_not_author");
+
+    let closed = valency(&server, &dir, &args).output().unwrap();
+    assert_eq!(closed.status.code(), Some(1));
+    assert_eq!(
+        one_object(&closed)["error"]["code"],
+        "review_request_closed"
+    );
+}
+
+#[tokio::test]
+async fn reviews_request_with_no_flag_resolves_hub_table_and_status_suggests_retry() {
+    let server = MockServer::start().await;
+    let mut failed = example("ReviewSnapshotV1");
+    failed["request"]["status"] = "failed".into();
+    failed["request"]["review_id"] = Value::Null;
+    failed["review_ids"] = json!([]);
+    failed["items"] = Value::Null;
+    failed["responses_pending"] = false.into();
+    failed["valency_review"] = example("ValencyReviewOfferV1");
+
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/api/cli/v1/submissions/{SUBMISSION}/reviews"
+        )))
+        .and(query_param("view", "status"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(failed))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "/api/cli/v1/work-versions/{VERSION}/valency-review"
+        )))
+        .respond_with(ResponseTemplate::new(201).set_body_json(example("ValencyReviewRequestedV1")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let dir = TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("valency.toml"),
+        format!("[hub]\nsubmission = \"{SUBMISSION}\"\n"),
+    )
+    .unwrap();
+
+    let status_out = valency(&server, &dir, &["reviews", "status", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(status_out.status.code(), Some(0));
+    let status_json = one_object(&status_out);
+    assert_eq!(status_json["status"], "failed");
+    assert_eq!(status_json["valency_review"]["available"], true);
+    assert!(
+        status_json["next"].as_str().unwrap().contains(&format!(
+            "valency reviews request --version {VERSION} --json"
+        )),
+        "{status_json}"
+    );
+
+    let req_out = valency(&server, &dir, &["reviews", "request", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(req_out.status.code(), Some(0), "{}", text(&req_out.stderr));
+    assert_eq!(one_object(&req_out)["status"], "requested");
 }

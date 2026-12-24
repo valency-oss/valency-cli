@@ -3,8 +3,9 @@ use serde_json::{Map, Value, json};
 use super::filter::{FindingFilter, View};
 use super::lifecycle::{Observation, ReviewState, StopReason};
 use crate::hub::{
-    Evidence, Finding, Opinion, Referee, ResponsesDone, Review, ReviewPreparation, ReviewRequest,
-    ReviewResponse, ReviewSnapshot, ReviewTarget,
+    Evidence, Finding, Opinion, Referee, RequestedReview, ResponsesDone, Review, ReviewLifecycle,
+    ReviewPreparation, ReviewRequest, ReviewResponse, ReviewSnapshot, ReviewTarget,
+    ValencyReviewOffer,
 };
 use crate::next::Who;
 
@@ -30,8 +31,12 @@ impl Hint {
 }
 
 pub fn target(snapshot: &ReviewSnapshot) -> Value {
-    let lifecycle = snapshot.lifecycle.key();
-    match snapshot.target {
+    target_of(snapshot.target, snapshot.lifecycle)
+}
+
+pub fn target_of(target: ReviewTarget, lifecycle: ReviewLifecycle) -> Value {
+    let lifecycle = lifecycle.key();
+    match target {
         ReviewTarget::Upload(submission) => json!({
             "kind": "upload", "lifecycle": lifecycle,
             "submission_id": submission.to_string(), "work_id": null,
@@ -47,6 +52,34 @@ pub fn target(snapshot: &ReviewSnapshot) -> Value {
             "version_number": number,
         }),
     }
+}
+
+pub fn valency_review(offer: Option<&ValencyReviewOffer>) -> Value {
+    offer.map_or(Value::Null, |offer| {
+        json!({
+            "again": offer.again,
+            "available": offer.available,
+            "unavailable_reason": offer.unavailable_reason,
+            "next_review_at": offer.next_review_at,
+        })
+    })
+}
+
+pub fn requested_json(requested: &RequestedReview, message: &str, hint: &Hint) -> Value {
+    let mut out = Map::new();
+    out.insert("status".into(), json!(requested.outcome.key()));
+    out.insert("message".into(), json!(message));
+    out.insert(
+        "target".into(),
+        target_of(requested.target, requested.lifecycle),
+    );
+    out.insert(
+        "request".into(),
+        requested.request.as_ref().map_or(Value::Null, request),
+    );
+    out.insert("review_url".into(), json!(requested.review_url));
+    hint.add_to(&mut out);
+    Value::Object(out)
 }
 
 pub fn pre_request(pre: &ReviewPreparation) -> Value {
@@ -215,6 +248,10 @@ pub fn snapshot_json(
     out.insert(
         "responses_pending".into(),
         json!(snapshot.is_some_and(|s| s.responses_pending)),
+    );
+    out.insert(
+        "valency_review".into(),
+        valency_review(snapshot.and_then(|s| s.valency_review.as_ref())),
     );
     let (items, counts, filters) = match shown {
         Some((view, filter)) => (items(view), view.counts.json(), filter.json()),

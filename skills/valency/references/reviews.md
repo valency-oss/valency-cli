@@ -35,6 +35,17 @@ valency reviews status --json --wait 20m
   is still parsing. Check status from the linked folder before requesting another review.
 - **Exit 1:** Settled without a review (`not_requested`, `failed`, `cancelled`, `unavailable`,
   `unknown`) or Hub refused the read. Report `message`, `next`, and `review_url`.
+- **Requesting or retrying:** If `valency_review` says `available` is `true` (for example after a
+  failed or cancelled review, or when none was requested yet), follow `next`, or run:
+  ```sh
+  valency reviews request --json --version <id> --wait 20m
+  ```
+  Use `--version` with `target.work_version_id` for versions, or `--submission` with
+  `target.submission_id` for open uploads. It is safe to repeat: Hub returns `requested` when a
+  new request is created, `existing` if an active or delivered review is already on the target,
+  or `awaiting_parse` while parsing finishes. Hub enforces the weekly review quota
+  (`review_limit_reached`) and a 24-hour failed-attempt cap (`review_retry_limit_reached`); both
+  include `next_review_at` when known (otherwise check availability later with `valency reviews status`).
 - **Exit 75 (`status` `incomplete`):** Follow `next` and `who`. If `retry` is false,
   resolve the blocker first (for example, resume the upload). Otherwise wait as directed and
   rerun. Switch to `--version` once

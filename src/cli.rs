@@ -274,11 +274,31 @@ fn reviews_status_help() -> String {
          awaiting_request, requested, sent, running, delivering, ready, failed, cancelled, \
          unavailable, unknown, or incomplete when it stopped short), message, target, title, \
          review_url, author_team, pre_request, request, review_ids, responses_done, \
-         responses_pending, items (null here), counts, filters, stop, next, retry and who. \
+         responses_pending, valency_review, items (null here), counts, filters, stop, next, \
+         retry and who. \
          When ready, next gives the exact show command. responses_pending means acknowledgment is outstanding.\n\
          stop is {{\"reason\", \"last_status\", \"retry_after_seconds\"}} when status is \
          incomplete; reason is wait_expired, interrupted, rate_limited or hub_unavailable.\n\n\
          Exit 2: no target to read (review_target_missing), or DIR isn't a folder (dir_invalid).\n\
+         {REVIEWS_EXIT_75}"
+    )
+}
+
+fn reviews_request_help() -> String {
+    format!(
+        "Ensures a Valency review is requested for the target: creates a new request when none \
+         has been made or after a failed or cancelled review, and returns the existing active or \
+         delivered review (or waiting-for-parse status) without duplicating it.\n\n\
+         Without a target flag, resolves valency.toml's [hub] table; --work resolves the latest \
+         draft; --version or --submission targets that exact draft or open upload directly. \
+         On an open upload, any saved DOI choice is preserved.\n\n\
+         With --wait DURATION, keeps checking after requesting until the review is ready, using \
+         the same status output and exit codes as valency reviews status --wait.\n\n\
+         Without --wait and with --json, prints one object: status (requested, existing, \
+         awaiting_parse or unknown), message, target, request, review_url, next, retry and who.\n\n\
+         Exit 1: Hub refused the request (for example review_not_author, review_request_closed, \
+         review_limit_reached, review_retry_limit_reached, or review_target_moved).\n\
+         Exit 2: no target to resolve (review_target_missing), or DIR isn't a folder (dir_invalid).\n\
          {REVIEWS_EXIT_75}"
     )
 }
@@ -697,6 +717,22 @@ pub enum ReviewsCommand {
         dir: Option<PathBuf>,
     },
 
+    /// Request a Valency review for the target, or retry after a failed or cancelled review
+    #[command(after_help = reviews_request_help())]
+    Request {
+        #[command(flatten)]
+        target: TargetArgs,
+
+        /// Keep checking until the review is ready, for up to this long, such as 20m; exit 75 if it
+        /// isn't ready by then
+        #[arg(long, value_name = "DURATION", value_parser = crate::duration::parse)]
+        wait: Option<Duration>,
+
+        /// The paper's folder; defaults to this one. Runs as if started in DIR
+        #[arg(value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
+
     /// Print the target's reviews and findings, filtered
     #[command(after_help = reviews_show_help())]
     Show {
@@ -855,6 +891,7 @@ impl ReviewsCommand {
     fn dir(&self) -> Option<&Path> {
         match self {
             Self::Status { dir, .. }
+            | Self::Request { dir, .. }
             | Self::Show { dir, .. }
             | Self::Respond { dir, .. }
             | Self::Edit { dir, .. }
@@ -1769,6 +1806,18 @@ async fn reviews(command: ReviewsCommand, json: bool) -> Result<Exit, CliError> 
                 json,
             };
             commands::reviews::read(&hub, &ui, root, options, ctrl_c()).await
+        }
+        ReviewsCommand::Request {
+            target,
+            wait: duration,
+            ..
+        } => {
+            let options = commands::reviews::RequestOptions {
+                target: target.into(),
+                wait: wait(duration),
+                json,
+            };
+            commands::reviews::request(&hub, &ui, root, options, ctrl_c()).await
         }
         ReviewsCommand::Show {
             target,

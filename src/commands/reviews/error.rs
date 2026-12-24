@@ -26,6 +26,11 @@ pub enum ReviewError {
         what: String,
         visible: Vec<String>,
     },
+    RequestLimitReached {
+        retry_cap: bool,
+        message: String,
+        next_review_at: Option<jiff::Timestamp>,
+    },
     Interrupted,
     Uncertain {
         cause: UncertainCause,
@@ -153,6 +158,32 @@ const SELECTION: Next = agent(
     "Use an id from valency reviews show --json (or the list in the message), then run the \
      command again.",
 );
+const REQUEST_LIMIT: Next = Next {
+    step: "Wait until next_review_at before running valency reviews request again, or continue \
+           without this review.",
+    retry: false,
+    who: Who::Researcher,
+};
+const REQUEST_LIMIT_NO_TIME: Next = Next {
+    step: "Check availability again later with valency reviews status before running valency \
+           reviews request again, or continue without this review.",
+    retry: false,
+    who: Who::Researcher,
+};
+const REQUEST_RETRY_LIMIT: Next = Next {
+    step: "Valency's review of this target reached the 24-hour retry cap. Wait until \
+           next_review_at before running valency reviews request again, or continue without \
+           this review.",
+    retry: false,
+    who: Who::Researcher,
+};
+const REQUEST_RETRY_LIMIT_NO_TIME: Next = Next {
+    step: "Valency's review of this target reached the 24-hour retry cap. Check availability \
+           again later with valency reviews status before running valency reviews request again, \
+           or continue without this review.",
+    retry: false,
+    who: Who::Researcher,
+};
 const INTERRUPTED: Next = Next {
     step: "Nothing more was sent. Run the same command again when you're ready.",
     retry: true,
@@ -213,6 +244,12 @@ impl ReviewError {
             ReviewError::InputRequired { .. } => "review_input_required",
             ReviewError::InputInvalid(_) => "review_input_invalid",
             ReviewError::SelectionInvalid { .. } => "review_selection_invalid",
+            ReviewError::RequestLimitReached {
+                retry_cap: true, ..
+            } => "review_retry_limit_reached",
+            ReviewError::RequestLimitReached {
+                retry_cap: false, ..
+            } => "review_limit_reached",
             ReviewError::Interrupted => "interrupted",
             ReviewError::Uncertain { .. } => "review_write_uncertain",
         }
@@ -226,6 +263,26 @@ impl ReviewError {
             ReviewError::InputRequired { .. } => INPUT,
             ReviewError::InputInvalid(_) => INVALID,
             ReviewError::SelectionInvalid { .. } => SELECTION,
+            ReviewError::RequestLimitReached {
+                retry_cap: false,
+                next_review_at: Some(_),
+                ..
+            } => REQUEST_LIMIT,
+            ReviewError::RequestLimitReached {
+                retry_cap: false,
+                next_review_at: None,
+                ..
+            } => REQUEST_LIMIT_NO_TIME,
+            ReviewError::RequestLimitReached {
+                retry_cap: true,
+                next_review_at: Some(_),
+                ..
+            } => REQUEST_RETRY_LIMIT,
+            ReviewError::RequestLimitReached {
+                retry_cap: true,
+                next_review_at: None,
+                ..
+            } => REQUEST_RETRY_LIMIT_NO_TIME,
             ReviewError::Interrupted => INTERRUPTED,
             ReviewError::Uncertain { write, .. } => match write {
                 Write::Post {
@@ -240,7 +297,9 @@ impl ReviewError {
 
     pub fn exit(&self) -> Exit {
         match self {
-            ReviewError::PointerGone { .. } => Exit::Error,
+            ReviewError::PointerGone { .. } | ReviewError::RequestLimitReached { .. } => {
+                Exit::Error
+            }
             ReviewError::Interrupted | ReviewError::Uncertain { .. } => Exit::Incomplete,
             ReviewError::TargetMissing
             | ReviewError::ExactTargetRequired
@@ -254,6 +313,12 @@ impl ReviewError {
         match self {
             ReviewError::SelectionInvalid { visible, .. } => {
                 error.insert("visible".into(), json!(visible));
+            }
+            ReviewError::RequestLimitReached {
+                next_review_at: Some(at),
+                ..
+            } => {
+                error.insert("next_review_at".into(), json!(at));
             }
             ReviewError::PointerGone { submission, work } => {
                 error.insert("submission_id".into(), json!(submission.to_string()));
@@ -333,6 +398,22 @@ impl fmt::Display for ReviewError {
                 if !visible.is_empty() {
                     let shown: Vec<String> = visible.iter().map(|v| line(v)).collect();
                     write!(f, "\n  These are: {}", shown.join(", "))?;
+                }
+                Ok(())
+            }
+            ReviewError::RequestLimitReached {
+                retry_cap,
+                message,
+                next_review_at,
+            } => {
+                let code = if *retry_cap {
+                    "review_retry_limit_reached"
+                } else {
+                    "review_limit_reached"
+                };
+                write!(f, "{message} ({code})")?;
+                if let Some(at) = next_review_at {
+                    write!(f, "\n  next_review_at: {at}")?;
                 }
                 Ok(())
             }

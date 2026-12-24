@@ -513,6 +513,65 @@ impl HubApi for Hub {
             _ => Ok(done),
         }
     }
+
+    async fn request_valency_review(
+        &self,
+        scope: ReviewScope,
+    ) -> Result<RequestedReview, HubError> {
+        let path = format!("{}/valency-review", scope.path());
+        let request = self.request(Method::POST, &path);
+        let (w, status, _): (wire::ValencyReviewRequestedV1, _, _) =
+            Self::read_review(self.send(request).await?).await?;
+        if !matches!(status, 200 | 201) {
+            return Err(receipt_invalid(
+                status,
+                "requesting a review answers 201 or 200",
+            ));
+        }
+        let requested =
+            convert::requested_review(w).map_err(|detail| receipt_invalid(status, &detail))?;
+        if requested.target.scope() != scope {
+            return Err(receipt_invalid(status, "the answer names another target"));
+        }
+        if matches!(
+            requested.lifecycle,
+            ReviewLifecycle::Published | ReviewLifecycle::Retracted | ReviewLifecycle::Replaced
+        ) {
+            return Err(receipt_invalid(
+                status,
+                "a review request receipt cannot name a closed version",
+            ));
+        }
+        match (status, requested.outcome, &requested.request) {
+            (201, ValencyReviewOutcome::Requested, Some(req))
+            | (200, ValencyReviewOutcome::Existing, Some(req)) => {
+                if matches!(req.stage, RequestStage::Failed | RequestStage::Cancelled) {
+                    return Err(receipt_invalid(
+                        status,
+                        "a requested or existing review receipt cannot carry a failed or \
+                         cancelled request",
+                    ));
+                }
+                Ok(requested)
+            }
+            (200, ValencyReviewOutcome::AwaitingParse, None)
+            | (200 | 201, ValencyReviewOutcome::Unknown, _) => Ok(requested),
+            (_, ValencyReviewOutcome::Requested | ValencyReviewOutcome::Existing, None) => {
+                Err(receipt_invalid(
+                    status,
+                    "a requested or existing review receipt must carry a request",
+                ))
+            }
+            (_, ValencyReviewOutcome::AwaitingParse, Some(_)) => Err(receipt_invalid(
+                status,
+                "an awaiting_parse receipt cannot carry a request",
+            )),
+            _ => Err(receipt_invalid(
+                status,
+                "HTTP status does not match the review request outcome",
+            )),
+        }
+    }
 }
 
 fn receipt_invalid(status: u16, why: &str) -> HubError {
@@ -1821,6 +1880,105 @@ mod tests {
                 "finding_id stays the duplicate question's"
             );
             assert_eq!(changed.code(), "review_response_changed");
+        }
+
+        #[tokio::test]
+        async fn request_valency_review_rejects_mismatched_target_receipts() {
+            let server = MockServer::start().await;
+            let other_version = WorkVersionId(Uuid::from_u128(0xdead_beef));
+            let other_submission = SubmissionId(Uuid::from_u128(0xfeed_face));
+
+            let mut wrong_version = example("ValencyReviewRequestedV1");
+            wrong_version["target"]["work_version_id"] = other_version.to_string().into();
+            Mock::given(method("POST"))
+                .and(path(format!(
+                    "/api/cli/v1/work-versions/{VERSION}/valency-review"
+                )))
+                .respond_with(ResponseTemplate::new(201).set_body_json(wrong_version))
+                .mount(&server)
+                .await;
+
+            let mut wrong_submission = example("ValencyReviewRequestedV1");
+            wrong_submission["target"] = json!({
+                "kind": "upload",
+                "lifecycle": "upload",
+                "submission_id": other_submission.to_string(),
+                "work_id": null,
+                "work_version_id": null,
+                "version_number": null,
+            });
+            Mock::given(method("POST"))
+                .and(path(format!(
+                    "/api/cli/v1/submissions/{SUBMISSION}/valency-review"
+                )))
+                .respond_with(ResponseTemplate::new(200).set_body_json(wrong_submission))
+                .mount(&server)
+                .await;
+
+            let hub = hub(&server);
+            for scope in [
+                ReviewScope::Version(VERSION),
+                ReviewScope::Submission(SUBMISSION),
+            ] {
+                let err = hub.request_valency_review(scope).await.unwrap_err();
+                assert!(
+                    matches!(err, HubError::Unexpected { ref detail, .. } if detail.contains("another target")),
+                    "{scope:?}: {err:?}"
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn request_valency_review_rejects_inconsistent_status_outcome_and_request_presence() {
+            let mut missing_request = example("ValencyReviewRequestedV1");
+            missing_request["status"] = "existing".into();
+            missing_request["request"] = Value::Null;
+
+            let mut awaiting_with_request = example("ValencyReviewRequestedV1");
+            awaiting_with_request["status"] = "awaiting_parse".into();
+
+            let mut existing_with_201 = example("ValencyReviewRequestedV1");
+            existing_with_201["status"] = "existing".into();
+
+            let requested_with_200 = example("ValencyReviewRequestedV1");
+
+            let mut existing_failed = example("ValencyReviewRequestedV1");
+            existing_failed["status"] = "existing".into();
+            existing_failed["request"]["status"] = "failed".into();
+
+            let mut existing_cancelled = example("ValencyReviewRequestedV1");
+            existing_cancelled["status"] = "existing".into();
+            existing_cancelled["request"]["status"] = "cancelled".into();
+
+            let mut closed_version = example("ValencyReviewRequestedV1");
+            closed_version["target"]["lifecycle"] = "published".into();
+
+            for (http_status, body, expected_fragment) in [
+                (200, missing_request, "must carry a request"),
+                (200, awaiting_with_request, "cannot carry a request"),
+                (201, existing_with_201, "HTTP status does not match"),
+                (200, requested_with_200, "HTTP status does not match"),
+                (200, existing_failed, "failed or cancelled"),
+                (200, existing_cancelled, "failed or cancelled"),
+                (201, closed_version, "closed version"),
+            ] {
+                let server = MockServer::start().await;
+                Mock::given(method("POST"))
+                    .and(path(format!(
+                        "/api/cli/v1/work-versions/{VERSION}/valency-review"
+                    )))
+                    .respond_with(ResponseTemplate::new(http_status).set_body_json(body))
+                    .mount(&server)
+                    .await;
+                let err = hub(&server)
+                    .request_valency_review(ReviewScope::Version(VERSION))
+                    .await
+                    .unwrap_err();
+                assert!(
+                    matches!(err, HubError::Unexpected { ref detail, .. } if detail.contains(expected_fragment)),
+                    "{http_status}: {err:?}"
+                );
+            }
         }
     }
 

@@ -419,6 +419,22 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
              run the command with their own token, or to do it on Hub.",
             false,
         ),
+        "review_not_author" => researcher(
+            "Only the author who submitted this version can request a Valency review. Ask them to \
+             run the command with their own token, or request it on Hub.",
+            false,
+        ),
+        "review_request_closed" => researcher(
+            "This target can no longer take a Valency review request: it is published, retracted, \
+             replaced, or its upload failed. Submit a new version if you want a new review.",
+            false,
+        ),
+        "review_retry_limit_reached" => researcher(
+            "Valency's review of this target reached the 24-hour retry cap. Wait until \
+             next_review_at, or check availability later if no time is given, before running the \
+             same command again, or pass --review-choice neither to finalize without a review.",
+            false,
+        ),
         "review_responses_closed" => researcher(
             "This version no longer takes responses: it was published, retracted or replaced. \
              Its reviews stay readable with valency reviews show; respond on the paper's current \

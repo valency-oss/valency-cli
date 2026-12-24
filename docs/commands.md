@@ -180,6 +180,7 @@ Wait for Valency's review of a paper, read and filter it, and send the researche
 
 ```sh
 valency reviews status  [DIR] [TARGET] [--request REQUEST_ID] [--wait DURATION]
+valency reviews request [DIR] [TARGET] [--wait DURATION]
 valency reviews show    [DIR] [TARGET] [--request REQUEST_ID] [--wait DURATION] [FILTERS] [--full]
 valency reviews respond [DIR] [TARGET] [FILTERS]
 valency reviews respond [DIR] EXACT_TARGET --review REVIEW_ID --finding FINDING_ID [--response-id UUID] --status STANCE (--body TEXT | --body-file FILE|-)
@@ -238,11 +239,20 @@ With `--json`, both print one object with these keys, always:
 | `request` | `{"id", "status", "review_id", "failure_kind", "requested_at", "sent_at", "finished_at"}` or `null`. |
 | `review_ids` | Every review the caller can see, oldest first. |
 | `responses_done`, `responses_pending` | The done mark, `{"done_at", "done_by", "covers_latest"}` or `null`, and whether publishing waits for one. |
+| `valency_review` | `{"again", "available", "unavailable_reason", "next_review_at"}` describing eligibility to request a Valency review on an open upload or live draft (check `available` before requesting; `unavailable_reason` and `next_review_at` explain when it is `false`), or `null` when a review is already waiting, on its way, or delivered, on a closed version, or off the author team. |
 | `items` | `null` for `status`. For `show`, each review with only the findings the filters keep, each whole, with `response_state` and `responses` (each response carries `id` and `revision`). |
 | `counts` | `{"reviews_total", "reviews_shown", "findings_total", "findings_shown", "needs_response", "needs_response_shown"}` for `show` (`needs_response` is across all visible reviews; `needs_response_shown` matches the filters). |
 | `filters` | The filters, normalized, for `show`. |
 | `stop` | `{"reason": "wait_expired"\|"interrupted"\|"rate_limited"\|"hub_unavailable", "last_status", "retry_after_seconds"}` when `status` is `incomplete`, else `null`. |
 | `next`, `retry`, `who` | As for errors; `next` is `null` once there's nothing more to do. |
+
+### `reviews request`
+
+Ensures a Valency review is requested for the target. Without a target flag, it resolves `valency.toml`'s `[hub]` table to the current open upload or finalized draft; `--work` resolves the paper's latest draft; `--version` or `--submission` calls that exact target directly. On an open upload, any saved DOI preference is preserved.
+
+It is safe to repeat: Hub answers `201` (`status: "requested"`) when a new review request is created, `200` (`status: "existing"`) when an active or delivered Valency review is already on the target, or `200` (`status: "awaiting_parse"`) while parsing finishes. Hub enforces the submitting-author check (`review_not_author`), closed-target lifecycle (`review_request_closed`), weekly review limit (`review_limit_reached`), and 24-hour failed-attempt cap (`review_retry_limit_reached`); limit refusals include `next_review_at` when known, and callers can check availability later with `valency reviews status` when it is omitted.
+
+With `--wait DURATION`, `reviews request` waits for the review after requesting it and prints the same status output and exit codes as `reviews status --wait`. Without `--wait`, `--json` prints `{"status", "message", "target", "request", "review_url", "next", "retry", "who"}`.
 
 ### Writing
 

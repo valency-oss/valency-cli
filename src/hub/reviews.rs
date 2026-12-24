@@ -216,6 +216,42 @@ impl ReviewLifecycle {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValencyReviewOffer {
+    pub again: bool,
+    pub available: bool,
+    pub unavailable_reason: Option<String>,
+    pub next_review_at: Option<jiff::Timestamp>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValencyReviewOutcome {
+    Requested,
+    Existing,
+    AwaitingParse,
+    Unknown,
+}
+
+impl ValencyReviewOutcome {
+    pub fn key(self) -> &'static str {
+        match self {
+            ValencyReviewOutcome::Requested => "requested",
+            ValencyReviewOutcome::Existing => "existing",
+            ValencyReviewOutcome::AwaitingParse => "awaiting_parse",
+            ValencyReviewOutcome::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RequestedReview {
+    pub outcome: ValencyReviewOutcome,
+    pub target: ReviewTarget,
+    pub lifecycle: ReviewLifecycle,
+    pub request: Option<ReviewRequest>,
+    pub review_url: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReviewSnapshot {
     pub target: ReviewTarget,
@@ -228,6 +264,7 @@ pub struct ReviewSnapshot {
     pub contents: ReviewContents,
     pub responses_done: Option<ResponsesDone>,
     pub responses_pending: bool,
+    pub valency_review: Option<ValencyReviewOffer>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
