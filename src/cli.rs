@@ -206,9 +206,9 @@ const UPGRADE_HELP: &str = "\
 When a newer release exists, writes it over this copy by running that release's installer into
 the folder valency's install receipt names. The installer also updates your shell profiles or
 user Path when the receipt says it changed them at install, and on Windows the old copy stays
-beside the new one as valency.exe.old. It installs this version's agent skills into
-~/.agents/skills and ~/.claude/skills too, unless VALENCY_NO_SKILLS=1 is set. Sends nothing to Hub; it reads the latest release from
-github.com/valency-oss/valency-cli.
+beside the new one as valency.exe.old. It installs the new version's agent skills into
+~/.agents/skills and ~/.claude/skills too, unless VALENCY_NO_SKILLS=1 is set. Sends nothing to
+Hub; it reads the latest release from github.com/valency-oss/valency-cli.
 
 A copy that Homebrew, pip, uv, pipx or Nix installed fails with upgrade_unavailable and names
 that package manager's update command, for example brew upgrade valency.
