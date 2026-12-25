@@ -87,7 +87,7 @@ If you asked for Valency's review, wait for it with `valency reviews status --wa
 
 ## Automation and CI
 
-`valency skill install` adds the submission workflow to the current project for Codex, Claude Code, and other agents. For scripts, `--json` produces machine-readable output and `init --answers FILE` accepts prepared answers. [CI and AI agents](docs/ci-and-agents.md)
+`valency skill install` adds two skills to the current project for Codex, Claude Code, and other agents: one submits a paper and answers its review, and one repeats that until a review finds nothing major. For scripts, `--json` produces machine-readable output and `init --answers FILE` accepts prepared answers. [CI and AI agents](docs/ci-and-agents.md)
 
 ## Documentation
 

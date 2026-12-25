@@ -160,9 +160,12 @@ Read each selected round with `valency reviews show --version "$VERSION_ID" --js
 
 ## Use `valency` with AI agents
 
-`valency` ships with a built-in agent skill for coding agents such as Claude Code and Codex: `skills/valency/SKILL.md`, plus the files under `skills/valency/references/` that it points to, such as the guide to Valency's review.
+`valency` ships with two built-in skills for coding agents such as Claude Code and Codex:
 
-### Install the skill
+- `valency` submits a paper or a new version, and waits for, reads and responds to its review.
+- `valency-review-loop` repeats the review until nothing major is left. See [Repeat the review with an agent](#repeat-the-review-with-an-agent).
+
+### Install the skills
 
 In your paper repository:
 
@@ -170,19 +173,19 @@ In your paper repository:
 valency skill install
 ```
 
-This writes `.agents/skills/valency` and `.claude/skills/valency`. To install the skill for all your projects instead, run:
+This writes both skills into `.agents/skills` and `.claude/skills`. To install them for all your projects instead, run:
 
 ```sh
 valency skill install --global
 ```
 
-To print the skill for an agent that does not read skill directories, run the command below. It prints `SKILL.md`, then each reference file after a `<!-- path -->` line; `valency skill --json` lists every file under `files`.
+To print the skills for an agent that does not read skill directories, run the command below. It prints the `valency` skill's `SKILL.md`, then each other file after a `<!-- path -->` line; `valency skill --json` lists every file under `files`.
 
 ```sh
 valency skill
 ```
 
-Run `valency skill install` again after upgrading `valency` so the installed skill matches your CLI version.
+Run `valency skill install` again after upgrading `valency` so the installed skills match your CLI version.
 
 ### How the agent workflow works
 
@@ -193,6 +196,16 @@ Run `valency skill install` again after upgrading `valency` so the installed ski
 5. The agent runs `valency submit --dry-run --json` to show you what will be sent, then runs `valency submit --json --wait 90s`.
 6. When `submit` returns `finalized`, the agent hands you `review_url` to preview and publish on Hub, and says what Hub saved for the review and DOI (`review_choice`).
 7. If you asked for Valency's review, the agent can wait for it with `valency reviews status --json --wait 20m`, summarize it with `valency reviews show --json`, draft and post replies (`valency reviews respond`), and mark responses done (`valency reviews done`) — confirming with you along the way unless you ask it to handle the review directly.
+
+### Repeat the review with an agent
+
+Ask the agent to run the review loop on your paper. Each round, it waits for Valency's review, checks every finding against your source and data, fixes and rebuilds the paper, replies to every finding, and submits the new version.
+
+- **What you allow by asking:** the agent posts replies to Valency's reviews and sends new versions of that paper without asking each time. It still asks you before it weakens a claim in the title, abstract or conclusions, about facts only you know, and whether your AI-use answers still hold.
+- **When it ends:** at a review with no critical or major findings, apart from those it checked and disputed. Each review usually brings new findings, so after every third one the agent shows you the trend and asks whether to go on.
+- **Publishing stays with you:** the agent asks whether you want to publish, marks responses done only after you say you read the review, and gives you `review_url`.
+
+Each round counts toward your weekly allowance of Valency reviews.
 
 ### Prepare authors separately for scripts or agents
 

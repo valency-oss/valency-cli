@@ -311,7 +311,14 @@ Exit codes: `2` for a missing flag (`review_input_required`), an input Hub won't
 
 ## `valency skill`
 
-Print or install the embedded agent skill: `SKILL.md` and the files under `references/`. Sends nothing to Hub. `valency skill` prints every file, `SKILL.md` first and each reference after a `<!-- path -->` line; with `--json`, it prints one object whose `files` maps each path to its text.
+Print or install the embedded agent skills. Sends nothing to Hub.
+
+| Skill | Use |
+| --- | --- |
+| `valency` | Submit a paper or a new version, and wait for, read and respond to its review. |
+| `valency-review-loop` | Repeat the review: check each finding, revise the paper, reply and resubmit until nothing major is left, then ask about publishing. It uses the `valency` skill. |
+
+`valency skill` prints every file: the `valency` skill's `SKILL.md`, then each other file after a `<!-- path -->` line. With `--json`, it prints one object whose `files` maps each path to its text. Paths in the `valency` skill are relative to its folder; the other skill's start with `valency-review-loop/`.
 
 ```sh
 valency skill
@@ -320,10 +327,10 @@ valency skill install [--project | --global]
 
 | Flag | Description |
 | --- | --- |
-| `--project` | Install into `.agents/skills/valency` and `.claude/skills/valency` in the current folder. This is the default. Conflicts with `--global`. |
-| `--global` | Install into `~/.agents/skills/valency` and `~/.claude/skills/valency`. |
+| `--project` | Install both skills into `.agents/skills` and `.claude/skills` in the current folder. This is the default. Conflicts with `--global`. |
+| `--global` | Install both skills into `~/.agents/skills` and `~/.claude/skills`. |
 
-Running `valency skill install` again overwrites the installed skill with the copy embedded in your current `valency` version.
+Running `valency skill install` again overwrites the folders `valency` and `valency-review-loop` with the copies embedded in your current `valency` version. Other skills stay as they are.
 
 ---
 

@@ -10,7 +10,8 @@ metadata:
 
 Gather the researcher's answers, then use `valency` to check and upload an unpublished draft.
 The researcher previews and publishes it on Hub. For Valency's review (wait, read, respond, mark
-done), read `references/reviews.md`.
+done), read `references/reviews.md`. To revise and resubmit until a review finds nothing major, use the
+`valency-review-loop` skill.
 
 Read `valency <command> --help` before first use. `valency init --help` includes example answers.
 Use a non-interactive shell and `--json`. Follow `next` on failure. When `who` is `researcher`,

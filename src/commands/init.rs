@@ -527,10 +527,10 @@ fn offer_skill(
     }
     // valency.toml is written by now, so stopping here asks again next time instead of failing.
     let Ok(yes) = ui.offer(
-        "Install the Valency skill for the agents in this folder?",
-        "It writes .agents/skills/valency and .claude/skills/valency, so Claude Code, Codex and \
-         other agents can run valency for you. Only asked once; valency skill install does it \
-         later.",
+        "Install the Valency skills for the agents in this folder?",
+        "It writes valency and valency-review-loop into .agents/skills and .claude/skills, so \
+         Claude Code, Codex and other agents can run valency for you. Only asked once; valency \
+         skill install does it later.",
     ) else {
         return;
     };
@@ -1582,7 +1582,7 @@ mod tests {
         let book = AuthorsBook::open_at(folder.book.clone());
         let install = || {
             installs.set(installs.get() + 1);
-            ui.say("Installed the Valency skill for your agents: .agents/skills/valency");
+            ui.say("Installed the Valency skills for your agents: .agents/skills/valency");
             Ok(())
         };
         let hub = terminal_hub().check_replies([Ok(())]);
@@ -1609,7 +1609,7 @@ mod tests {
 
         offered(
             &mut folder,
-            &interview_then(("Install the Valency skill", Yes)),
+            &interview_then(("Install the Valency skills", Yes)),
             &installs,
         )
         .await;
@@ -1626,7 +1626,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_install_says_how_to_install_later() {
         let folder = Folder::new();
-        let ui = interview_then(("Install the Valency skill", Yes));
+        let ui = interview_then(("Install the Valency skills", Yes));
         let options = Options {
             answers: None,
             yes: true,
@@ -1674,7 +1674,7 @@ mod tests {
 
         offered(
             &mut folder,
-            &interview_then(("Install the Valency skill", No)),
+            &interview_then(("Install the Valency skills", No)),
             &installs,
         )
         .await;
@@ -1715,7 +1715,7 @@ mod tests {
 
         offered(
             &mut folder,
-            &interview_then(("Install the Valency skill", Cancel)),
+            &interview_then(("Install the Valency skills", Cancel)),
             &installs,
         )
         .await;

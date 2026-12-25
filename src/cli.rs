@@ -436,8 +436,11 @@ fn reviews_show_help() -> String {
 }
 
 const SKILL_INSTALL_HELP: &str = "\
-Writes .agents/skills/valency and .claude/skills/valency in this folder, or in your home folder
-with --global. Sends nothing to Hub.";
+Installs two skills: valency, to submit a paper and answer its review, and valency-review-loop, to
+repeat that until nothing major is left. Writes .agents/skills/valency,
+.agents/skills/valency-review-loop, .claude/skills/valency and .claude/skills/valency-review-loop
+in this folder, or in your home folder with --global, replacing any that are there. Sends nothing
+to Hub.";
 
 fn init_long_help() -> String {
     format!(
@@ -602,7 +605,7 @@ pub enum Command {
         dir: Option<PathBuf>,
     },
 
-    /// Print the agent skill's instructions, or install the skill
+    /// Print the agent skills' instructions, or install the skills
     #[command(after_help = SKILL_HELP)]
     Skill {
         #[command(subcommand)]
@@ -1011,7 +1014,7 @@ impl AuthorsCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum SkillCommand {
-    /// Install the agent skill for the agents in this folder, or for all your projects
+    /// Install the agent skills for the agents in this folder, or for all your projects
     #[command(after_help = SKILL_INSTALL_HELP)]
     Install {
         /// Install into .agents/skills and .claude/skills in this folder (the default)
