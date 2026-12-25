@@ -1305,6 +1305,7 @@ impl<H: HubApi, U: Ui> Run<'_, H, U> {
                 source,
             }
         })?;
+        crate::git::keep_private(self.ui, &self.toml);
         *self.pointer.borrow_mut() = pointer;
         Ok(())
     }

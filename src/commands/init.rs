@@ -293,6 +293,7 @@ pub async fn init(
         path: path.clone(),
         source,
     })?;
+    crate::git::keep_private(ui, &path);
     if let Some(Err(err)) = book
         .as_mut()
         .map(|book| book.add_confirmed(&answers.authors))
@@ -483,6 +484,7 @@ fn save_interview(ui: &impl Ui, root: &Path, answers: &Answers, dir: Option<&Pat
                              answering every question again, edit that file, then run: valency \
                              init --answers {again}"
                         ));
+                        crate::git::keep_private(ui, &root.join(&name));
                     }
                     Err(err) => ui.say(&format!("Couldn't save your answers in {name}: {err}")),
                 }
@@ -1458,6 +1460,12 @@ mod tests {
     async fn a_refused_interview_is_saved_for_answers() {
         let mut folder = Folder::new();
         fs::write(folder.root().join("main.tex"), "\\author{Ada Lovelace}").unwrap();
+        let git = std::process::Command::new("git")
+            .current_dir(folder.root())
+            .args(["init", "--quiet"])
+            .status()
+            .unwrap();
+        assert!(git.success());
         let refused = fake::api_error_body(
             422,
             json!({ "error": { "code": "answers_invalid", "message": "Some answers need fixing." } }),
@@ -1468,6 +1476,10 @@ mod tests {
         assert!(folder.init(&hub, &ui, None, false, "").await.is_err());
 
         assert!(!folder.toml().exists());
+        assert_eq!(
+            fs::read_to_string(folder.root().join(".gitignore")).unwrap(),
+            "# Holds author emails\n.valency-answers.json\n"
+        );
         let saved = folder.root().join(".valency-answers.json");
         assert!(
             ui.transcript().contains(

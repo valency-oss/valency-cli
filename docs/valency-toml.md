@@ -133,6 +133,12 @@ When code, data, or formal proofs accompany the paper, set `answer = "yes"` and 
 - When a submission finalizes, `valency submit` records `work = "<uuid>"` so future runs submit new versions of the same paper.
 - Delete `[hub]` only if you intend to submit the folder as an unrelated new paper.
 
+### Git
+
+`valency.toml` holds the emails of everyone on the byline. When `valency` writes it in a Git repository, it adds `valency.toml` to that folder's `.gitignore`, unless a rule already covers it. It does the same for `.valency-answers.json`, where `init` saves answers that Hub refused.
+
+To commit `valency.toml` anyway, for example in a private repository for [CI](ci-and-agents.md#submit-from-github-actions), run `git add -f valency.toml`. Once Git tracks the file, `valency` leaves `.gitignore` as it is.
+
 ## Archive packing rules
 
 `valency submit` packs the paper folder into a deterministic `tar.gz` archive before uploading. The archive hash depends only on relative file paths and file bytes, so an unchanged folder always produces the same SHA-256.

@@ -81,7 +81,8 @@ Hub reads the title and abstract from the paper. Set them only when the research
   keep it outside the paper folder and delete it after success. It contains author emails.
 - **`valency.toml`** holds the answers. `init` writes the complete answers; `authors import`
   and `authors draft` write only its author list, preserving other fields and comments. To
-  change other answers, rerun `init`, adding `--yes` when authorized to replace them.
+  change other answers, rerun `init`, adding `--yes` when authorized to replace them. It holds
+  author emails: the CLI adds it to `.gitignore`, and only the researcher decides to commit it.
 - **The `[hub]` table** in `valency.toml` links the folder to its submission and paper on Hub.
   `submit` keeps it up to date; leave it in place.
 
