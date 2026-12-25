@@ -46,7 +46,7 @@ the researcher gives. Keys marked * are required.
                       the researcher publishes on Hub. Leave it out to leave the upload's
                       choice on Hub as it is.
   stale_pdf           What submit does when the PDF it would send is older than a .tex file
-                      in the folder: "ask" (the default), "latex", "stop" or "pdf". Needs
+                      in the folder: "ask" (the default), "allow", "use_latex" or "stop". Needs
                       valency v0.3.0 or later.
   title, abstract     Only to replace what Hub reads from the paper.
   attested *          true, once the researcher confirms: "I am an author of this work or am
