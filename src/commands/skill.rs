@@ -42,9 +42,17 @@ pub fn installed_in(root: &Path) -> bool {
         .any(|[agent, skills]| root.join(agent).join(skills).join("valency").exists())
 }
 
+/// Whether the agents have the skills for every project, as the release installer leaves them.
+pub fn installed_globally() -> bool {
+    std::env::home_dir().is_some_and(|home| installed_in(&home))
+}
+
 pub enum Scope {
     Project,
     Global,
+    /// `Global`, run by the release installer. Nobody asked for it by name, so it replaces only
+    /// what valency installed.
+    Installer,
 }
 
 impl Skill {
@@ -93,34 +101,63 @@ pub fn print(json: bool) -> Result<(), CliError> {
 pub fn install(scope: Scope, json: bool) -> Result<(), CliError> {
     let base = match scope {
         Scope::Project => PathBuf::from("."),
-        Scope::Global => std::env::home_dir().ok_or_else(|| CliError::SkillInstall {
-            path: PathBuf::from("~"),
-            source: io::Error::new(io::ErrorKind::NotFound, "the home folder isn't set"),
-        })?,
+        Scope::Global | Scope::Installer => {
+            std::env::home_dir().ok_or_else(|| CliError::SkillInstall {
+                path: PathBuf::from("~"),
+                source: io::Error::new(io::ErrorKind::NotFound, "the home folder isn't set"),
+            })?
+        }
     };
     let mut installed = Vec::new();
+    let mut kept = Vec::new();
     for [agent, skills] in AGENT_SKILL_DIRS {
         for skill in &SKILLS {
             let target = base.join(agent).join(skills).join(skill.name);
+            if matches!(scope, Scope::Installer) && !free_or_ours(&target) {
+                kept.push(target.display().to_string());
+                continue;
+            }
             replace_with_skill(&target, skill).map_err(|source| CliError::SkillInstall {
                 path: target.clone(),
                 source,
             })?;
             installed.push(match scope {
                 Scope::Project => target.strip_prefix(".").unwrap_or(&target).to_owned(),
-                Scope::Global => target,
+                Scope::Global | Scope::Installer => target,
             });
         }
     }
     let shown: Vec<String> = installed.iter().map(|p| p.display().to_string()).collect();
-    errln!(
-        "Installed the Valency skills for your agents: {}",
-        shown.join(", ")
-    );
+    if !shown.is_empty() {
+        errln!(
+            "Installed the Valency skills for your agents: {}",
+            shown.join(", ")
+        );
+    }
+    if !kept.is_empty() {
+        errln!(
+            "Left these as they were, because valency didn't install them: {}. To replace them, \
+             run valency skill install --global.",
+            kept.join(", ")
+        );
+    }
     if json {
         outln!("{}", json!({ "status": "installed", "paths": shown }));
     }
     Ok(())
+}
+
+/// Nothing is there, or a copy with the version stamp each installed SKILL.md has. A path that
+/// can't be read counts as free, so that installing reports why.
+fn free_or_ours(target: &Path) -> bool {
+    match fs::symlink_metadata(target) {
+        Ok(meta) => {
+            meta.is_dir()
+                && fs::read_to_string(target.join("SKILL.md"))
+                    .is_ok_and(|text| text.contains("\n  cli_version: \""))
+        }
+        Err(_) => true,
+    }
 }
 
 fn replace_with_skill(target: &Path, skill: &Skill) -> io::Result<()> {

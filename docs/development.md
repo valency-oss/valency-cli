@@ -18,6 +18,7 @@ cargo deny check
 - `contract/cli_v1.openapi.json` is vendored from Hub's CLI API contract, and `contract/VENDORED_FROM` records the source commit and SHA-256. After updating the contract, run `cargo xtask gen-wire` to regenerate `src/hub/wire.rs`.
 - The agent skills, `skills/valency` and `skills/valency-review-loop`, are embedded in the binary. To add a file or a skill, list it in `src/commands/skill.rs`. Tests verify that every file under `skills/` is embedded, and that every command, flag, and JSON field named in any of them matches the CLI and contract.
 - Releases are built by [cargo-dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`. The `release.yml` host job copies `dist-manifest.json` into the GitHub release so `valency upgrade` can read it. Keep that step when regenerating workflows with `dist generate`.
+- dist can't run a step after an install, so `release.yml` runs `cargo xtask installer-skills` on the installers dist wrote. It adds the step that installs the agent skills, and fails if dist's scripts have changed. Keep that step too. `installers.yml` builds a release and runs both installers.
 
 ## Develop with Nix (optional)
 

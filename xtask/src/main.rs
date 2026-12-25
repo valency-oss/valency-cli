@@ -1,3 +1,4 @@
+mod installers;
 mod local_hub;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,6 +28,11 @@ struct Xtask {
 enum Task {
     /// Regenerate src/hub/wire.rs from contract/cli_v1.openapi.json
     GenWire,
+    /// Have the installers dist generated in DIR also install the agent skills
+    InstallerSkills {
+        #[arg(value_name = "DIR")]
+        dir: PathBuf,
+    },
     /// Run a stateful, contract-checked local Hub for manual or smoke testing
     LocalHub {
         /// Hold reviews until POST /release
@@ -52,6 +58,7 @@ fn main() -> Result<()> {
             fs::write(&wire, gen_wire(&doc)?)?;
             rustfmt(&wire)
         }
+        Task::InstallerSkills { dir } => installers::add_skills(&dir),
         Task::LocalHub { hold, smoke } => local_hub::run(root, hold, smoke),
     }
 }

@@ -55,12 +55,14 @@ On macOS and Linux (assuming the default install directory):
 1. Delete `~/.local/bin/valency` (or `$VALENCY_INSTALL_DIR/valency` if you set a custom path) and `~/.config/valency/`.
 2. Remove the `. "$HOME/.config/valency/env.sh"` line from your shell profile (`~/.zshrc`, `~/.bashrc`, or `~/.profile`).
 3. If you use fish, delete `~/.config/fish/conf.d/valency.env.fish`.
+4. Delete the agent skills: the folders `valency` and `valency-review-loop` in `~/.agents/skills` and `~/.claude/skills`.
 
 On Windows (assuming the default install directory):
 
 1. Delete `%USERPROFILE%\.local\bin\valency.exe` (and `valency.exe.old` if present).
 2. Delete `%LOCALAPPDATA%\valency\` and `%APPDATA%\valency\`.
 3. Remove `%USERPROFILE%\.local\bin` from your user `Path` if no other tool uses it.
+4. Delete the agent skills: the folders `valency` and `valency-review-loop` in `%USERPROFILE%\.agents\skills` and `%USERPROFILE%\.claude\skills`.
 
 ## Submission and status issues
 

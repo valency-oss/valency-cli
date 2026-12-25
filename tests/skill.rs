@@ -205,15 +205,87 @@ fn install_replaces_a_symlinked_skill_folder_without_emptying_its_target() {
 }
 
 #[test]
+fn the_installer_installs_and_updates_the_skills_in_the_home_folder() {
+    let home = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let old = home.path().join(".claude/skills/valency");
+    fs::create_dir_all(old.join("references")).unwrap();
+    fs::write(
+        old.join("SKILL.md"),
+        "---\nname: valency\nmetadata:\n  cli_version: \"0.1.0\"\n---\n",
+    )
+    .unwrap();
+    fs::write(old.join("references/removed.md"), "gone in this version").unwrap();
+
+    for _ in 0..2 {
+        valency(elsewhere.path(), home.path())
+            .args(["skill", "install", "--from-installer"])
+            .assert()
+            .code(0)
+            .stdout("");
+        assert_installed(&home.path().join(".agents/skills"));
+        assert_installed(&home.path().join(".claude/skills"));
+    }
+    assert_eq!(count(elsewhere.path()), 0);
+}
+
+#[test]
+fn the_installer_leaves_a_skill_valency_did_not_install() {
+    let home = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let theirs = home.path().join(".claude/skills/valency-review-loop");
+    fs::create_dir_all(theirs.join("scripts")).unwrap();
+    fs::write(theirs.join("SKILL.md"), "---\nname: my own loop\n---\n").unwrap();
+    fs::write(theirs.join("scripts/review.py"), "mine").unwrap();
+    let linked = home.path().join(".agents/skills/valency");
+    fs::create_dir_all(linked.parent().unwrap()).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(elsewhere.path(), &linked).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(elsewhere.path(), &linked).unwrap();
+
+    let out = valency(elsewhere.path(), home.path())
+        .args(["skill", "install", "--from-installer"])
+        .assert()
+        .code(0);
+
+    assert_eq!(
+        fs::read_to_string(theirs.join("SKILL.md")).unwrap(),
+        "---\nname: my own loop\n---\n"
+    );
+    assert!(theirs.join("scripts/review.py").exists());
+    assert!(fs::symlink_metadata(&linked).unwrap().is_symlink());
+    assert_eq!(count(elsewhere.path()), 0);
+    assert!(home.path().join(".claude/skills/valency/SKILL.md").exists());
+    assert!(
+        home.path()
+            .join(".agents/skills/valency-review-loop/SKILL.md")
+            .exists()
+    );
+    let said = String::from_utf8_lossy(&out.get_output().stderr).into_owned();
+    let left = said
+        .lines()
+        .find(|line| line.starts_with("Left these as they were"))
+        .unwrap_or_else(|| panic!("{said}"));
+    assert!(left.contains("run valency skill install --global"));
+    for path in [&theirs, &linked] {
+        let path: std::path::PathBuf = path.components().collect();
+        assert!(left.contains(&path.display().to_string()), "{left}");
+    }
+}
+
+#[test]
 fn install_that_cannot_write_exits_1_with_its_code() {
     let project = tempfile::tempdir().unwrap();
     fs::write(project.path().join(".agents"), "a file, not a folder").unwrap();
 
-    let out = valency(project.path(), project.path())
-        .args(["skill", "install", "--json"])
-        .assert()
-        .code(1);
+    for scope in ["--project", "--global", "--from-installer"] {
+        let out = valency(project.path(), project.path())
+            .args(["skill", "install", scope, "--json"])
+            .assert()
+            .code(1);
 
-    let body: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
-    assert_eq!(body["error"]["code"], "skill_install_failed");
+        let body: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+        assert_eq!(body["error"]["code"], "skill_install_failed", "{scope}");
+    }
 }

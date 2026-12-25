@@ -9,6 +9,7 @@
 1. On the default Hub, open [Settings > Access tokens](https://hub.valency.io/settings#access-tokens). If you use a custom `VALENCY_HUB_URL`, open **Settings > Access tokens** on that Hub instead. Create a token with **Submit papers** enabled.
 2. Add it to your repository secrets as `VALENCY_TOKEN`. Keep `init --questions --json` output out of CI logs because it can include author emails.
 3. Commit `valency.toml` with all required fields, including `attested = true` and every co-author's email.
+   - Everyone who can read the repository can read those emails, so do this only in a private one. In a Git repository, `valency` adds `valency.toml` to `.gitignore`. Run `git add -f valency.toml` once to commit it anyway; from then on, `valency` leaves `.gitignore` as it is. To keep the emails out of the repository, generate the answers during the job instead, as described below.
    - Setting up an unattended job is your confirmation of the attestation.
    - To have each upload ask for a Valency review and a DOI, add `review_choice = "review_and_doi"` (or `"review_only"`, or `"neither"`). Without it, the job asks for neither and leaves the upload's choice on Hub as it is. `--review-choice` sets it for one run instead. v0.1.0 refuses the key, so pin v0.2.0 or later.
    - If the folder holds a PDF beside the LaTeX source (for example `paper.pdf` at the top with the source in `build/main.tex`, or `main.pdf` or `build/main.pdf` for `main.tex`), set `pdf` or `tex` in `valency.toml`, or pass `--pdf` or `--tex`. Without a choice, `submit` stops with `paper_choice_needed` (exit `2`) before it sends anything, because only you can choose. Prefer submitting PDFs over LaTeX files where possible. A PDF set in `valency.toml` that is older than a `.tex` file stops the job with `pdf_stale` unless you set `stale_pdf` (`allow` or `use_latex`) or pass `--stale-pdf allow` or `--stale-pdf use_latex`; build the PDF in the job to keep it current. `stale_pdf` needs v0.3.0 or later.
@@ -52,6 +53,7 @@ jobs:
         env:
           VALENCY_INSTALL_DIR: ${{ runner.temp }}/bin
           VALENCY_NO_MODIFY_PATH: 1
+          VALENCY_NO_SKILLS: 1
         run: |
           curl -fsSL "https://github.com/valency-oss/valency-cli/releases/download/$VALENCY_VERSION/valency-installer.sh" | sh
           echo "$VALENCY_INSTALL_DIR" >> "$GITHUB_PATH"
@@ -167,17 +169,21 @@ Read each selected round with `valency reviews show --version "$VERSION_ID" --js
 
 ### Install the skills
 
-In your paper repository:
+The `curl` and PowerShell installers put both skills in `~/.agents/skills` and `~/.claude/skills`, so agents have them in all your projects. `valency upgrade` updates them. Neither replaces a skill of the same name that `valency` didn't install. To skip this, set `VALENCY_NO_SKILLS=1` when you install or upgrade.
+
+If you installed `valency` another way, such as with Nix, or want to replace a skill the installer left alone, run:
+
+```sh
+valency skill install --global
+```
+
+To add the skills to one project, for example to share them with co-authors, run this in your paper repository:
 
 ```sh
 valency skill install
 ```
 
-This writes both skills into `.agents/skills` and `.claude/skills`. To install them for all your projects instead, run:
-
-```sh
-valency skill install --global
-```
+This writes both skills into `.agents/skills` and `.claude/skills` there.
 
 To print the skills for an agent that does not read skill directories, run the command below. It prints the `valency` skill's `SKILL.md`, then each other file after a `<!-- path -->` line; `valency skill --json` lists every file under `files`.
 
@@ -185,7 +191,7 @@ To print the skills for an agent that does not read skill directories, run the c
 valency skill
 ```
 
-Run `valency skill install` again after upgrading `valency` so the installed skills match your CLI version.
+`valency upgrade` doesn't touch the skills in a project. Run `valency skill install` there again after upgrading, so they match your CLI version.
 
 ### How the agent workflow works
 

@@ -1,0 +1,85 @@
+name: Installers
+
+# Builds a release for each system and runs the installer dist generates for it, with the step
+# that installs the agent skills. Release builds are slow, so pull requests run this only when
+# they change what it checks.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/installers.yml
+      - .github/workflows/release.yml
+      - dist-workspace.toml
+      - src/commands/skill.rs
+      - xtask/src/installers.rs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      # The version in dist-workspace.toml, as in release.yml
+      - name: Install dist
+        if: runner.os != 'Windows'
+        run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.sh | sh
+      - name: Install dist
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: irm https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.ps1 | iex
+      - run: dist build --target=${{ matrix.target }}
+      - run: cargo xtask installer-skills target/distrib
+      - name: Install into a new home folder
+        env:
+          VALENCY_DOWNLOAD_URL: http://127.0.0.1:8765
+          VALENCY_NO_MODIFY_PATH: 1
+        run: |
+          python -m http.server 8765 --bind 127.0.0.1 --directory target/distrib &
+          server=$!
+          trap 'kill $server' EXIT
+          sleep 3
+
+          install() {
+            home="$RUNNER_TEMP/$1"
+            mkdir -p "$home"
+            if [ "$RUNNER_OS" = Windows ]; then
+              home=$(cygpath --windows "$home")
+              HOME="$home" USERPROFILE="$home" LOCALAPPDATA="$home" VALENCY_INSTALL_DIR="$home\\bin" \
+                powershell -NoProfile -ExecutionPolicy Bypass -File target/distrib/valency-installer.ps1
+            else
+              HOME="$home" VALENCY_INSTALL_DIR="$home/bin" sh target/distrib/valency-installer.sh
+            fi
+          }
+
+          install with-skills
+          "$RUNNER_TEMP/with-skills/bin/valency" --version
+          for agent in .agents .claude; do
+            for skill in valency valency-review-loop; do
+              cmp "$RUNNER_TEMP/with-skills/$agent/skills/$skill/SKILL.md" \
+                <(sed "s/{{CLI_VERSION}}/$("$RUNNER_TEMP/with-skills/bin/valency" --version | cut -d' ' -f2 | tr -d '\r')/" "skills/$skill/SKILL.md")
+            done
+          done
+
+          VALENCY_NO_SKILLS=1 install without-skills
+          "$RUNNER_TEMP/without-skills/bin/valency" --version
+          test ! -e "$RUNNER_TEMP/without-skills/.claude"
+          test ! -e "$RUNNER_TEMP/without-skills/.agents"
