@@ -32,6 +32,9 @@ enum Task {
     InstallerSkills {
         #[arg(value_name = "DIR")]
         dir: PathBuf,
+        /// Patch only one installer instead of requiring both (for single-target CI builds)
+        #[arg(long, value_enum)]
+        installer: Option<installers::Kind>,
     },
     /// Run a stateful, contract-checked local Hub for manual or smoke testing
     LocalHub {
@@ -58,7 +61,7 @@ fn main() -> Result<()> {
             fs::write(&wire, gen_wire(&doc)?)?;
             rustfmt(&wire)
         }
-        Task::InstallerSkills { dir } => installers::add_skills(&dir),
+        Task::InstallerSkills { dir, installer } => installers::add_skills(&dir, installer),
         Task::LocalHub { hold, smoke } => local_hub::run(root, hold, smoke),
     }
 }

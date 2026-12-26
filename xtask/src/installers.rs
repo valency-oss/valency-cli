@@ -5,8 +5,16 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
+use clap::ValueEnum;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+pub enum Kind {
+    Shell,
+    Powershell,
+}
 
 struct Installer {
+    kind: Kind,
     file: &'static str,
     /// The line dist prints once the binary is in place.
     after: &'static str,
@@ -15,6 +23,7 @@ struct Installer {
 
 const INSTALLERS: [Installer; 2] = [
     Installer {
+        kind: Kind::Shell,
         file: "valency-installer.sh",
         after: "    say \"everything's installed!\"\n",
         step: r#"
@@ -32,6 +41,7 @@ const INSTALLERS: [Installer; 2] = [
     // The step doesn't redirect stderr: under Windows PowerShell 5.1, that turns a program's
     // messages into errors.
     Installer {
+        kind: Kind::Powershell,
         file: "valency-installer.ps1",
         after: "  Write-Information \"everything's installed!\"\n",
         step: r#"
@@ -53,8 +63,11 @@ const INSTALLERS: [Installer; 2] = [
     },
 ];
 
-pub fn add_skills(dir: &Path) -> Result<()> {
-    for installer in &INSTALLERS {
+pub fn add_skills(dir: &Path, only: Option<Kind>) -> Result<()> {
+    for installer in INSTALLERS
+        .iter()
+        .filter(|installer| only.is_none_or(|kind| installer.kind == kind))
+    {
         let path = dir.join(installer.file);
         let script =
             fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
@@ -131,5 +144,46 @@ mod tests {
             assert!(installer.step.contains("skill install --from-installer"));
             assert!(installer.step.contains("VALENCY_NO_SKILLS"));
         }
+    }
+
+    #[test]
+    fn filtering_patches_one_installer_while_default_requires_both() {
+        let dir = tempfile::tempdir().unwrap();
+        let sh = dir.path().join(INSTALLERS[0].file);
+        let ps1 = dir.path().join(INSTALLERS[1].file);
+
+        fs::write(&sh, INSTALLERS[0].after).unwrap();
+        assert!(add_skills(dir.path(), None).is_err());
+
+        fs::write(&sh, INSTALLERS[0].after).unwrap();
+        add_skills(dir.path(), Some(Kind::Shell)).unwrap();
+        assert!(
+            fs::read_to_string(&sh)
+                .unwrap()
+                .contains("--from-installer")
+        );
+        assert!(!ps1.exists());
+
+        fs::write(&ps1, INSTALLERS[1].after).unwrap();
+        add_skills(dir.path(), Some(Kind::Powershell)).unwrap();
+        assert!(
+            fs::read_to_string(&ps1)
+                .unwrap()
+                .contains("--from-installer")
+        );
+
+        fs::write(&sh, INSTALLERS[0].after).unwrap();
+        fs::write(&ps1, INSTALLERS[1].after).unwrap();
+        add_skills(dir.path(), None).unwrap();
+        assert!(
+            fs::read_to_string(&sh)
+                .unwrap()
+                .contains("--from-installer")
+        );
+        assert!(
+            fs::read_to_string(&ps1)
+                .unwrap()
+                .contains("--from-installer")
+        );
     }
 }
