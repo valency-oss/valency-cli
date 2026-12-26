@@ -41,7 +41,7 @@ jobs:
   submit:
     runs-on: ubuntu-latest
     env:
-      VALENCY_VERSION: v0.3.0
+      VALENCY_VERSION: v0.4.0
     steps:
       - uses: actions/checkout@v4
       - name: Build paper
