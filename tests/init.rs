@@ -109,6 +109,35 @@ async fn answers_on_stdin_with_json_print_one_object() {
     );
 }
 
+#[tokio::test]
+async fn in_a_repository_valency_toml_is_kept_out_of_git() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let git = std::process::Command::new("git")
+        .current_dir(folder.path())
+        .args(["init", "--quiet"])
+        .status()
+        .unwrap();
+    assert!(git.success());
+    let server = hub().await;
+    Mock::given(method("POST"))
+        .and(path("/api/cli/v1/check"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+
+    valency(home.path(), folder.path(), &server.uri())
+        .args(["init", "--answers", "-", "--json"])
+        .write_stdin(ANSWERS)
+        .assert()
+        .success();
+
+    assert_eq!(
+        fs::read_to_string(folder.path().join(".gitignore")).unwrap(),
+        "# Holds author emails\nvalency.toml\n"
+    );
+}
+
 #[test]
 fn without_a_terminal_it_exits_2_before_reading_the_token() {
     let dir = tempfile::tempdir().unwrap();

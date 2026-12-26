@@ -4,6 +4,7 @@
   pkg-config,
   aws-lc,
   cacert,
+  gitMinimal,
 }:
 let
   cargoToml = lib.importTOML ../Cargo.toml;
@@ -44,7 +45,11 @@ rustPlatform.buildRustPackage {
 
   # The HTTP client loads the system CA store even for 127.0.0.1 test servers,
   # and the sandbox has none.
-  nativeCheckInputs = [ cacert ];
+  # Some tests make a Git repository.
+  nativeCheckInputs = [
+    cacert
+    gitMinimal
+  ];
 
   # Tests bind wiremock servers on 127.0.0.1, which the macOS sandbox blocks by default.
   __darwinAllowLocalNetworking = true;

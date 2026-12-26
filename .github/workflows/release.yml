@@ -216,6 +216,9 @@ jobs:
           echo "EOF" >> "$GITHUB_OUTPUT"
 
           cp dist-manifest.json "$BUILD_MANIFEST_NAME"
+      # dist can't run a step after the install, so add one to the installers it wrote
+      - name: Have the installers install the agent skills
+        run: cargo xtask installer-skills target/distrib
       - name: "Upload artifacts"
         uses: actions/upload-artifact@v7
         with:

@@ -10,7 +10,8 @@ metadata:
 
 Gather the researcher's answers, then use `valency` to check and upload an unpublished draft.
 The researcher previews and publishes it on Hub. For Valency's review (wait, read, respond, mark
-done), read `references/reviews.md`.
+done), read `references/reviews.md`. To revise and resubmit until a review finds nothing major, use the
+`valency-review-loop` skill.
 
 Read `valency <command> --help` before first use. `valency init --help` includes example answers.
 Use a non-interactive shell and `--json`. Follow `next` on failure. When `who` is `researcher`,
@@ -80,7 +81,8 @@ Hub reads the title and abstract from the paper. Set them only when the research
   keep it outside the paper folder and delete it after success. It contains author emails.
 - **`valency.toml`** holds the answers. `init` writes the complete answers; `authors import`
   and `authors draft` write only its author list, preserving other fields and comments. To
-  change other answers, rerun `init`, adding `--yes` when authorized to replace them.
+  change other answers, rerun `init`, adding `--yes` when authorized to replace them. It holds
+  author emails: the CLI adds it to `.gitignore`, and only the researcher decides to commit it.
 - **The `[hub]` table** in `valency.toml` links the folder to its submission and paper on Hub.
   `submit` keeps it up to date; leave it in place.
 

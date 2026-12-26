@@ -16,7 +16,7 @@ Commands that operate on a paper folder (`init`, `authors`, `submit`, `status`, 
 
 ## `valency init`
 
-Ask the submission questions, validate answers with Hub, and write `valency.toml`.
+Ask the submission questions, validate answers with Hub, and write `valency.toml`. In a Git repository, it also adds `valency.toml` to the folder's `.gitignore`. [Why, and how to commit it anyway](valency-toml.md#git)
 
 ```sh
 valency init [OPTIONS] [DIR]
@@ -311,7 +311,14 @@ Exit codes: `2` for a missing flag (`review_input_required`), an input Hub won't
 
 ## `valency skill`
 
-Print or install the embedded agent skill: `SKILL.md` and the files under `references/`. Sends nothing to Hub. `valency skill` prints every file, `SKILL.md` first and each reference after a `<!-- path -->` line; with `--json`, it prints one object whose `files` maps each path to its text.
+Print or install the embedded agent skills. Sends nothing to Hub.
+
+| Skill | Use |
+| --- | --- |
+| `valency` | Submit a paper or a new version, and wait for, read and respond to its review. |
+| `valency-review-loop` | Repeat the review: check each finding, revise the paper, reply and resubmit until nothing major is left, then ask about publishing. It uses the `valency` skill. |
+
+`valency skill` prints every file: the `valency` skill's `SKILL.md`, then each other file after a `<!-- path -->` line. With `--json`, it prints one object whose `files` maps each path to its text. Paths in the `valency` skill are relative to its folder; the other skill's start with `valency-review-loop/`.
 
 ```sh
 valency skill
@@ -320,10 +327,12 @@ valency skill install [--project | --global]
 
 | Flag | Description |
 | --- | --- |
-| `--project` | Install into `.agents/skills/valency` and `.claude/skills/valency` in the current folder. This is the default. Conflicts with `--global`. |
-| `--global` | Install into `~/.agents/skills/valency` and `~/.claude/skills/valency`. |
+| `--project` | Install both skills into `.agents/skills` and `.claude/skills` in the current folder. This is the default. Conflicts with `--global`. |
+| `--global` | Install both skills into `~/.agents/skills` and `~/.claude/skills`. |
 
-Running `valency skill install` again overwrites the installed skill with the copy embedded in your current `valency` version.
+The `curl` and PowerShell installers and `valency upgrade` install both skills into your home folder, as `--global` does, except that they leave a skill of the same name that `valency` didn't install. Set `VALENCY_NO_SKILLS=1` to skip this.
+
+Running `valency skill install` again overwrites the folders `valency` and `valency-review-loop` with the copies embedded in your current `valency` version. Other skills stay as they are.
 
 ---
 
@@ -336,6 +345,7 @@ valency upgrade [--json]
 ```
 
 - Updates only to stable releases. Never moves to a release candidate.
+- Updates the agent skills in `~/.agents/skills` and `~/.claude/skills` too, unless `VALENCY_NO_SKILLS=1` is set.
 - Updates only a copy that the `curl` or PowerShell installer installed. For a copy that a package manager installed, it fails with `upgrade_unavailable` and names the command to run instead. The same command is in the JSON error's `next` field.
 
   | Installed by | Command it names |
@@ -369,6 +379,7 @@ To check access, run `valency init --questions --json` in an empty folder. It wr
 | `CI`, `BUILD_NUMBER`, `RUN_ID` | When any of these is non-empty, disables the daily update check. (The check is also skipped when stdin, stdout, or stderr is not a terminal, or with `--json` or `--yes`.) |
 | `VALENCY_INSTALL_DIR` | Target folder used by the install script. |
 | `VALENCY_NO_MODIFY_PATH` | Set to `1` during installation to leave shell profiles unchanged. |
+| `VALENCY_NO_SKILLS` | Set to `1` while installing or upgrading to leave `~/.agents/skills` and `~/.claude/skills` unchanged. |
 | `NO_COLOR` | When present with any value, disables ANSI color output. |
 | `TERM` | Set to `dumb` to disable banners and terminal animations. |
 

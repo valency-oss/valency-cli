@@ -40,6 +40,7 @@ jobs:
       - run: cargo build --locked && cargo xtask local-hub --smoke target/debug/valency
       - run: cargo xtask gen-wire && git diff --exit-code src/hub/wire.rs
       - run: agentskills validate skills/valency
+      - run: agentskills validate skills/valency-review-loop
       - run: cargo deny check
 
   cross-os:

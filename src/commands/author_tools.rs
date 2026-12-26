@@ -67,6 +67,7 @@ pub async fn run(command: AuthorsCommand, json: bool) -> Result<(), CliError> {
                 source,
             })?;
             written = true;
+            crate::git::keep_private(&ui, path);
             ui.success(
                 "Saved authors to valency.toml. Run valency init to complete the submission.",
             );

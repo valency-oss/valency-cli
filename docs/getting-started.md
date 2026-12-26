@@ -40,7 +40,7 @@ Next, `valency init` walks through five sections:
 4. **Authors.** Review your saved author list if you have one. Otherwise, Valency drafts the list from LaTeX. Authors can't be drafted from a PDF, so for a PDF the list starts with your account name; add your co-authors here, or on Hub before you publish. You can edit names, order, affiliations, and ORCID iDs, and add co-authors. Every co-author requires an email address.
 5. **Confirmation.** Confirm that you are an author of the work or are authorized to submit it for an organization on the byline.
 
-When you finish, `valency init` validates your answers with Hub and writes `valency.toml` in the folder. After the optional agent skill prompt, it shows the manuscript, destination, and commands to create a private draft or preview the files first.
+When you finish, `valency init` validates your answers with Hub and writes `valency.toml` in the folder. In a Git repository, it also adds the file to `.gitignore`, because it holds author emails. If you don't have the agent skills yet, it offers them once. Then it shows the manuscript, destination, and commands to create a private draft or preview the files first.
 
 ## 4. Check what will be sent
 

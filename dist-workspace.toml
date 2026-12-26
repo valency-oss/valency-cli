@@ -13,8 +13,9 @@ pr-run-mode = "plan"
 dispatch-releases = true
 precise-builds = true
 install-updater = false
-# release.yml copies dist-manifest.json into the release itself, which dist's template doesn't do.
-# Keep that step when dist init regenerates the file
+# release.yml copies dist-manifest.json into the release itself, and has the installers install the
+# agent skills (cargo xtask installer-skills). dist's template does neither: keep both steps when
+# dist init regenerates the file
 allow-dirty = ["ci"]
 
 [dist.github-custom-runners]

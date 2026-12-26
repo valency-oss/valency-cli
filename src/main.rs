@@ -6,6 +6,7 @@ mod commands;
 mod config;
 mod duration;
 mod exit;
+mod git;
 #[cfg_attr(not(test), expect(dead_code, reason = "init and submit call the rest"))]
 mod hub;
 mod next;

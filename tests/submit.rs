@@ -179,6 +179,37 @@ async fn a_ready_folder_is_finalized_in_one_run() {
     );
 }
 
+/// For a valency.toml an older version wrote.
+#[tokio::test]
+async fn in_a_repository_submit_keeps_valency_toml_out_of_git() {
+    let server = MockServer::start().await;
+    finalizes_one(&server).await;
+    let dir = folder("");
+    let git = Process::new("git")
+        .current_dir(dir.path())
+        .args(["init", "--quiet"])
+        .status()
+        .unwrap();
+    assert!(git.success());
+
+    let out = valency(&server, &dir, &["submit", "--json"])
+        .output()
+        .unwrap();
+
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(
+        stderr.matches("Added valency.toml to .gitignore").count(),
+        1,
+        "{stderr}"
+    );
+    assert!(
+        fs::read_to_string(dir.path().join(".gitignore"))
+            .unwrap()
+            .ends_with("# Holds author emails\nvalency.toml\n")
+    );
+}
+
 #[tokio::test]
 async fn in_review_with_no_terminal_needs_yes() {
     let server = MockServer::start().await;

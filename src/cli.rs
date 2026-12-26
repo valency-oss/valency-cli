@@ -68,7 +68,8 @@ fn with_rate_limit_exit(what: &str, exit_2: Option<&str>) -> String {
 
 fn init_help() -> String {
     with_rate_limit_exit(
-        "Writes valency.toml, and adds its authors to your author book.\n\
+        "Writes valency.toml, and adds its authors to your author book. In a Git repository, it adds\n\
+         valency.toml to .gitignore, because it holds author emails.\n\
          Sends the answers to Hub, which checks them before valency.toml is written.\n\
          Without --answers, it asks the questions at a terminal. When the folder could be read more\n\
          than one way (a LaTeX main file and a PDF at the top level, several main files, or several\n\
@@ -101,7 +102,8 @@ fn init_help() -> String {
 
 const SUBMIT_HELP: &str = "\
 Writes valency.toml's [hub] table, which links this folder to its submission and paper on Hub,
-review_choice when it asks for one, and pdf or tex when it asks which file is the paper.
+review_choice when it asks for one, and pdf or tex when it asks which file is the paper. In a Git
+repository, it adds valency.toml to .gitignore, unless the file is committed already.
 Sends Hub the files `valency submit --dry-run` lists, as one archive, and valency.toml's answers.
 Hub makes an unpublished draft; you preview and publish it on Hub.
 
@@ -204,8 +206,9 @@ const UPGRADE_HELP: &str = "\
 When a newer release exists, writes it over this copy by running that release's installer into
 the folder valency's install receipt names. The installer also updates your shell profiles or
 user Path when the receipt says it changed them at install, and on Windows the old copy stays
-beside the new one as valency.exe.old. Sends nothing to Hub; it reads the latest release from
-github.com/valency-oss/valency-cli.
+beside the new one as valency.exe.old. It installs the new version's agent skills into
+~/.agents/skills and ~/.claude/skills too, unless VALENCY_NO_SKILLS=1 is set. Sends nothing to
+Hub; it reads the latest release from github.com/valency-oss/valency-cli.
 
 A copy that Homebrew, pip, uv, pipx or Nix installed fails with upgrade_unavailable and names
 that package manager's update command, for example brew upgrade valency.
@@ -436,8 +439,12 @@ fn reviews_show_help() -> String {
 }
 
 const SKILL_INSTALL_HELP: &str = "\
-Writes .agents/skills/valency and .claude/skills/valency in this folder, or in your home folder
-with --global. Sends nothing to Hub.";
+Installs two skills: valency, to submit a paper and answer its review, and valency-review-loop, to
+repeat that until nothing major is left. The curl and PowerShell installers, and valency upgrade,
+already do this for your home folder. Writes .agents/skills/valency,
+.agents/skills/valency-review-loop, .claude/skills/valency and .claude/skills/valency-review-loop
+in this folder, or in your home folder with --global, replacing any that are there. Sends nothing
+to Hub.";
 
 fn init_long_help() -> String {
     format!(
@@ -602,7 +609,7 @@ pub enum Command {
         dir: Option<PathBuf>,
     },
 
-    /// Print the agent skill's instructions, or install the skill
+    /// Print the agent skills' instructions, or install the skills
     #[command(after_help = SKILL_HELP)]
     Skill {
         #[command(subcommand)]
@@ -1011,7 +1018,7 @@ impl AuthorsCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum SkillCommand {
-    /// Install the agent skill for the agents in this folder, or for all your projects
+    /// Install the agent skills for the agents in this folder, or for all your projects
     #[command(after_help = SKILL_INSTALL_HELP)]
     Install {
         /// Install into .agents/skills and .claude/skills in this folder (the default)
@@ -1021,6 +1028,10 @@ pub enum SkillCommand {
         /// Install into ~/.agents/skills and ~/.claude/skills
         #[arg(long)]
         global: bool,
+
+        /// Run by the release installer: --global, but leaves a skill that valency didn't install
+        #[arg(long, hide = true, conflicts_with_all = ["project", "global"])]
+        from_installer: bool,
     },
 }
 
@@ -1763,9 +1774,16 @@ async fn command(mut cli: Cli) -> Exit {
         }
         Command::Skill { command: None } => commands::skill::print(cli.json),
         Command::Skill {
-            command: Some(SkillCommand::Install { global, .. }),
+            command:
+                Some(SkillCommand::Install {
+                    global,
+                    from_installer,
+                    ..
+                }),
         } => {
-            let scope = if global {
+            let scope = if from_installer {
+                commands::skill::Scope::Installer
+            } else if global {
                 commands::skill::Scope::Global
             } else {
                 commands::skill::Scope::Project
@@ -1968,7 +1986,9 @@ async fn init(
     let hub = Hub::from_env()?;
     let book = AuthorsBook::open();
     let install_skill = || commands::skill::install(commands::skill::Scope::Project, false);
-    commands::init::init(&hub, root, &ui, book, ready, json, Some(&install_skill)).await
+    let offer: Option<&dyn Fn() -> Result<(), CliError>> =
+        (!commands::skill::installed_globally()).then_some(&install_skill);
+    commands::init::init(&hub, root, &ui, book, ready, json, offer).await
 }
 
 async fn questions(json: bool, paper: Option<Choice>) -> Result<(), CliError> {

@@ -24,6 +24,8 @@ curl -fsSL https://hub.valency.io/install.sh | sh
 powershell -ExecutionPolicy ByPass -c "irm https://hub.valency.io/install.ps1 | iex"
 ```
 
+The installer also adds two agent skills for all your projects, so Claude Code, Codex, and other agents can use `valency` right away. [Agent skills](#automation-and-ci)
+
 Open a new terminal and run `valency --version`. To install a specific version, use the installer attached to that release. [All releases](https://github.com/valency-oss/valency-cli/releases)
 
 ## Connect to Hub
@@ -87,7 +89,7 @@ If you asked for Valency's review, wait for it with `valency reviews status --wa
 
 ## Automation and CI
 
-`valency skill install` adds the submission workflow to the current project for Codex, Claude Code, and other agents. For scripts, `--json` produces machine-readable output and `init --answers FILE` accepts prepared answers. [CI and AI agents](docs/ci-and-agents.md)
+`valency` comes with two skills for Codex, Claude Code, and other agents: `valency` submits a paper and answers its review, and `valency-review-loop` repeats that until a review finds nothing major. The installer puts both in `~/.agents/skills` and `~/.claude/skills`, and `valency upgrade` updates them. To add them to one project instead, run `valency skill install` in it. For scripts, `--json` produces machine-readable output and `init --answers FILE` accepts prepared answers. [CI and AI agents](docs/ci-and-agents.md)
 
 ## Documentation
 
@@ -106,6 +108,7 @@ If you asked for Valency's review, wait for it with `valency reviews status --wa
 - **Platforms.** Native binaries are available for Apple Silicon and Intel Macs, ARM64 and x86-64 Linux, and x86-64 Windows. No Python or Node runtime is needed.
 - **Install folder.** The installer adds `~/.local/bin` (Windows uses `%USERPROFILE%\.local\bin`) to your `PATH` by default. Set `VALENCY_INSTALL_DIR` to choose another folder, or `VALENCY_NO_MODIFY_PATH=1` to manage `PATH` yourself.
 - **Updates.** Run `valency upgrade` to install the latest stable release. At a terminal, `valency` also checks once a day and asks `Update now? [Y/n/s]`. Set `VALENCY_NO_UPDATE_CHECK=1` to turn the check off.
+- **Agent skills.** Set `VALENCY_NO_SKILLS=1` when you install or upgrade to leave `~/.agents` and `~/.claude` alone. Neither replaces a skill of the same name that `valency` didn't install.
 - **Package managers.** See [Package managers](#package-managers).
 - **macOS signing.** macOS binaries are ad-hoc signed and not notarized. The `curl` installer works. macOS Gatekeeper blocks archives that you download in a browser. [Troubleshooting](docs/troubleshooting.md#macos-gatekeeper-blocks-a-downloaded-archive)
 

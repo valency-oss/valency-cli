@@ -7,12 +7,29 @@ use serde_json::json;
 use crate::cli::CliError;
 use crate::output::{self, errln, outln};
 
-const FILES: &[(&str, &str)] = &[
-    ("SKILL.md", include_str!("../../skills/valency/SKILL.md")),
-    (
-        "references/reviews.md",
-        include_str!("../../skills/valency/references/reviews.md"),
-    ),
+struct Skill {
+    name: &'static str,
+    files: &'static [(&'static str, &'static str)],
+}
+
+const SKILLS: [Skill; 2] = [
+    Skill {
+        name: "valency",
+        files: &[
+            ("SKILL.md", include_str!("../../skills/valency/SKILL.md")),
+            (
+                "references/reviews.md",
+                include_str!("../../skills/valency/references/reviews.md"),
+            ),
+        ],
+    },
+    Skill {
+        name: "valency-review-loop",
+        files: &[(
+            "SKILL.md",
+            include_str!("../../skills/valency-review-loop/SKILL.md"),
+        )],
+    },
 ];
 
 const VERSION_STAMP: &str = "{{CLI_VERSION}}";
@@ -25,32 +42,53 @@ pub fn installed_in(root: &Path) -> bool {
         .any(|[agent, skills]| root.join(agent).join(skills).join("valency").exists())
 }
 
+/// Whether the agents have the skills for every project, as the release installer leaves them.
+pub fn installed_globally() -> bool {
+    std::env::home_dir().is_some_and(|home| installed_in(&home))
+}
+
 pub enum Scope {
     Project,
     Global,
+    /// `Global`, run by the release installer. Nobody asked for it by name, so it replaces only
+    /// what valency installed.
+    Installer,
 }
 
-fn files() -> impl Iterator<Item = (&'static str, String)> {
-    FILES.iter().map(|&(path, text)| {
-        let text = if path == "SKILL.md" {
-            text.replace(VERSION_STAMP, env!("CARGO_PKG_VERSION"))
-        } else {
-            text.to_owned()
-        };
-        (path, text)
+impl Skill {
+    fn files(&self) -> impl Iterator<Item = (&'static str, String)> {
+        self.files.iter().map(|&(path, text)| {
+            let text = if path == "SKILL.md" {
+                text.replace(VERSION_STAMP, env!("CARGO_PKG_VERSION"))
+            } else {
+                text.to_owned()
+            };
+            (path, text)
+        })
+    }
+}
+
+/// Every skill's files as `valency skill` names them. The first skill's paths stay bare, as they
+/// were when it was the only one; another skill's start with its folder.
+fn printed_files() -> impl Iterator<Item = (String, String)> {
+    SKILLS.iter().enumerate().flat_map(|(i, skill)| {
+        skill.files().map(move |(path, text)| match i {
+            0 => (path.to_owned(), text),
+            _ => (format!("{}/{path}", skill.name), text),
+        })
     })
 }
 
 pub fn print(json: bool) -> Result<(), CliError> {
     if json {
-        let files: serde_json::Map<_, _> = files()
-            .map(|(path, text)| (path.to_owned(), text.into()))
+        let files: serde_json::Map<_, _> = printed_files()
+            .map(|(path, text)| (path, text.into()))
             .collect();
         outln!("{}", json!({ "files": files }));
         return Ok(());
     }
     let mut out = String::new();
-    for (path, text) in files() {
+    for (path, text) in printed_files() {
         if path != "SKILL.md" {
             out += &format!("\n<!-- {path} -->\n\n");
         }
@@ -63,35 +101,66 @@ pub fn print(json: bool) -> Result<(), CliError> {
 pub fn install(scope: Scope, json: bool) -> Result<(), CliError> {
     let base = match scope {
         Scope::Project => PathBuf::from("."),
-        Scope::Global => std::env::home_dir().ok_or_else(|| CliError::SkillInstall {
-            path: PathBuf::from("~"),
-            source: io::Error::new(io::ErrorKind::NotFound, "the home folder isn't set"),
-        })?,
+        Scope::Global | Scope::Installer => {
+            std::env::home_dir().ok_or_else(|| CliError::SkillInstall {
+                path: PathBuf::from("~"),
+                source: io::Error::new(io::ErrorKind::NotFound, "the home folder isn't set"),
+            })?
+        }
     };
     let mut installed = Vec::new();
+    let mut kept = Vec::new();
     for [agent, skills] in AGENT_SKILL_DIRS {
-        let target = base.join(agent).join(skills).join("valency");
-        replace_with_skill(&target).map_err(|source| CliError::SkillInstall {
-            path: target.clone(),
-            source,
-        })?;
-        installed.push(match scope {
-            Scope::Project => target.strip_prefix(".").unwrap_or(&target).to_owned(),
-            Scope::Global => target,
-        });
+        for skill in &SKILLS {
+            let target = base.join(agent).join(skills).join(skill.name);
+            if matches!(scope, Scope::Installer) && !free_or_ours(&target) {
+                kept.push(target.display().to_string());
+                continue;
+            }
+            replace_with_skill(&target, skill).map_err(|source| CliError::SkillInstall {
+                path: target.clone(),
+                source,
+            })?;
+            installed.push(match scope {
+                Scope::Project => target.strip_prefix(".").unwrap_or(&target).to_owned(),
+                Scope::Global | Scope::Installer => target,
+            });
+        }
     }
     let shown: Vec<String> = installed.iter().map(|p| p.display().to_string()).collect();
-    errln!(
-        "Installed the Valency skill for your agents: {}",
-        shown.join(", ")
-    );
+    if !shown.is_empty() {
+        errln!(
+            "Installed the Valency skills for your agents: {}",
+            shown.join(", ")
+        );
+    }
+    if !kept.is_empty() {
+        errln!(
+            "Left these as they were, because valency didn't install them: {}. To replace them, \
+             run valency skill install --global.",
+            kept.join(", ")
+        );
+    }
     if json {
         outln!("{}", json!({ "status": "installed", "paths": shown }));
     }
     Ok(())
 }
 
-fn replace_with_skill(target: &Path) -> io::Result<()> {
+/// Nothing is there, or a copy with the version stamp each installed SKILL.md has. A path that
+/// can't be read counts as free, so that installing reports why.
+fn free_or_ours(target: &Path) -> bool {
+    match fs::symlink_metadata(target) {
+        Ok(meta) => {
+            meta.is_dir()
+                && fs::read_to_string(target.join("SKILL.md"))
+                    .is_ok_and(|text| text.contains("\n  cli_version: \""))
+        }
+        Err(_) => true,
+    }
+}
+
+fn replace_with_skill(target: &Path, skill: &Skill) -> io::Result<()> {
     match fs::symlink_metadata(target) {
         Ok(meta) if meta.is_dir() => fs::remove_dir_all(target)?,
         Ok(_) => {
@@ -100,7 +169,7 @@ fn replace_with_skill(target: &Path) -> io::Result<()> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
         Err(err) => return Err(err),
     }
-    for (path, text) in files() {
+    for (path, text) in skill.files() {
         let dest = target.join(path);
         fs::create_dir_all(dest.parent().expect("a file in the skill folder"))?;
         fs::write(dest, text)?;
@@ -117,14 +186,19 @@ mod tests {
     use super::*;
     use crate::cli::Cli;
 
-    const SKILL_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/skills/valency");
+    const SKILLS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/skills");
 
-    fn skill_md() -> &'static str {
-        FILES[0].1
+    fn skill_md(skill: &Skill) -> &'static str {
+        assert_eq!(skill.files[0].0, "SKILL.md", "{}", skill.name);
+        skill.files[0].1
+    }
+
+    fn texts() -> impl Iterator<Item = &'static str> {
+        SKILLS.iter().flat_map(|s| s.files.iter().map(|&(_, t)| t))
     }
 
     #[test]
-    fn embeds_every_file_in_the_skill_folder() {
+    fn embeds_every_file_in_the_skills_folder() {
         fn walk(dir: &Path, root: &Path, out: &mut BTreeSet<String>) {
             for entry in fs::read_dir(dir).unwrap() {
                 let path = entry.unwrap().path();
@@ -138,41 +212,59 @@ mod tests {
             }
         }
         let mut on_disk = BTreeSet::new();
-        walk(Path::new(SKILL_DIR), Path::new(SKILL_DIR), &mut on_disk);
-        let embedded: BTreeSet<String> = FILES.iter().map(|(p, _)| p.to_string()).collect();
+        walk(Path::new(SKILLS_DIR), Path::new(SKILLS_DIR), &mut on_disk);
+        let embedded: BTreeSet<String> = SKILLS
+            .iter()
+            .flat_map(|s| s.files.iter().map(|(p, _)| format!("{}/{p}", s.name)))
+            .collect();
         assert_eq!(embedded, on_disk);
     }
 
     #[test]
     fn frontmatter_follows_the_agent_skills_rules() {
-        let rest = skill_md().strip_prefix("---\n").expect("frontmatter first");
-        let (front, body) = rest.split_once("\n---\n").expect("frontmatter closes");
-        let value = |key: &str| {
-            front
-                .lines()
-                .find_map(|line| line.strip_prefix(&format!("{key}: ")))
-                .unwrap_or_else(|| panic!("frontmatter has no {key}"))
-        };
-        assert_eq!(value("name"), "valency", "name matches the folder");
-        let description = value("description");
-        assert!(!description.is_empty() && description.chars().count() <= 1024);
-        assert!(front.contains(&format!("  cli_version: \"{VERSION_STAMP}\"")));
-        assert!(
-            body.lines().count() < 150,
-            "SKILL.md's body is over 150 lines; push what only some branches need into the CLI's help"
-        );
+        for skill in &SKILLS {
+            let name = skill.name;
+            let rest = skill_md(skill)
+                .strip_prefix("---\n")
+                .expect("frontmatter first");
+            let (front, body) = rest.split_once("\n---\n").expect("frontmatter closes");
+            let value = |key: &str| {
+                front
+                    .lines()
+                    .find_map(|line| line.strip_prefix(&format!("{key}: ")))
+                    .unwrap_or_else(|| panic!("{name}: frontmatter has no {key}"))
+            };
+            assert_eq!(value("name"), name, "name matches the folder");
+            let description = value("description");
+            assert!(!description.is_empty() && description.chars().count() <= 1024);
+            assert!(front.contains(&format!("  cli_version: \"{VERSION_STAMP}\"")));
+            assert!(
+                body.lines().count() < 150,
+                "{name}: SKILL.md's body is over 150 lines; push what only some branches need into the CLI's help"
+            );
+        }
+    }
+
+    #[test]
+    fn the_skills_point_to_each_other() {
+        let [valency, review_loop] = &SKILLS;
+        assert!(skill_md(valency).contains("`valency-review-loop`"));
+        assert!(skill_md(review_loop).contains("`valency` skill"));
+        assert!(skill_md(review_loop).contains("`references/reviews.md`"));
     }
 
     #[test]
     fn each_reference_file_stays_short_and_names_the_reviews_commands() {
-        for (path, text) in &FILES[1..] {
+        for (path, text) in SKILLS.iter().flat_map(|s| &s.files[1..]) {
             assert!(path.starts_with("references/"), "{path}");
             assert!(
                 text.lines().count() < 150,
                 "{path} is over 150 lines; push what only some branches need into the CLI's help"
             );
         }
-        let reviews = FILES
+        let valency = &SKILLS[0];
+        let reviews = valency
+            .files
             .iter()
             .find(|(path, _)| *path == "references/reviews.md")
             .expect("the reviews reference")
@@ -183,19 +275,15 @@ mod tests {
         ] {
             assert!(reviews.contains(expected), "{expected}");
         }
-        assert!(skill_md().contains("`references/reviews.md`"));
+        assert!(skill_md(valency).contains("`references/reviews.md`"));
     }
 
     #[test]
     fn the_version_is_stamped_into_skill_md() {
-        let stamped: Vec<_> = files().collect();
-        assert!(
-            stamped[0]
-                .1
-                .contains(&format!("cli_version: \"{}\"", env!("CARGO_PKG_VERSION")))
-        );
-        for (path, text) in &stamped {
+        let stamp = format!("cli_version: \"{}\"", env!("CARGO_PKG_VERSION"));
+        for (path, text) in printed_files() {
             assert!(!text.contains(VERSION_STAMP), "{path}");
+            assert_eq!(text.contains(&stamp), path.ends_with("SKILL.md"), "{path}");
         }
     }
 
@@ -257,7 +345,7 @@ mod tests {
     fn every_command_in_the_skill_exists_with_its_flags() {
         let mut root = Cli::command();
         root.build();
-        let lines: Vec<String> = FILES.iter().flat_map(|(_, t)| invocations(t)).collect();
+        let lines: Vec<String> = texts().flat_map(invocations).collect();
         assert!(lines.contains(&"valency submit --json --wait 90s".to_owned()));
         let errors: Vec<String> = lines
             .iter()
@@ -283,9 +371,8 @@ mod tests {
         root.build();
         let mut known = BTreeSet::new();
         longs(&root, &mut known);
-        let named: Vec<&str> = FILES
-            .iter()
-            .flat_map(|(_, text)| text.split('`').skip(1).step_by(2))
+        let named: Vec<&str> = texts()
+            .flat_map(|text| text.split('`').skip(1).step_by(2))
             .filter_map(|span| span.strip_prefix("--"))
             .filter_map(|flag| flag.split(' ').next())
             .collect();
@@ -372,7 +459,7 @@ mod tests {
     fn every_code_and_field_the_skill_names_is_one_hub_or_the_cli_sends() {
         let contract = include_str!("../../contract/cli_v1.openapi.json");
         let source = cli_source();
-        let named: Vec<&str> = FILES.iter().flat_map(|(_, text)| names(text)).collect();
+        let named: Vec<&str> = texts().flat_map(names).collect();
         for expected in ["confirmation_needed", "review_url", "finalized_by"] {
             assert!(named.contains(&expected), "{expected}: {named:?}");
         }
