@@ -1,6 +1,7 @@
 mod error;
 mod filter;
 mod lifecycle;
+mod manage_uploads;
 mod render;
 mod report;
 mod request;
@@ -20,6 +21,7 @@ pub use error::{UncertainCause, Write};
 pub use filter::{FilterFlags, KindFlag, Level, SeverityFlag, StateFlag};
 pub(super) use lifecycle::ReviewState;
 pub use lifecycle::{Wait, jitter};
+pub use manage_uploads::{list_uploads, remove_upload};
 pub use request::{RequestOptions, request};
 pub use respond::{
     BodySource, ChangeOptions, DoneOptions, RespondOptions, delete, done, edit, respond,

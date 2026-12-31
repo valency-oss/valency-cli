@@ -375,6 +375,34 @@ fn review_uploads(runner: &Runner) -> Result<()> {
         again["files"][0]["outcome"] == "already_uploaded",
         "expected the same file to be stored once, got {again}"
     );
+
+    let list = ["reviews", "uploads", "--collection", page];
+    let listed = runner.run(&list, 0, Some("tok_fixture"), None)?;
+    ensure!(
+        listed["uploads"].as_array().is_some_and(|u| u.len() == 1)
+            && listed["uploads"][0]["upload_id"] == mixed["upload_id"],
+        "expected the one upload that stored a review, got {listed}"
+    );
+    let id = mixed["upload_id"].as_str().context("missing upload_id")?;
+    let remove = |code, yes: &[&str]| {
+        let args = [&["reviews", "remove-upload", id], yes].concat();
+        runner.run(&args, code, Some("tok_fixture"), None)
+    };
+    let unasked = remove(2, &[])?;
+    ensure!(
+        unasked["error"]["code"] == "confirmation_needed",
+        "expected confirmation_needed without --yes, got {unasked}"
+    );
+    let removed = remove(0, &["--yes"])?;
+    ensure!(
+        removed["status"] == "removed" && removed["reviews"] == 1,
+        "expected one removed review, got {removed}"
+    );
+    let gone = remove(1, &["--yes"])?;
+    ensure!(
+        gone["error"]["code"] == "review_upload_not_found",
+        "expected a repeated removal to find nothing, got {gone}"
+    );
     Ok(())
 }
 

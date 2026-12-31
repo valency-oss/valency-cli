@@ -34,6 +34,9 @@ pub struct ReviewUpload {
     pub id: ReviewUploadId,
     pub collection: CollectionId,
     pub collection_name: String,
+    pub created_at: jiff::Timestamp,
+    pub review_count: i64,
+    pub uploaded_by_you: bool,
 }
 
 impl From<wire::ReviewUploadV1> for ReviewUpload {
@@ -42,6 +45,9 @@ impl From<wire::ReviewUploadV1> for ReviewUpload {
             id: ReviewUploadId(w.id),
             collection: CollectionId(w.collection.id),
             collection_name: w.collection.name,
+            created_at: w.created_at,
+            review_count: w.reviews,
+            uploaded_by_you: w.uploaded_by_you,
         }
     }
 }

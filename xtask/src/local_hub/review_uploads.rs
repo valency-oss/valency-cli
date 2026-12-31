@@ -57,6 +57,14 @@ impl ReviewUploads {
             self.stored_files_by_upload.insert(id.clone(), Vec::new());
             return Ok((201, Some(self.shown(&id))));
         }
+        if method == "GET" && route == "collections/{collection_id}/review-uploads" {
+            let held = self
+                .stored_files_by_upload
+                .iter()
+                .filter(|(_, files)| !files.is_empty());
+            let uploads: Vec<Value> = held.map(|(id, _)| self.shown(id)).collect();
+            return Ok((200, Some(json!({ "uploads": uploads }))));
+        }
         let id = params.get("upload_id").context("missing upload_id")?;
         if !self.stored_files_by_upload.contains_key(id) {
             return Ok(refused(
@@ -64,6 +72,15 @@ impl ReviewUploads {
                 "review_upload_not_found",
                 "There is no upload with that id that you can add to or remove.",
             ));
+        }
+        if route == "review-uploads/{upload_id}" {
+            let upload = self.shown(id);
+            if method == "DELETE" {
+                self.stored_files_by_upload.remove(id);
+                let removed = json!({ "id": id, "reviews": upload["reviews"] });
+                return Ok((200, Some(removed)));
+            }
+            return Ok((200, Some(upload)));
         }
         ensure!(
             method == "POST" && route == "review-uploads/{upload_id}/reviews",

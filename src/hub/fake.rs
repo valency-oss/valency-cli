@@ -82,6 +82,8 @@ pub enum Call {
         upload: ReviewUploadId,
         names: Vec<String>,
     },
+    ReviewUpload(ReviewUploadId),
+    RemoveReviewUpload(ReviewUploadId),
 }
 
 type Queue<T, E = HubError> = VecDeque<Result<T, E>>;
@@ -129,6 +131,8 @@ routes! {
     request_valency_review / request_valency_review_replies: RequestedReview;
     open_review_upload / open_review_upload_replies: ReviewUpload;
     add_review_files / add_review_files_replies: Vec<ReviewFileOutcome>;
+    review_upload / review_upload_replies: ReviewUpload;
+    remove_review_upload / remove_review_upload_replies: i64;
 }
 
 #[derive(Default)]
@@ -389,6 +393,23 @@ impl HubApi for FakeHub {
         self.slow(self.answer(call, |r| &mut r.add_review_files))
             .await
     }
+
+    async fn review_uploads(
+        &self,
+        _collection: CollectionId,
+    ) -> Result<Vec<ReviewUpload>, HubError> {
+        Ok(vec![review_upload()])
+    }
+
+    async fn review_upload(&self, upload: ReviewUploadId) -> Result<ReviewUpload, HubError> {
+        self.answer(Call::ReviewUpload(upload), |r| &mut r.review_upload)
+    }
+
+    async fn remove_review_upload(&self, upload: ReviewUploadId) -> Result<i64, HubError> {
+        let call = Call::RemoveReviewUpload(upload);
+        self.slow(self.answer(call, |r| &mut r.remove_review_upload))
+            .await
+    }
 }
 
 pub fn review_snapshot() -> ReviewSnapshot {
@@ -409,6 +430,13 @@ pub const RESPONSE: ResponseId =
 pub fn review_response() -> ReviewResponse {
     let w: super::wire::ReviewResponseV1 =
         serde_json::from_value(super::tests::example("ReviewResponseV1"))
+            .expect("the example parses");
+    w.into()
+}
+
+pub fn review_upload() -> ReviewUpload {
+    let w: super::wire::ReviewUploadV1 =
+        serde_json::from_value(super::tests::example("ReviewUploadV1"))
             .expect("the example parses");
     w.into()
 }

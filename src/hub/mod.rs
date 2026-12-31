@@ -115,6 +115,12 @@ pub trait HubApi {
         upload: ReviewUploadId,
         batch: &ReviewFileBatch,
     ) -> Result<Vec<ReviewFileOutcome>, HubError>;
+    /// The collection's newest uploads that hold a review, newest first.
+    async fn review_uploads(&self, collection: CollectionId)
+    -> Result<Vec<ReviewUpload>, HubError>;
+    async fn review_upload(&self, upload: ReviewUploadId) -> Result<ReviewUpload, HubError>;
+    /// Removes the upload and its reviews, and answers how many those were.
+    async fn remove_review_upload(&self, upload: ReviewUploadId) -> Result<i64, HubError>;
 }
 
 /// What the submission holds once Hub saved a review choice. Hub can hold more than was asked,

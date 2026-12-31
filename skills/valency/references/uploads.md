@@ -21,3 +21,20 @@ valency reviews upload reviews/ --collection <id_or_url> --json
 - **Exit 75:** wait as `next` says, then run the same command again. Hub stores a file once, so
   nothing is added twice. Each run is its own upload.
 - Give the person every run's `upload_id` and `remove_command`: that is how they take it back.
+
+## List and remove uploads
+
+```sh
+valency reviews uploads --collection <id_or_url> --json
+valency reviews remove-upload <upload_id> --json
+```
+
+Removing deletes every review the upload stored, and can't be undone. Always ask the person before
+you remove an upload, also when you made it:
+
+1. Run `remove-upload` without `--yes`. It removes nothing and exits 2 with `confirmation_needed`,
+   whose `message` says how many reviews of which collection would go.
+2. Ask the person that question, word for word. Run it again with `--yes` only if they say yes.
+
+On `review_upload_removal_unconfirmed` (exit 75), run the same command again. If it then answers
+`review_upload_not_found`, the upload was removed.
