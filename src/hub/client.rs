@@ -15,6 +15,7 @@ use crate::cli::CliError;
 
 const DEFAULT_HUB: &str = "https://hub.valency.io";
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const REVIEW_FILES_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 pub struct Hub {
     http: reqwest::Client,
@@ -598,6 +599,37 @@ impl HubApi for Hub {
             )),
         }
     }
+
+    async fn open_review_upload(&self, collection: CollectionId) -> Result<ReviewUpload, HubError> {
+        let path = format!("collections/{collection}/review-uploads");
+        let request = self.request(Method::POST, &path);
+        let (w, status, _): (wire::ReviewUploadV1, _, _) =
+            Self::read_review(self.send(request).await?).await?;
+        let upload = ReviewUpload::from(w);
+        if upload.collection != collection {
+            return Err(receipt_invalid(
+                status,
+                "the answer names another collection",
+            ));
+        }
+        Ok(upload)
+    }
+
+    async fn add_review_files(
+        &self,
+        upload: ReviewUploadId,
+        batch: &ReviewFileBatch,
+    ) -> Result<Vec<ReviewFileOutcome>, HubError> {
+        let request = self
+            .request(Method::POST, &format!("review-uploads/{upload}/reviews"))
+            .timeout(REVIEW_FILES_TIMEOUT)
+            .json(&batch.body());
+        let (w, status, _): (wire::ReviewFilesResultV1, _, _) =
+            Self::read_review(self.send(request).await?).await?;
+        batch
+            .outcomes(w)
+            .map_err(|why| receipt_invalid(status, why))
+    }
 }
 
 fn receipt_invalid(status: u16, why: &str) -> HubError {
@@ -849,6 +881,40 @@ mod tests {
                 "{choice:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_review_upload_answers_for_the_files_it_was_sent() {
+        let server = MockServer::start().await;
+        let opened = ReviewUpload::from(
+            serde_json::from_value::<wire::ReviewUploadV1>(example("ReviewUploadV1")).unwrap(),
+        );
+        let open = format!("collections/{}/review-uploads", opened.collection);
+        route(&server, "POST", &open, 201, Some(example("ReviewUploadV1"))).await;
+        Mock::given(path(format!(
+            "/api/cli/v1/review-uploads/{}/reviews",
+            opened.id
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(example("ReviewFilesResultV1")))
+        .mount(&server)
+        .await;
+        let hub = hub(&server);
+        let batch = |name| {
+            let mut batch = ReviewFileBatch::new();
+            assert!(batch.add(name, "{}"));
+            batch
+        };
+
+        let upload = hub.open_review_upload(opened.collection).await.unwrap();
+        let outcomes = hub.add_review_files(upload.id, &batch("review.json")).await;
+        let other = hub.add_review_files(upload.id, &batch("other.json")).await;
+
+        assert_eq!(upload, opened);
+        assert!(
+            matches!(&outcomes.unwrap()[..], [ReviewFileOutcome::Stored(_)]),
+            "one outcome for the one file"
+        );
+        assert_eq!(other.unwrap_err().code(), "hub_response_invalid");
     }
 
     #[tokio::test]

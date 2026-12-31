@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::contract::Contract;
+use super::review_uploads::ReviewUploads;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -31,6 +32,7 @@ pub struct Scenario {
     posts: BTreeMap<String, Value>,
     responses: BTreeMap<String, Value>,
     ids: BTreeMap<String, String>,
+    review_uploads: ReviewUploads,
 }
 
 impl Scenario {
@@ -94,6 +96,7 @@ impl Scenario {
             posts: BTreeMap::new(),
             responses: BTreeMap::new(),
             ids,
+            review_uploads: ReviewUploads::new(contract)?,
         })
     }
 
@@ -122,6 +125,11 @@ impl Scenario {
         }
 
         let route = template.strip_prefix("/api/cli/v1/").unwrap_or(template);
+        if route.contains("review-uploads") {
+            return self
+                .review_uploads
+                .handle(method, route, params, headers, body);
+        }
         if method == "GET" && route == "whoami" {
             let mut whoami = contract.example("WhoAmIV1")?;
             whoami["hub_origin"] = json!(self.origin);
