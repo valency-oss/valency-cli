@@ -106,7 +106,7 @@ pub fn block(text: &str) -> String {
         .collect()
 }
 
-fn when(at: jiff::Timestamp) -> String {
+pub fn when(at: jiff::Timestamp) -> String {
     at.strftime("%Y-%m-%d %H:%M UTC").to_string()
 }
 

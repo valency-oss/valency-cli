@@ -5,7 +5,8 @@ use serde_json::{Map, Value, json};
 use super::render::line;
 use crate::exit::Exit;
 use crate::hub::{
-    FindingId, ResponseId, ResponseStance, ReviewId, ReviewScope, SubmissionId, WorkId,
+    FindingId, ResponseId, ResponseStance, ReviewId, ReviewScope, ReviewUploadId, SubmissionId,
+    WorkId,
 };
 use crate::next::{Next, Who};
 
@@ -37,6 +38,10 @@ pub enum ReviewError {
         status: Option<u16>,
         scope: ReviewScope,
         write: Write,
+    },
+    RemovalUnconfirmed {
+        upload: ReviewUploadId,
+        cause: UncertainCause,
     },
 }
 
@@ -207,6 +212,13 @@ const READ_BACK: Next = agent(
      only if it didn't.",
 );
 
+const REMOVE_AGAIN: Next = Next {
+    step: "Wait a minute, then run the same command again. If it answers \
+           review_upload_not_found, the upload was removed.",
+    retry: true,
+    who: Who::Agent,
+};
+
 const fn agent(step: &'static str) -> Next {
     Next {
         step,
@@ -252,6 +264,7 @@ impl ReviewError {
             } => "review_limit_reached",
             ReviewError::Interrupted => "interrupted",
             ReviewError::Uncertain { .. } => "review_write_uncertain",
+            ReviewError::RemovalUnconfirmed { .. } => "review_upload_removal_unconfirmed",
         }
     }
 
@@ -284,6 +297,7 @@ impl ReviewError {
                 ..
             } => REQUEST_RETRY_LIMIT_NO_TIME,
             ReviewError::Interrupted => INTERRUPTED,
+            ReviewError::RemovalUnconfirmed { .. } => REMOVE_AGAIN,
             ReviewError::Uncertain { write, .. } => match write {
                 Write::Post {
                     id_source: ResponseIdSource::Generated,
@@ -300,7 +314,9 @@ impl ReviewError {
             ReviewError::PointerGone { .. } | ReviewError::RequestLimitReached { .. } => {
                 Exit::Error
             }
-            ReviewError::Interrupted | ReviewError::Uncertain { .. } => Exit::Incomplete,
+            ReviewError::Interrupted
+            | ReviewError::Uncertain { .. }
+            | ReviewError::RemovalUnconfirmed { .. } => Exit::Incomplete,
             ReviewError::TargetMissing
             | ReviewError::ExactTargetRequired
             | ReviewError::InputRequired { .. }
@@ -323,6 +339,10 @@ impl ReviewError {
             ReviewError::PointerGone { submission, work } => {
                 error.insert("submission_id".into(), json!(submission.to_string()));
                 error.insert("work_id".into(), json!(work.map(|w| w.to_string())));
+            }
+            ReviewError::RemovalUnconfirmed { upload, cause } => {
+                error.insert("cause".into(), json!(cause.key()));
+                error.insert("upload_id".into(), json!(upload.to_string()));
             }
             ReviewError::Uncertain {
                 cause,
@@ -418,6 +438,12 @@ impl fmt::Display for ReviewError {
                 Ok(())
             }
             ReviewError::Interrupted => write!(f, "Stopped before sending (interrupted)."),
+            ReviewError::RemovalUnconfirmed { upload, cause } => write!(
+                f,
+                "Hub's answer was lost, so upload {upload} may or may not be removed \
+                 (review_upload_removal_unconfirmed).\n  cause: {}",
+                cause.key()
+            ),
             ReviewError::Uncertain {
                 cause,
                 status,

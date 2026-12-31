@@ -10,7 +10,7 @@ All commands accept `--json` and `-h` (`--help`). The top-level `valency` comman
 | `-h`, `--help` | Print help text for the command. |
 | `-V`, `--version` | Print the `valency` version. Supported on the top-level `valency` command only. |
 
-Commands that operate on a paper folder (`init`, `authors`, `submit`, `status`, `versions`, and `reviews` except `reviews upload`) accept an optional `[DIR]` argument at the end. When `DIR` is provided, `valency` runs as if started in `DIR`. File flags such as `--answers FILE`, `authors import FILE`, `reviews respond --body-file FILE` and `reviews respond --batch FILE` still resolve relative to your current working directory.
+Commands that operate on a paper folder (`init`, `authors`, `submit`, `status`, `versions`, and `reviews` except its upload commands) accept an optional `[DIR]` argument at the end. When `DIR` is provided, `valency` runs as if started in `DIR`. File flags such as `--answers FILE`, `authors import FILE`, `reviews respond --body-file FILE` and `reviews respond --batch FILE` still resolve relative to your current working directory.
 
 ---
 
@@ -215,6 +215,8 @@ valency reviews delete  [DIR] [TARGET] [--review REVIEW_ID --response RESPONSE_I
 valency reviews done    [DIR] [TARGET] [--seen-review REVIEW_ID]... [--yes]
 valency reviews done    [DIR] [TARGET] --undo [--yes]
 valency reviews upload  PATH... --collection ID_OR_URL
+valency reviews uploads --collection ID_OR_URL
+valency reviews remove-upload UPLOAD_ID [--yes]
 ```
 
 ### Targets
@@ -355,6 +357,30 @@ With `--json`, it prints one object:
 | `files` | One for each file: `{"file", "outcome", "review", "error"}`. `outcome` is a key of `counts`. `review` is `{"id", "paper_title", "url"}` or `null`. `error` is `{"code", "message", "path"}` or `null`, where `path` is the place in the file. |
 | `stop` | `{"reason", "message"}` when `status` is `incomplete`, else `null`. |
 | `next`, `retry`, `who` | As for errors. `next` is `null` when there's nothing more to do. |
+
+### `reviews uploads`
+
+List the newest 200 uploads that hold a review in a collection, newest first. The collection's owner, managers and editors can list them.
+
+```text
+Uploads to "Reading group", newest first
+  8b1e6f0a-2c4d-4e8f-9a1b-3c5d7e9f1a2b  2027-01-05 10:00 UTC  2 reviews, by you
+```
+
+With `--json`, it prints `{"status": "listed", "message", "collection", "uploads", "next", "retry", "who"}`. Each of `uploads` is `{"upload_id", "created_at", "reviews", "uploaded_by_you"}`. `collection.name` is `null` when there are no uploads.
+
+### `reviews remove-upload`
+
+Remove an upload and every review it stored. This can't be undone. A paper's other reviews, and those of other uploads, stay. Whoever made the upload can remove it, and so can the collection's owner and managers.
+
+The command first says what goes, and asks: `This removes 2 reviews from "Reading group". This cannot be undone. Continue?` `--yes` answers yes. Without a terminal, or with `--json`, it needs `--yes`. Without it, the command removes nothing and exits `2` with `confirmation_needed`, whose `message` is the question.
+
+With `--json`, it prints `{"status": "removed", "message", "upload_id", "collection", "reviews", "next", "retry", "who"}`, where `reviews` is how many were removed.
+
+| Exit | When |
+| --- | --- |
+| `1` | There's no such upload, or you can't remove it (`review_upload_not_found`). |
+| `75` | You answered no or pressed Ctrl-C before anything was removed (`interrupted`), or Hub's answer was lost (`review_upload_removal_unconfirmed`). It's safe to run the same command again: `review_upload_not_found` then means that the upload was removed. |
 
 ---
 

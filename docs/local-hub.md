@@ -40,6 +40,6 @@ Give the participant the installed skill and the following brief.
 
 With `--hold`, expect exit 75 on a one-second review wait. From the configured shell, run `curl --noproxy '*' -X POST "$VALENCY_HUB_URL/release"` and retry. Omit `--hold` for immediate delivery. Unset `VALENCY_TOKEN` for a local error or use `VALENCY_TOKEN=invalid` for HTTP 401.
 
-To try `valency reviews upload`, use collection `3e2d1c0b-9a8f-4e7d-8c6b-5a4f3e2d1c0b`. The fixture stores any JSON file that has `findings` and refuses the rest. Set `VALENCY_TOKEN=tok_not_approved` for an account that may not upload reviews.
+To try `valency reviews upload`, `uploads` and `remove-upload`, use collection `3e2d1c0b-9a8f-4e7d-8c6b-5a4f3e2d1c0b`. The fixture stores any JSON file that has `findings` and refuses the rest. Set `VALENCY_TOKEN=tok_not_approved` for an account that may not upload reviews.
 
 The fixture supports one new submission with `review_only`, one review, and one finding. It checks declared methods, parameters, JSON bodies, and statuses against the vendored OpenAPI document (`contract/cli_v1.openapi.json`). The separate multipart endpoint checks archive size and digest (32 MiB request limit). Unsupported workflows and stale writes fail as fixture violations. It does not parse the PDF, publish, implement every Hub rule, or simulate multiple users.

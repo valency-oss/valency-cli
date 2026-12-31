@@ -93,6 +93,16 @@ impl Fixture {
         self
     }
 
+    async fn answers(self, verb: &str, route: &str, reply: ResponseTemplate) -> Fixture {
+        Mock::given(method(verb))
+            .and(path(format!("/api/cli/v1/{route}")))
+            .respond_with(reply)
+            .up_to_n_times(1)
+            .mount(&self.server)
+            .await;
+        self
+    }
+
     fn upload(&self, paths: &[&str], json: bool) -> Output {
         let json = json.then_some("--json");
         let args = ["upload", "--collection", COLLECTION].into_iter();
@@ -439,4 +449,124 @@ async fn ctrl_c_partway_says_so_and_keeps_what_it_stored() {
         (&body["counts"]["stored"], &body["counts"]["not_confirmed"]),
         (&json!(50), &json!(10))
     );
+}
+
+fn ok(body: Value) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(body)
+}
+
+#[tokio::test]
+async fn uploads_lists_each_one_with_who_made_it() {
+    let mut theirs = example("ReviewUploadV1");
+    theirs["id"] = COLLECTION.into();
+    theirs["reviews"] = 1.into();
+    theirs["uploaded_by_you"] = false.into();
+    let both = json!({ "uploads": [example("ReviewUploadV1"), theirs] });
+    let route = format!("collections/{COLLECTION}/review-uploads");
+    let hub = Fixture::new(&[])
+        .await
+        .answers("GET", &route, ok(both.clone()))
+        .await
+        .answers("GET", &route, ok(both))
+        .await
+        .answers("GET", &route, ok(json!({ "uploads": [] })))
+        .await;
+    let page = format!("https://hub.valency.io/saved/{COLLECTION}");
+    let list = ["uploads", "--collection", &page];
+
+    let out = hub.reviews(&list).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            "Uploads to \"Reading group\", newest first\n  \
+             {UPLOAD}  2027-01-05 10:00 UTC  2 reviews, by you\n  \
+             {COLLECTION}  2027-01-05 10:00 UTC  1 review, by someone else\n"
+        )
+    );
+
+    let body = json_of(
+        &hub.reviews(&[&list[..], &["--json"]].concat())
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(body["status"], "listed");
+    assert_eq!(
+        body["uploads"][0],
+        json!({
+            "upload_id": UPLOAD, "created_at": "2027-01-05T10:00:00Z", "reviews": 2,
+            "uploaded_by_you": true,
+        })
+    );
+
+    let none = hub.reviews(&list).output().unwrap();
+    assert_eq!(none.status.code(), Some(0), "{none:?}");
+    assert_eq!(
+        text(&none.stdout),
+        "This collection has no uploaded reviews.\n"
+    );
+}
+
+#[tokio::test]
+async fn remove_upload_without_a_terminal_removes_nothing_until_yes() {
+    let route = format!("review-uploads/{UPLOAD}");
+    let read = || ok(example("ReviewUploadV1"));
+    let hub = Fixture::new(&[])
+        .await
+        .answers("GET", &route, read())
+        .await
+        .answers("GET", &route, read())
+        .await
+        .answers("DELETE", &route, ok(example("ReviewUploadRemovedV1")))
+        .await;
+
+    let unasked = hub
+        .reviews(&["remove-upload", UPLOAD, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(unasked.status.code(), Some(2), "{unasked:?}");
+    let error = &json_of(&unasked)["error"];
+    assert_eq!(error["code"], "confirmation_needed");
+    assert_eq!(
+        error["message"],
+        "This removes 2 reviews from \"Reading group\". This cannot be undone. Continue?"
+    );
+    assert_eq!(hub.server.received_requests().await.unwrap().len(), 1);
+
+    let out = hub
+        .reviews(&["remove-upload", UPLOAD, "--yes"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        text(&out.stdout),
+        "Removed 2 reviews from \"Reading group\".\n"
+    );
+}
+
+#[tokio::test]
+async fn a_removal_whose_answer_was_lost_is_safe_to_repeat() {
+    let route = format!("review-uploads/{UPLOAD}");
+    let hub = Fixture::new(&[])
+        .await
+        .answers("GET", &route, ok(example("ReviewUploadV1")))
+        .await
+        .answers("DELETE", &route, ResponseTemplate::new(502))
+        .await
+        .answers("GET", &route, error(404, "review_upload_not_found"))
+        .await;
+    let remove = ["remove-upload", UPLOAD, "--yes", "--json"];
+
+    let lost = hub.reviews(&remove).output().unwrap();
+    assert_eq!(lost.status.code(), Some(75), "{lost:?}");
+    let error = &json_of(&lost)["error"];
+    assert_eq!(error["code"], "review_upload_removal_unconfirmed");
+    assert_eq!(
+        (&error["retry"], &error["upload_id"]),
+        (&json!(true), &json!(UPLOAD))
+    );
+
+    let again = hub.reviews(&remove).output().unwrap();
+    assert_eq!(again.status.code(), Some(1), "{again:?}");
+    assert_eq!(json_of(&again)["error"]["code"], "review_upload_not_found");
 }

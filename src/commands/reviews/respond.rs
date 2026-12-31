@@ -212,16 +212,17 @@ impl Receipt {
     }
 }
 
-fn write_failed(err: HubError, scope: ReviewScope, write: Write) -> CliError {
-    let cause = match &err {
-        HubError::Network(_) => UncertainCause::HubUnreachable,
+fn may_have_landed(err: &HubError) -> Option<UncertainCause> {
+    match err {
+        HubError::Network(_) => Some(UncertainCause::HubUnreachable),
         HubError::Unexpected { status, .. } if !(400..500).contains(status) => {
-            UncertainCause::HubResponseInvalid
+            Some(UncertainCause::HubResponseInvalid)
         }
-        HubError::Api(api) if api.status >= 500 => UncertainCause::from_server_code(&api.code),
-        _ => return err.into(),
-    };
-    uncertain(scope, write, cause, err.status())
+        HubError::Api(api) if api.status >= 500 => {
+            Some(UncertainCause::from_server_code(&api.code))
+        }
+        _ => None,
+    }
 }
 
 fn uncertain(
@@ -262,6 +263,17 @@ impl<'a> CtrlC<'a> {
         write: Write,
         request: impl Future<Output = Result<T, HubError>>,
     ) -> Result<T, CliError> {
+        self.send_or(request, |cause, status| {
+            uncertain(scope, write, cause, status)
+        })
+        .await
+    }
+
+    pub(super) async fn send_or<T>(
+        &mut self,
+        request: impl Future<Output = Result<T, HubError>>,
+        unconfirmed: impl FnOnce(UncertainCause, Option<u16>) -> CliError,
+    ) -> Result<T, CliError> {
         tokio::select! {
             biased;
             () = &mut self.0 => return Err(ReviewError::Interrupted.into()),
@@ -269,13 +281,16 @@ impl<'a> CtrlC<'a> {
         }
         tokio::select! {
             biased;
-            out = request => out.map_err(|err| write_failed(err, scope, write)),
-            () = &mut self.0 => Err(uncertain(scope, write, UncertainCause::Interrupted, None)),
+            out = request => out.map_err(|err| match may_have_landed(&err) {
+                Some(cause) => unconfirmed(cause, err.status()),
+                None => err.into(),
+            }),
+            () = &mut self.0 => Err(unconfirmed(UncertainCause::Interrupted, None)),
         }
     }
 }
 
-async fn agreed(
+pub(super) async fn agreed(
     ui: &impl Ui,
     ctrl_c: &mut CtrlC<'_>,
     question: &str,

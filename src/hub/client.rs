@@ -630,6 +630,41 @@ impl HubApi for Hub {
             .outcomes(w)
             .map_err(|why| receipt_invalid(status, why))
     }
+
+    async fn review_uploads(
+        &self,
+        collection: CollectionId,
+    ) -> Result<Vec<ReviewUpload>, HubError> {
+        let path = format!("collections/{collection}/review-uploads");
+        let request = self.request(Method::GET, &path);
+        let (w, _, _): (wire::ReviewUploadsV1, _, _) =
+            Self::read_review(self.send(request).await?).await?;
+        Ok(w.uploads.into_iter().map(ReviewUpload::from).collect())
+    }
+
+    async fn review_upload(&self, upload: ReviewUploadId) -> Result<ReviewUpload, HubError> {
+        let request = self.request(Method::GET, &format!("review-uploads/{upload}"));
+        let (w, status, _): (wire::ReviewUploadV1, _, _) =
+            Self::read_review(self.send(request).await?).await?;
+        let found = ReviewUpload::from(w);
+        if found.id != upload {
+            return Err(HubError::unexpected(
+                status,
+                "the answer names another upload",
+            ));
+        }
+        Ok(found)
+    }
+
+    async fn remove_review_upload(&self, upload: ReviewUploadId) -> Result<i64, HubError> {
+        let request = self.request(Method::DELETE, &format!("review-uploads/{upload}"));
+        let (w, status, _): (wire::ReviewUploadRemovedV1, _, _) =
+            Self::read_review(self.send(request).await?).await?;
+        if ReviewUploadId(w.id) != upload {
+            return Err(receipt_invalid(status, "the answer names another upload"));
+        }
+        Ok(w.reviews)
+    }
 }
 
 fn receipt_invalid(status: u16, why: &str) -> HubError {

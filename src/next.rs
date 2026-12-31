@@ -438,8 +438,9 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
             false,
         ),
         "review_upload_not_found" => researcher(
-            "Check the upload's id. It may be removed already. Only whoever uploaded it, and the \
-             collection's owner and managers, can remove it.",
+            "List the collection's uploads with valency reviews uploads --collection ID_OR_URL. \
+             The upload may be removed already. Only whoever uploaded it, and the collection's \
+             owner and managers, can remove it.",
             false,
         ),
         "review_response_forbidden" => researcher(

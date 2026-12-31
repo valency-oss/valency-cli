@@ -419,7 +419,7 @@ fn shown(path: &Path) -> String {
     line(&path.display().to_string())
 }
 
-fn quoted(name: &str) -> String {
+pub(super) fn quoted(name: &str) -> String {
     format!("\"{}\"", line(name))
 }
 
@@ -435,8 +435,8 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::hub::fake::{Call, FakeHub};
-    use crate::hub::{ReviewUploadId, UploadedReviewId};
+    use crate::hub::UploadedReviewId;
+    use crate::hub::fake::{self, Call, FakeHub};
     use crate::ui::fake::Script;
 
     const COLLECTION: CollectionId = CollectionId(uuid::Uuid::from_u128(1));
@@ -454,11 +454,7 @@ mod tests {
         });
         let hub = FakeHub::default()
             .review_delay(Duration::from_secs(10))
-            .open_review_upload_replies([Ok(ReviewUpload {
-                id: ReviewUploadId(uuid::Uuid::from_u128(2)),
-                collection: COLLECTION,
-                collection_name: "Reading group".into(),
-            })])
+            .open_review_upload_replies([Ok(fake::review_upload())])
             .add_review_files_replies([Ok(vec![stored; 50])]);
         let options = UploadOptions {
             paths: vec![folder.path().into()],

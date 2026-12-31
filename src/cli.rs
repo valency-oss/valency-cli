@@ -468,6 +468,36 @@ fn reviews_upload_help() -> String {
     )
 }
 
+fn reviews_uploads_help() -> String {
+    with_rate_limit_exit(
+        "Writes nothing. Lists the newest 200 uploads that hold a review, newest first: each one's \
+         id, when it was made, how many reviews it holds and whether you made it. The \
+         collection's owner, managers and editors can list them.\n\n\
+         With --json, prints one object: status (listed), message, collection, uploads (each with \
+         upload_id, created_at, reviews and uploaded_by_you), next, retry and who.\n\n\
+         Exit 1: Hub refused it (collection_edit_required, collection_not_found).",
+        None,
+    )
+}
+
+fn reviews_remove_upload_help() -> String {
+    with_rate_limit_exit(
+        "Removes an upload and every review it stored, for good. It says how many reviews of \
+         which collection that is, and asks first. A paper's other reviews, and those of other \
+         uploads, stay. Whoever made the upload can remove it, and so can the collection's owner \
+         and managers. Without a terminal, or with --json, it needs --yes (confirmation_needed \
+         without it, whose message is the question).\n\n\
+         With --json, prints one object: status (removed), message, upload_id, collection, \
+         reviews (how many went), next, retry and who.\n\n\
+         Exit 1: there's no such upload, or you can't remove it (review_upload_not_found).",
+        Some(
+            "Exit 75: stopped at a no or on Ctrl-C before anything was removed (interrupted), or \
+             Hub's answer was lost (review_upload_removal_unconfirmed). Running the same command \
+             again is safe: review_upload_not_found then means it was removed.",
+        ),
+    )
+}
+
 const SKILL_INSTALL_HELP: &str = "\
 Installs two skills: valency, to submit a paper and answer its review, and valency-review-loop, to
 repeat that until nothing major is left. The curl and PowerShell installers, and valency upgrade,
@@ -958,6 +988,26 @@ pub enum ReviewsCommand {
         #[arg(long, value_name = "ID_OR_URL", value_parser = collection_id)]
         collection: CollectionId,
     },
+
+    /// List the uploads of reviews in one of your collections
+    #[command(after_help = reviews_uploads_help())]
+    Uploads {
+        /// The collection's id, or the address of its page on Hub
+        #[arg(long, value_name = "ID_OR_URL", value_parser = collection_id)]
+        collection: CollectionId,
+    },
+
+    /// Remove an upload and every review it stored
+    #[command(after_help = reviews_remove_upload_help())]
+    RemoveUpload {
+        /// The upload's id, as reviews upload and reviews uploads print it
+        #[arg(value_name = "UPLOAD_ID")]
+        upload: Uuid,
+
+        /// Answer yes to the question, once the person whose reviews they are has
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 impl ReviewsCommand {
@@ -970,14 +1020,16 @@ impl ReviewsCommand {
             | Self::Edit { dir, .. }
             | Self::Delete { dir, .. }
             | Self::Done { dir, .. } => dir.as_deref(),
-            Self::Upload { .. } => None,
+            Self::Upload { .. } | Self::Uploads { .. } | Self::RemoveUpload { .. } => None,
         }
     }
 
     fn yes(&self) -> bool {
         matches!(
             self,
-            Self::Delete { yes: true, .. } | Self::Done { yes: true, .. }
+            Self::Delete { yes: true, .. }
+                | Self::Done { yes: true, .. }
+                | Self::RemoveUpload { yes: true, .. }
         )
     }
 
@@ -2015,6 +2067,12 @@ async fn reviews(command: ReviewsCommand, json: bool) -> Result<Exit, CliError> 
             };
             commands::reviews::upload(&hub, &ui, options, ctrl_c()).await
         }
+        ReviewsCommand::Uploads { collection } => {
+            commands::reviews::list_uploads(&hub, collection, json).await
+        }
+        ReviewsCommand::RemoveUpload { upload, yes } => {
+            commands::reviews::remove_upload(&hub, &ui, upload, yes, json, ctrl_c()).await
+        }
     }
 }
 
@@ -2452,6 +2510,10 @@ mod tests {
                     uuid::Uuid::nil(),
                 )),
                 write: commands::reviews::Write::Done,
+            },
+            ReviewError::RemovalUnconfirmed {
+                upload: crate::hub::ReviewUploadId(uuid::Uuid::nil()),
+                cause: commands::reviews::UncertainCause::HubUnreachable,
             },
         ]
         .map(CliError::Review);
