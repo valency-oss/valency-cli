@@ -373,7 +373,7 @@ With `--json`, it prints `{"status": "listed", "message", "collection", "uploads
 
 Remove an upload and every review it stored. This can't be undone. A paper's other reviews, and those of other uploads, stay. Whoever made the upload can remove it, and so can the collection's owner and managers.
 
-The command first says what goes, and asks: `This removes 2 reviews from "Reading group". This cannot be undone. Continue?` `--yes` answers yes. Without a terminal, or with `--json`, it needs `--yes`. Without it, the command removes nothing and exits `2` with `confirmation_needed`, whose `message` is the question.
+The command first says what goes, and asks: `This removes the whole upload from "Reading group": 2 reviews, and any added before you answer. This cannot be undone. Continue?` `--yes` answers yes. Without a terminal, or with `--json`, it needs `--yes`. Without it, the command removes nothing and exits `2` with `confirmation_needed`, whose `message` is the question.
 
 With `--json`, it prints `{"status": "removed", "message", "upload_id", "collection", "reviews", "next", "retry", "who"}`, where `reviews` is how many were removed.
 

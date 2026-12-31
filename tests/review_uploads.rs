@@ -529,7 +529,7 @@ async fn remove_upload_without_a_terminal_removes_nothing_until_yes() {
     assert_eq!(error["code"], "confirmation_needed");
     assert_eq!(
         error["message"],
-        "This removes 2 reviews from \"Reading group\". This cannot be undone. Continue?"
+        "This removes the whole upload from \"Reading group\": 2 reviews, and any added before you answer. This cannot be undone. Continue?"
     );
     assert_eq!(hub.server.received_requests().await.unwrap().len(), 1);
 

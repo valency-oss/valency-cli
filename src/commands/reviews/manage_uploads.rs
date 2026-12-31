@@ -123,10 +123,12 @@ fn question(upload: &ReviewUpload) -> String {
     let reviews = count(upload.review_count);
     let collection = quoted(&upload.collection_name);
     if upload.uploaded_by_you {
-        format!("This removes {reviews} from {collection}. This cannot be undone. Continue?")
+        format!(
+            "This removes the whole upload from {collection}: {reviews}, and any added before you answer. This cannot be undone. Continue?"
+        )
     } else {
         format!(
-            "This removes {reviews} that someone else uploaded to {collection}. This cannot be undone. Continue?"
+            "This removes a whole upload that someone else made to {collection}: {reviews}, and any added before you answer. This cannot be undone. Continue?"
         )
     }
 }
@@ -149,12 +151,12 @@ mod tests {
             (
                 true,
                 true,
-                "This removes 2 reviews from \"Reading group\". This cannot be undone. Continue?",
+                "This removes the whole upload from \"Reading group\": 2 reviews, and any added before you answer. This cannot be undone. Continue?",
             ),
             (
                 false,
                 false,
-                "This removes 2 reviews that someone else uploaded to \"Reading group\". This cannot be undone. Continue?",
+                "This removes a whole upload that someone else made to \"Reading group\": 2 reviews, and any added before you answer. This cannot be undone. Continue?",
             ),
         ] {
             let upload = ReviewUpload {
