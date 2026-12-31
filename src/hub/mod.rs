@@ -4,6 +4,7 @@ mod convert;
 pub mod error;
 #[cfg(test)]
 pub mod fake;
+mod review_uploads;
 pub mod reviews;
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,7 @@ pub use byline::AuthorNote;
 pub use client::Hub;
 pub use convert::Metadata;
 pub use error::{HubError, UploadError, named_token};
+pub use review_uploads::*;
 pub use reviews::*;
 
 pub trait HubApi {
@@ -104,6 +106,15 @@ pub trait HubApi {
     ) -> Result<Option<ResponsesDone>, HubError>;
     async fn request_valency_review(&self, scope: ReviewScope)
     -> Result<RequestedReview, HubError>;
+    /// Checks everything an upload needs of this account, before any file is sent.
+    async fn open_review_upload(&self, collection: CollectionId) -> Result<ReviewUpload, HubError>;
+    /// One outcome for each file, in the batch's order. Hub stores a file once per collection, so
+    /// sending a batch again is safe.
+    async fn add_review_files(
+        &self,
+        upload: ReviewUploadId,
+        batch: &ReviewFileBatch,
+    ) -> Result<Vec<ReviewFileOutcome>, HubError>;
 }
 
 /// What the submission holds once Hub saved a review choice. Hub can hold more than was asked,

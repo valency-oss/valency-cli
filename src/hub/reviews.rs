@@ -17,7 +17,15 @@ macro_rules! uuid_id {
     )*};
 }
 
-uuid_id!(ReviewId, ResponseId, ReviewRequestId, WorkVersionId);
+uuid_id!(
+    ReviewId,
+    ResponseId,
+    ReviewRequestId,
+    WorkVersionId,
+    CollectionId,
+    ReviewUploadId,
+    UploadedReviewId
+);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FindingId(String);

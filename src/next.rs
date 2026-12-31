@@ -379,6 +379,10 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
         ),
         "wrong_status" | "etag_stale" | "conflict" => agent(MOVED_ON, true),
         "target_not_found" | "target_forbidden" | "target_invalid" => researcher(NEW_PAPER, false),
+        "target_not_finalized" => researcher(
+            "Open the paper on Hub and finalize the draft it has, then run the same command again.",
+            false,
+        ),
         "author_unnamed" => researcher(
             "Open the submission on Hub, give the author errors[].path names a name in the author \
              list, then run the same command again.",
@@ -418,6 +422,26 @@ pub fn for_code(code: &str, status: Option<u16>) -> Next {
             false,
         ),
 
+        "review_upload_not_granted" => researcher(
+            "Uploading reviews needs approval from Valency. To ask for access, email \
+             support@valency.io, then run the same command again.",
+            false,
+        ),
+        "collection_edit_required" => researcher(
+            "Ask the collection's owner or a manager to make you an editor, then run the same \
+             command again.",
+            false,
+        ),
+        "collection_not_found" => researcher(
+            "Check the --collection id or address, and that VALENCY_HUB_URL and VALENCY_TOKEN are \
+             for the Hub and account that have the collection.",
+            false,
+        ),
+        "review_upload_not_found" => researcher(
+            "Check the upload's id. It may be removed already. Only whoever uploaded it, and the \
+             collection's owner and managers, can remove it.",
+            false,
+        ),
         "review_response_forbidden" => researcher(
             "Only the paper's submitter can respond to its reviews or mark them done. Ask them to \
              run the command with their own token, or to do it on Hub.",

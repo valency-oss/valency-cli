@@ -77,6 +77,11 @@ pub enum Call {
     RequestValencyReview {
         scope: ReviewScope,
     },
+    OpenReviewUpload(CollectionId),
+    AddReviewFiles {
+        upload: ReviewUploadId,
+        names: Vec<String>,
+    },
 }
 
 type Queue<T, E = HubError> = VecDeque<Result<T, E>>;
@@ -90,6 +95,7 @@ macro_rules! routes {
 
         impl FakeHub {
             $(
+                #[allow(dead_code, reason = "a route comes before the command that scripts it")]
                 pub fn $script(self, replies: impl IntoIterator<Item = Result<$ty, routes!(@err $($err)?)>>) -> Self {
                     self.replies.borrow_mut().$route.extend(replies);
                     self
@@ -122,6 +128,8 @@ routes! {
     delete_response / delete_response_replies: ();
     set_done / set_done_replies: Option<ResponsesDone>;
     request_valency_review / request_valency_review_replies: RequestedReview;
+    open_review_upload / open_review_upload_replies: ReviewUpload;
+    add_review_files / add_review_files_replies: Vec<ReviewFileOutcome>;
 }
 
 #[derive(Default)]
@@ -362,6 +370,24 @@ impl HubApi for FakeHub {
     ) -> Result<RequestedReview, HubError> {
         let call = Call::RequestValencyReview { scope };
         self.slow(self.answer(call, |r| &mut r.request_valency_review))
+            .await
+    }
+
+    async fn open_review_upload(&self, collection: CollectionId) -> Result<ReviewUpload, HubError> {
+        self.answer(Call::OpenReviewUpload(collection), |r| {
+            &mut r.open_review_upload
+        })
+    }
+
+    async fn add_review_files(
+        &self,
+        upload: ReviewUploadId,
+        batch: &ReviewFileBatch,
+    ) -> Result<Vec<ReviewFileOutcome>, HubError> {
+        let files = batch.body().files.into_iter();
+        let names = files.map(|file| file.name).collect();
+        let call = Call::AddReviewFiles { upload, names };
+        self.slow(self.answer(call, |r| &mut r.add_review_files))
             .await
     }
 }
