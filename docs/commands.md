@@ -349,7 +349,7 @@ With `--json`, it prints one object:
 | Key | Value |
 | --- | --- |
 | `status`, `message` | `uploaded`, `some_refused` or `incomplete`. |
-| `upload_id`, `remove_command` | This run's upload, and the command that takes back what it stored. |
+| `upload_id`, `remove_command` | This run's upload, and the command that takes back what it stored, or `null` when it stored nothing new. |
 | `collection` | `{"id", "name"}`. |
 | `counts` | `{"stored", "already_uploaded", "refused", "not_confirmed"}`. `not_confirmed` is a file that wasn't sent, or whose answer was lost. |
 | `files` | One for each file: `{"file", "outcome", "review", "error"}`. `outcome` is a key of `counts`. `review` is `{"id", "paper_title", "url"}` or `null`. `error` is `{"code", "message", "path"}` or `null`, where `path` is the place in the file. |

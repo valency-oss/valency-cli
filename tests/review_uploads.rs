@@ -148,7 +148,7 @@ async fn one_file_prints_its_papers_title_and_its_address() {
         .await
         .opens()
         .await
-        .adds(Collection::default(), 2)
+        .adds(Collection::default(), 3)
         .await;
 
     let out = hub.upload(&["reviews/a.json"], false);
@@ -171,9 +171,16 @@ async fn one_file_prints_its_papers_title_and_its_address() {
 
     let again = hub.upload(&["reviews/a.json"], false);
     assert_eq!(again.status.code(), Some(0));
-    assert!(text(&again.stdout).starts_with(
-        "\"Reading group\" already has this review of \"On the retry storms of small services\".\n"
-    ));
+    assert_eq!(
+        text(&again.stdout),
+        format!(
+            "\"Reading group\" already has this review of \"On the retry storms of small \
+             services\".\n{REVIEW_URL}\n"
+        ),
+        "nothing new was stored, so there's nothing to take back"
+    );
+    let again = hub.upload(&["reviews/a.json"], true);
+    assert_eq!(json_of(&again)["remove_command"], Value::Null);
 }
 
 #[tokio::test]

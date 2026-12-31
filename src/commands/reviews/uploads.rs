@@ -307,7 +307,7 @@ impl Run {
             );
         }
         let stored = match (self.counts().stored, &self.stop) {
-            (0, None) => "stored nothing new. To remove it".to_owned(),
+            (0, None) => return lines,
             (0, Some(_)) => "may have stored reviews. To take them back".to_owned(),
             (stored, Some(_)) => format!("stored at least {stored} of these. To take them back"),
             (1, None) => "stored 1 review. To take it back".to_owned(),
@@ -344,7 +344,11 @@ impl Run {
                 "name": self.upload.collection_name,
             }),
         );
-        out.insert("remove_command".into(), json!(self.remove_command()));
+        let stored_nothing = counts.stored == 0 && self.stop.is_none();
+        out.insert(
+            "remove_command".into(),
+            json!((!stored_nothing).then(|| self.remove_command())),
+        );
         out.insert(
             "counts".into(),
             json!({
