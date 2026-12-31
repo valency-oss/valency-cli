@@ -2973,6 +2973,192 @@
         "title": "ReviewFailureKindV1",
         "type": "string"
       },
+      "ReviewFileErrorV1": {
+        "description": "Why a file was refused. `message` can quote the file.",
+        "examples": [
+          {
+            "code": "invalid_ocrs",
+            "message": "Not a valid OCRS 0.9.3 review: 'text' is a required property",
+            "path": "$.findings.weaknesses[0]"
+          }
+        ],
+        "properties": {
+          "code": {
+            "description": "`too_large`, `invalid_json`, `invalid_ocrs`, `over_limit`, `paper_not_named`,\n`version_unclear`, `paper_not_in_collection`, `paper_not_on_hub` or `version_not_found`.\nCodes are added over time.",
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where in the file, as a JSON path, when one place is to blame.",
+            "title": "Path"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "path"
+        ],
+        "title": "ReviewFileErrorV1",
+        "type": "object"
+      },
+      "ReviewFileResultV1": {
+        "examples": [
+          {
+            "name": "review.json",
+            "outcome": "stored",
+            "review": {
+              "id": "d4c3b2a1-0f9e-4d8c-8b7a-6f5e4d3c2b1a",
+              "paper_title": "On the retry storms of small services",
+              "url": "https://hub.valency.io/publish/review/W_6r533gdt_v1?view=uploaded"
+            }
+          }
+        ],
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewFileErrorV1"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why, when the file was refused."
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "outcome": {
+            "description": "`already_uploaded`: the collection had this exact file, so nothing was stored again.",
+            "enum": [
+              "stored",
+              "already_uploaded",
+              "refused"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UploadedReviewV1"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The review, unless the file was refused."
+          }
+        },
+        "required": [
+          "name",
+          "outcome"
+        ],
+        "title": "ReviewFileResultV1",
+        "type": "object"
+      },
+      "ReviewFileV1": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "content": "{\"review_id\": \"r-1\"}",
+            "name": "review.json"
+          }
+        ],
+        "properties": {
+          "content": {
+            "description": "The file's text, unchanged: one OCRS review of at most 1,000,000 bytes.",
+            "title": "Content",
+            "type": "string"
+          },
+          "name": {
+            "description": "What the caller calls the file. Hub only sends it back.",
+            "maxLength": 1000,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "content"
+        ],
+        "title": "ReviewFileV1",
+        "type": "object"
+      },
+      "ReviewFilesResultV1": {
+        "examples": [
+          {
+            "results": [
+              {
+                "name": "review.json",
+                "outcome": "stored",
+                "review": {
+                  "id": "d4c3b2a1-0f9e-4d8c-8b7a-6f5e4d3c2b1a",
+                  "paper_title": "On the retry storms of small services",
+                  "url": "https://hub.valency.io/publish/review/W_6r533gdt_v1?view=uploaded"
+                }
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "results": {
+            "description": "One for each file, in the order sent.",
+            "items": {
+              "$ref": "#/components/schemas/ReviewFileResultV1"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "title": "ReviewFilesResultV1",
+        "type": "object"
+      },
+      "ReviewFilesV1": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "files": [
+              {
+                "content": "{\"review_id\": \"r-1\"}",
+                "name": "review.json"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewFileV1"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Files",
+            "type": "array"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "title": "ReviewFilesV1",
+        "type": "object"
+      },
       "ReviewFindingKindV1": {
         "description": "A finding's kind. A `change` is a requested change.",
         "enum": [
@@ -4053,6 +4239,138 @@
         "title": "ReviewTargetV1",
         "type": "object"
       },
+      "ReviewUploadCollectionV1": {
+        "examples": [
+          {
+            "id": "3e2d1c0b-9a8f-4e7d-8c6b-5a4f3e2d1c0b",
+            "name": "Reading group"
+          }
+        ],
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ReviewUploadCollectionV1",
+        "type": "object"
+      },
+      "ReviewUploadRemovedV1": {
+        "examples": [
+          {
+            "id": "8b1e6f0a-2c4d-4e8f-9a1b-3c5d7e9f1a2b",
+            "reviews": 2
+          }
+        ],
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "reviews": {
+            "description": "How many reviews were removed with it.",
+            "title": "Reviews",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "reviews"
+        ],
+        "title": "ReviewUploadRemovedV1",
+        "type": "object"
+      },
+      "ReviewUploadV1": {
+        "description": "One upload of reviews to a collection.",
+        "examples": [
+          {
+            "collection": {
+              "id": "3e2d1c0b-9a8f-4e7d-8c6b-5a4f3e2d1c0b",
+              "name": "Reading group"
+            },
+            "created_at": "2027-01-05T10:00:00Z",
+            "id": "8b1e6f0a-2c4d-4e8f-9a1b-3c5d7e9f1a2b",
+            "reviews": 2,
+            "uploaded_by_you": true
+          }
+        ],
+        "properties": {
+          "collection": {
+            "$ref": "#/components/schemas/ReviewUploadCollectionV1"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "reviews": {
+            "description": "How many reviews it stored.",
+            "title": "Reviews",
+            "type": "integer"
+          },
+          "uploaded_by_you": {
+            "title": "Uploaded By You",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "collection",
+          "created_at",
+          "reviews",
+          "uploaded_by_you"
+        ],
+        "title": "ReviewUploadV1",
+        "type": "object"
+      },
+      "ReviewUploadsV1": {
+        "examples": [
+          {
+            "uploads": [
+              {
+                "collection": {
+                  "id": "3e2d1c0b-9a8f-4e7d-8c6b-5a4f3e2d1c0b",
+                  "name": "Reading group"
+                },
+                "created_at": "2027-01-05T10:00:00Z",
+                "id": "8b1e6f0a-2c4d-4e8f-9a1b-3c5d7e9f1a2b",
+                "reviews": 2,
+                "uploaded_by_you": true
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "uploads": {
+            "description": "The newest 200 uploads that stored a review, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/ReviewUploadV1"
+            },
+            "title": "Uploads",
+            "type": "array"
+          }
+        },
+        "required": [
+          "uploads"
+        ],
+        "title": "ReviewUploadsV1",
+        "type": "object"
+      },
       "SubmissionStateV1": {
         "description": "Where a submission stands. `ready_to_finalize` is the only state in\nwhich its metadata can be read, saved and finalized.",
         "enum": [
@@ -4236,6 +4554,45 @@
           "expires_at"
         ],
         "title": "UploadV1",
+        "type": "object"
+      },
+      "UploadedReviewV1": {
+        "examples": [
+          {
+            "id": "d4c3b2a1-0f9e-4d8c-8b7a-6f5e4d3c2b1a",
+            "paper_title": "On the retry storms of small services",
+            "url": "https://hub.valency.io/publish/review/W_6r533gdt_v1?view=uploaded"
+          }
+        ],
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "paper_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paper Title"
+          },
+          "url": {
+            "description": "Where the people named on the collection read it.",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "paper_title",
+          "url"
+        ],
+        "title": "UploadedReviewV1",
         "type": "object"
       },
       "UserV1": {
@@ -4838,7 +5195,7 @@
                 }
               }
             },
-            "description": "`not_entitled`, `target_forbidden`, `token_permission`"
+            "description": "`not_entitled`, `token_permission`"
           },
           "404": {
             "content": {
@@ -4849,6 +5206,16 @@
               }
             },
             "description": "`not_found`, `target_not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`target_not_finalized`"
           },
           "413": {
             "content": {
@@ -4892,6 +5259,212 @@
           }
         },
         "summary": "Check",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/collections/{collection_id}/review-uploads": {
+      "get": {
+        "description": "A collection's uploads of reviews, newest first, for its owner, managers and editors.",
+        "operationId": "list_review_uploads_api_cli_v1_collections__collection_id__review_uploads_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Collection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewUploadsV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`collection_edit_required`, `not_entitled`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`collection_not_found`, `not_found`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "List Review Uploads",
+        "tags": [
+          "cli"
+        ]
+      },
+      "post": {
+        "description": "Start an upload of reviews to a collection. The account needs Valency's approval to upload\nreviews, and to be the collection's owner, a manager or an editor. Send the files next.",
+        "operationId": "open_review_upload_api_cli_v1_collections__collection_id__review_uploads_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Collection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewUploadV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`collection_edit_required`, `not_entitled`, `review_upload_not_granted`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`collection_not_found`, `not_found`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Open Review Upload",
         "tags": [
           "cli"
         ]
@@ -4989,6 +5562,326 @@
         ]
       }
     },
+    "/api/cli/v1/review-uploads/{upload_id}": {
+      "delete": {
+        "description": "Remove an upload and every review it stored. It removes nothing else: a paper's other\nreviews, and the reviews of other uploads, stay.",
+        "operationId": "remove_review_upload_api_cli_v1_review_uploads__upload_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Upload Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewUploadRemovedV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`, `review_upload_not_found`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Remove Review Upload",
+        "tags": [
+          "cli"
+        ]
+      },
+      "get": {
+        "description": "One upload, for the people who may remove it: whoever uploaded it, and the collection's\nowner and managers.",
+        "operationId": "get_review_upload_api_cli_v1_review_uploads__upload_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Upload Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewUploadV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_entitled`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`, `review_upload_not_found`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Get Review Upload",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/cli/v1/review-uploads/{upload_id}/reviews": {
+      "post": {
+        "description": "Check and store up to 50 OCRS files. Each gets its own answer, in the order sent, and a\nrefused file never stops the others. A file the collection already has is not stored again,\nso sending the same files twice is safe.",
+        "operationId": "add_review_files_api_cli_v1_review_uploads__upload_id__reviews_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Upload Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewFilesV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewFilesResultV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_token_invalid`, `cli_token_missing`"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`collection_edit_required`, `not_entitled`, `review_upload_not_granted`, `token_permission`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`not_found`, `review_upload_not_found`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`request_invalid`"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`cli_upgrade_required`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            },
+            "description": "`hub_unavailable`, `identity_unavailable`"
+          }
+        },
+        "summary": "Add Review Files",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
     "/api/cli/v1/submissions": {
       "post": {
         "description": "Hub checks the manifest with ingest's archive limits, then authorizes\none upload of exactly these bytes. 422 `archive_unsafe` carries `paths`\nand `reason` (`too_many_files`, `file_too_large`, `total_too_large`,\n`path_unsafe` or `duplicate_path`); 409 `duplicate_file` carries `match`, an\n`IntegrityMatchV1`; 413 `archive_too_large` carries `max_bytes`. 429\n`submission_cap_reached` carries `cap`, the most submissions an account\nmay create in 24 hours, and Retry-After. A `main_file` that isn't a `.tex`\npath in the manifest, or comes with `declared_format` `pdf`, is 422\n`request_invalid` naming `main_file`.",
@@ -5032,7 +5925,7 @@
                 }
               }
             },
-            "description": "`not_entitled`, `target_forbidden`, `token_permission`"
+            "description": "`not_entitled`, `token_permission`"
           },
           "404": {
             "content": {
@@ -5052,7 +5945,7 @@
                 }
               }
             },
-            "description": "`duplicate_file`"
+            "description": "`duplicate_file`, `target_not_finalized`"
           },
           "413": {
             "content": {

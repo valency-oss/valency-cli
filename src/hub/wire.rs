@@ -2217,6 +2217,111 @@ impl ::std::convert::TryFrom<::std::string::String> for ReviewFailureKindV1 {
         value.parse()
     }
 }
+///Why a file was refused. `message` can quote the file.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ReviewFileErrorV1 {
+    /**`too_large`, `invalid_json`, `invalid_ocrs`, `over_limit`, `paper_not_named`,
+    `version_unclear`, `paper_not_in_collection`, `paper_not_on_hub` or `version_not_found`.
+    Codes are added over time.*/
+    pub code: ::std::string::String,
+    pub message: ::std::string::String,
+    ///Where in the file, as a JSON path, when one place is to blame.
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub path: ::std::option::Option<::std::string::String>,
+}
+///`ReviewFileResultV1`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ReviewFileResultV1 {
+    ///Why, when the file was refused.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub error: ::std::option::Option<ReviewFileErrorV1>,
+    pub name: ::std::string::String,
+    ///`already_uploaded`: the collection had this exact file, so nothing was stored again.
+    pub outcome: ReviewFileResultV1Outcome,
+    ///The review, unless the file was refused.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub review: ::std::option::Option<UploadedReviewV1>,
+}
+///`already_uploaded`: the collection had this exact file, so nothing was stored again.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ReviewFileResultV1Outcome {
+    #[serde(rename = "stored")]
+    Stored,
+    #[serde(rename = "already_uploaded")]
+    AlreadyUploaded,
+    #[serde(rename = "refused")]
+    Refused,
+    /// A value Hub added after this CLI was built.
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+impl ::std::fmt::Display for ReviewFileResultV1Outcome {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Stored => f.write_str("stored"),
+            Self::AlreadyUploaded => f.write_str("already_uploaded"),
+            Self::Refused => f.write_str("refused"),
+            Self::Unknown => f.write_str("unknown"),
+        }
+    }
+}
+impl ::std::str::FromStr for ReviewFileResultV1Outcome {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "stored" => Ok(Self::Stored),
+            "already_uploaded" => Ok(Self::AlreadyUploaded),
+            "refused" => Ok(Self::Refused),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for ReviewFileResultV1Outcome {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ReviewFileResultV1Outcome {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///`ReviewFileV1`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewFileV1 {
+    ///The file's text, unchanged: one OCRS review of at most 1,000,000 bytes.
+    pub content: ::std::string::String,
+    ///What the caller calls the file. Hub only sends it back.
+    pub name: ::std::string::String,
+}
+///`ReviewFilesResultV1`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ReviewFilesResultV1 {
+    ///One for each file, in the order sent.
+    pub results: ::std::vec::Vec<ReviewFileResultV1>,
+}
+///`ReviewFilesV1`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewFilesV1 {
+    pub files: ::std::vec::Vec<ReviewFileV1>,
+}
 ///A finding's kind. A `change` is a requested change.
 #[derive(
     ::serde::Deserialize,
@@ -2774,6 +2879,35 @@ pub struct ReviewTargetV1 {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub work_version_id: ::std::option::Option<::uuid::Uuid>,
 }
+///`ReviewUploadCollectionV1`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ReviewUploadCollectionV1 {
+    pub id: ::uuid::Uuid,
+    pub name: ::std::string::String,
+}
+///`ReviewUploadRemovedV1`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ReviewUploadRemovedV1 {
+    pub id: ::uuid::Uuid,
+    ///How many reviews were removed with it.
+    pub reviews: i64,
+}
+///One upload of reviews to a collection.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ReviewUploadV1 {
+    pub collection: ReviewUploadCollectionV1,
+    pub created_at: ::jiff::Timestamp,
+    pub id: ::uuid::Uuid,
+    ///How many reviews it stored.
+    pub reviews: i64,
+    pub uploaded_by_you: bool,
+}
+///`ReviewUploadsV1`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ReviewUploadsV1 {
+    ///The newest 200 uploads that stored a review, newest first.
+    pub uploads: ::std::vec::Vec<ReviewUploadV1>,
+}
 /**Where a submission stands. `ready_to_finalize` is the only state in
 which its metadata can be read, saved and finalized.*/
 #[derive(
@@ -2946,6 +3080,15 @@ pub struct TopicV1 {
 pub struct UploadV1 {
     pub expires_at: ::jiff::Timestamp,
     pub fields: ::std::collections::HashMap<::std::string::String, ::std::string::String>,
+    pub url: ::std::string::String,
+}
+///`UploadedReviewV1`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct UploadedReviewV1 {
+    pub id: ::uuid::Uuid,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub paper_title: ::std::option::Option<::std::string::String>,
+    ///Where the people named on the collection read it.
     pub url: ::std::string::String,
 }
 ///`UserV1`
