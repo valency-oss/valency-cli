@@ -19,7 +19,6 @@ use crate::next::Who;
 use crate::ui::Ui;
 
 const MAX_FILE_BYTES: u64 = 1_000_000;
-/// Windows tools often start a UTF-8 file with one, and Hub's JSON parser refuses it.
 const BYTE_ORDER_MARK: &[u8] = "\u{feff}".as_bytes();
 const CONTINUES: &str = "Hub stores each file once, so it continues where this run stopped.";
 
