@@ -1,4 +1,5 @@
 mod contract;
+mod review_uploads;
 mod scenario;
 mod smoke;
 
@@ -27,6 +28,7 @@ use scenario::Scenario;
 
 const MAX_REQUEST_BYTES: usize = 32 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const HUB_MAX_REVIEW_FILES_BYTES: usize = 2_500_000;
 
 struct HubState {
     contract: Contract,
@@ -326,11 +328,19 @@ impl HubState {
         }
 
         let routed = self.contract.route(method, path, headers, raw)?;
+        if routed.template == "/api/cli/v1/review-uploads/{upload_id}/reviews"
+            && raw.len() > HUB_MAX_REVIEW_FILES_BYTES
+        {
+            bail!("review files over Hub's request limit");
+        }
         let mut next = self.scenario.clone();
         let auth = headers
             .get(http::header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok());
-        let (status, reply) = if auth != Some("Bearer tok_fixture") {
+        let (status, reply) = if !matches!(
+            auth,
+            Some("Bearer tok_fixture" | review_uploads::NOT_APPROVED_TO_UPLOAD)
+        ) {
             if auth == Some("Bearer invalid") {
                 self.rejected_invalid_tokens += 1;
             }
