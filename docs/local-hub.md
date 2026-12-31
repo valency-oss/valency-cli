@@ -7,7 +7,7 @@ cargo build --locked
 cargo xtask local-hub --smoke target/debug/valency
 ```
 
-The smoke test runs a real binary in a temporary home and paper folder. It checks missing and rejected tokens, questions, dry run, upload, a review without a DOI, wait timeout and recovery, idempotent reply, edit, acknowledgment, undo, and deletion. It rejects deliberately invalid request and response bodies before starting. A mismatch fails the run.
+The smoke test runs a real binary in a temporary home and paper folder. It checks missing and rejected tokens, questions, dry run, upload, a review without a DOI, wait timeout and recovery, idempotent reply, edit, acknowledgment, undo, deletion, and review uploads. It rejects deliberately invalid request and response bodies before starting. A mismatch fails the run.
 
 ## Try an installed binary or give an agent a task
 
@@ -39,5 +39,7 @@ Give the participant the installed skill and the following brief.
 > responses done and verify the saved reply.
 
 With `--hold`, expect exit 75 on a one-second review wait. From the configured shell, run `curl --noproxy '*' -X POST "$VALENCY_HUB_URL/release"` and retry. Omit `--hold` for immediate delivery. Unset `VALENCY_TOKEN` for a local error or use `VALENCY_TOKEN=invalid` for HTTP 401.
+
+To try `valency reviews upload`, use collection `3e2d1c0b-9a8f-4e7d-8c6b-5a4f3e2d1c0b`. The fixture stores any JSON file that has `findings` and refuses the rest. Set `VALENCY_TOKEN=tok_not_approved` for an account that may not upload reviews.
 
 The fixture supports one new submission with `review_only`, one review, and one finding. It checks declared methods, parameters, JSON bodies, and statuses against the vendored OpenAPI document (`contract/cli_v1.openapi.json`). The separate multipart endpoint checks archive size and digest (32 MiB request limit). Unsupported workflows and stale writes fail as fixture violations. It does not parse the PDF, publish, implement every Hub rule, or simulate multiple users.

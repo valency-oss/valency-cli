@@ -10,7 +10,7 @@ All commands accept `--json` and `-h` (`--help`). The top-level `valency` comman
 | `-h`, `--help` | Print help text for the command. |
 | `-V`, `--version` | Print the `valency` version. Supported on the top-level `valency` command only. |
 
-Commands that operate on a paper folder (`init`, `authors`, `submit`, `status`, `versions`, `reviews`) accept an optional `[DIR]` argument at the end. When `DIR` is provided, `valency` runs as if started in `DIR`. File flags such as `--answers FILE`, `authors import FILE`, `reviews respond --body-file FILE` and `reviews respond --batch FILE` still resolve relative to your current working directory.
+Commands that operate on a paper folder (`init`, `authors`, `submit`, `status`, `versions`, and `reviews` except `reviews upload`) accept an optional `[DIR]` argument at the end. When `DIR` is provided, `valency` runs as if started in `DIR`. File flags such as `--answers FILE`, `authors import FILE`, `reviews respond --body-file FILE` and `reviews respond --batch FILE` still resolve relative to your current working directory.
 
 ---
 
@@ -201,7 +201,7 @@ The JSON object has `work_id` and a `versions` array. Each entry includes:
 
 ## `valency reviews`
 
-Wait for Valency's review of a paper, read and filter it, and send the researcher's responses.
+Wait for Valency's review of a paper, read and filter it, and send the researcher's responses. Or [upload reviews of your own](#reviews-upload) to a collection.
 
 ```sh
 valency reviews status  [DIR] [TARGET] [--request REQUEST_ID] [--wait DURATION]
@@ -214,6 +214,7 @@ valency reviews edit    [DIR] [TARGET] [--review REVIEW_ID --response RESPONSE_I
 valency reviews delete  [DIR] [TARGET] [--review REVIEW_ID --response RESPONSE_ID --if-revision REVISION] [--yes]
 valency reviews done    [DIR] [TARGET] [--seen-review REVIEW_ID]... [--yes]
 valency reviews done    [DIR] [TARGET] --undo [--yes]
+valency reviews upload  PATH... --collection ID_OR_URL
 ```
 
 ### Targets
@@ -225,7 +226,7 @@ valency reviews done    [DIR] [TARGET] --undo [--yes]
 | `--version <WORK_VERSION_ID>` | One exact version, identified by `target.work_version_id` when resolved. |
 | `--submission <SUBMISSION_ID>` | An upload. Reads follow it into the version it became once finalized; writes to a finalized upload fail with `review_target_moved`. |
 
-`EXACT_TARGET` is `--version` or `--submission`. Every write without a terminal needs one (`review_exact_target_required`), so a repeated command can't reach a newer draft.
+`EXACT_TARGET` is `--version` or `--submission`. Every response, or done mark, sent without a terminal needs one (`review_exact_target_required`), so a repeated command can't reach a newer draft.
 
 ### `reviews status` and `reviews show`
 
@@ -306,6 +307,54 @@ Exit codes: `2` for a missing flag (`review_input_required`), an input Hub won't
 | A post with `--response-id`, or a `--batch` entry | Run the same command again, unchanged (`retry: true`): the same response id replays the post instead of posting it twice. |
 | A post whose id was made up (`response_id_generated: true`) | Run it again with `--response-id` set to the error's `response_id`, the same target, `--review`, `--finding`, `--status` and reply (`retry: false`). Running it unchanged would make a new id and could post twice. |
 | An edit, delete or done mark | Read the target with `valency reviews show --json` first, and run the command again only if the change didn't land (`retry: false`). |
+
+### `reviews upload`
+
+Upload OCRS 0.9.3 reviews to one of your collections. Uploading reviews needs approval from Valency. To ask for access, email support@valency.io. You also need to be the collection's owner, a manager or an editor. Only the people named on the collection can read what you upload.
+
+```sh
+valency reviews upload review.json --collection https://hub.valency.io/saved/COLLECTION_ID
+valency reviews upload ./reviews --collection COLLECTION_ID
+```
+
+- **`PATH`** is a review file or a folder. A folder sends its own `.json` files in name order, without its subfolders or hidden files.
+- **`--collection`** is the collection's ID, or the address of its page: `/saved/ID`, or `/collections/ID` when it's published. An address that ends in a name, such as `/collections/reading-group`, has no ID in it.
+- **Each file** is one review, in UTF-8, of at most 1,000,000 bytes. It names its paper by arXiv ID, DOI or Valency ID, and the paper must be in the collection. Hub checks each file, and a refused file doesn't stop the others.
+
+One file prints the paper's title and the review's address:
+
+```text
+Uploaded the review of "On the retry storms of small services" to "Reading group".
+https://hub.valency.io/publish/review/W_6r533gdt_v1?view=uploaded
+
+Upload 8b1e6f0a-2c4d-4e8f-9a1b-3c5d7e9f1a2b stored 1 review. To take it back: valency reviews remove-upload 8b1e6f0a-2c4d-4e8f-9a1b-3c5d7e9f1a2b
+```
+
+Several files print the counts, then each refused file and why:
+
+```text
+2 uploaded, 0 already there, 1 refused
+  refused  reviews/bad.json   $.findings.weaknesses[0]: Not a valid OCRS 0.9.3 review: 'text' is a required property
+```
+
+| Exit | When |
+| --- | --- |
+| `0` | Every file is in the collection. |
+| `1` | At least one file was refused, which includes a file that can't be opened, or Hub refused the upload: `review_upload_not_granted`, `collection_edit_required` or `collection_not_found`. Hub checks these before any file is sent. Also when Hub can't be reached to start the upload, with `retry` true. |
+| `2` | A `PATH` doesn't exist, or a folder can't be read or has no `.json` files (`review_input_invalid`). |
+| `75` | Stopped partway, on Ctrl-C, or because Hub was rate limiting or couldn't be reached. Run the same command again. Hub stores a file once in a collection, so it continues where it stopped. The new run is a new upload with its own ID. |
+
+With `--json`, it prints one object:
+
+| Key | Value |
+| --- | --- |
+| `status`, `message` | `uploaded`, `some_refused` or `incomplete`. |
+| `upload_id`, `remove_command` | This run's upload, and the command that takes back what it stored. |
+| `collection` | `{"id", "name"}`. |
+| `counts` | `{"stored", "already_uploaded", "refused", "not_confirmed"}`. `not_confirmed` is a file that wasn't sent, or whose answer was lost. |
+| `files` | One for each file: `{"file", "outcome", "review", "error"}`. `outcome` is a key of `counts`. `review` is `{"id", "paper_title", "url"}` or `null`. `error` is `{"code", "message", "path"}` or `null`, where `path` is the place in the file. |
+| `stop` | `{"reason", "message"}` when `status` is `incomplete`, else `null`. |
+| `next`, `retry`, `who` | As for errors. `next` is `null` when there's nothing more to do. |
 
 ---
 
@@ -389,10 +438,10 @@ To check access, run `valency init --questions --json` in an empty folder. It wr
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Success. Submission finalized, unchanged, dry run passed, status read, or the review ready. |
+| `0` | Success. Submission finalized, unchanged, dry run passed, status read, the review ready, or every review uploaded. |
 | `1` | Failure. Check the error message or JSON `error.code`. |
 | `2` | Usage error. Covers invalid flags, `dir_invalid`, `paper_file_invalid`, `archive_empty`, `work_mismatch`, `duplicate_answer_invalid`, `versions_target_missing`, the `reviews` input errors (`review_target_missing`, `review_exact_target_required`, `review_input_required`, `review_input_invalid`, `review_selection_invalid`), and prompts that require a terminal (`not_a_terminal`, `valency_toml_exists`, `confirmation_needed`). |
-| `75` | Unfinished (`EX_TEMPFAIL`). Triggered by `--wait`, Ctrl-C, a Hub rate limit or outage, an unconfirmed review choice, a review write whose answer was lost, or an inline CLI update at a terminal. Follow `next` and `who`. Repeat unchanged only when `retry` is true. A lost reply may require reusing the returned response ID. |
+| `75` | Unfinished (`EX_TEMPFAIL`). Triggered by `--wait`, Ctrl-C, a Hub rate limit or outage, an unconfirmed review choice, a review write whose answer was lost, a review upload that stopped partway, or an inline CLI update at a terminal. Follow `next` and `who`. Repeat unchanged only when `retry` is true. A lost reply may require reusing the returned response ID. |
 | `141` | Downstream pipe closed early (for example when piped to `head`). |
 
 ## JSON error contract

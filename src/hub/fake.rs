@@ -95,7 +95,6 @@ macro_rules! routes {
 
         impl FakeHub {
             $(
-                #[allow(dead_code, reason = "a route comes before the command that scripts it")]
                 pub fn $script(self, replies: impl IntoIterator<Item = Result<$ty, routes!(@err $($err)?)>>) -> Self {
                     self.replies.borrow_mut().$route.extend(replies);
                     self

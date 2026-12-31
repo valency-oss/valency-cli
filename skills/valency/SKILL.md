@@ -1,6 +1,6 @@
 ---
 name: valency
-description: Valency Hub submission and review workflow with the valency CLI. Use to prepare paper details (license, authors, AI use), submit a new paper or version, or wait for, read, and respond to a Valency review.
+description: Valency Hub submission and review workflow with the valency CLI. Use to prepare paper details (license, authors, AI use), submit a new paper or version, wait for, read, and respond to a Valency review, or upload OCRS reviews to a Hub collection.
 license: MIT
 metadata:
   cli_version: "{{CLI_VERSION}}"
@@ -11,7 +11,7 @@ metadata:
 Gather the researcher's answers, then use `valency` to check and upload an unpublished draft.
 The researcher previews and publishes it on Hub. For Valency's review (wait, read, respond, mark
 done), read `references/reviews.md`. To revise and resubmit until a review finds nothing major, use the
-`valency-review-loop` skill.
+`valency-review-loop` skill. To upload reviews to a collection, read `references/uploads.md` instead.
 
 Read `valency <command> --help` before first use. `valency init --help` includes example answers.
 Use a non-interactive shell and `--json`. Follow `next` on failure. When `who` is `researcher`,
