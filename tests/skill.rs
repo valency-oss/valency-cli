@@ -5,6 +5,7 @@ use assert_cmd::Command;
 
 const SKILL_MD: &str = include_str!("../skills/valency/SKILL.md");
 const REVIEWS_MD: &str = include_str!("../skills/valency/references/reviews.md");
+const UPLOADS_MD: &str = include_str!("../skills/valency/references/uploads.md");
 const LOOP_MD: &str = include_str!("../skills/valency-review-loop/SKILL.md");
 
 fn stamped(skill_md: &str) -> String {
@@ -35,7 +36,11 @@ fn assert_installed(skills: &Path) {
         REVIEWS_MD
     );
     assert_eq!(count(&valency), 2, "only SKILL.md and references");
-    assert_eq!(count(&valency.join("references")), 1);
+    assert_eq!(
+        fs::read_to_string(valency.join("references").join("uploads.md")).unwrap(),
+        UPLOADS_MD
+    );
+    assert_eq!(count(&valency.join("references")), 2);
 
     let review_loop = skills.join("valency-review-loop");
     assert_eq!(
@@ -57,7 +62,7 @@ fn skill_prints_every_skill_with_the_version() {
     assert_eq!(
         stdout,
         format!(
-            "{}\n<!-- references/reviews.md -->\n\n{REVIEWS_MD}\n<!-- valency-review-loop/SKILL.md -->\n\n{}",
+            "{}\n<!-- references/reviews.md -->\n\n{REVIEWS_MD}\n<!-- references/uploads.md -->\n\n{UPLOADS_MD}\n<!-- valency-review-loop/SKILL.md -->\n\n{}",
             stamped(SKILL_MD),
             stamped(LOOP_MD)
         )
@@ -83,6 +88,7 @@ fn skill_json_is_one_object_with_every_skill() {
         serde_json::json!({ "files": {
             "SKILL.md": stamped(SKILL_MD),
             "references/reviews.md": REVIEWS_MD,
+            "references/uploads.md": UPLOADS_MD,
             "valency-review-loop/SKILL.md": stamped(LOOP_MD),
         } })
     );

@@ -21,6 +21,10 @@ const SKILLS: [Skill; 2] = [
                 "references/reviews.md",
                 include_str!("../../skills/valency/references/reviews.md"),
             ),
+            (
+                "references/uploads.md",
+                include_str!("../../skills/valency/references/uploads.md"),
+            ),
         ],
     },
     Skill {

@@ -7,6 +7,7 @@ mod request;
 mod respond;
 #[cfg(test)]
 mod tests;
+mod uploads;
 mod walk;
 
 use std::path::Path;
@@ -23,6 +24,7 @@ pub use request::{RequestOptions, request};
 pub use respond::{
     BodySource, ChangeOptions, DoneOptions, RespondOptions, delete, done, edit, respond,
 };
+pub use uploads::{UploadOptions, upload};
 
 use crate::cli::CliError;
 use crate::exit::Exit;

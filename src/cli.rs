@@ -13,7 +13,7 @@ use crate::commands;
 use crate::commands::init::{AnswersError, AnswersSource};
 use crate::exit::Exit;
 use crate::hub::error::{ApiError, DuplicateMatch, MatchRelationship, NoticeStatus, coded};
-use crate::hub::{Hub, HubError, UploadError, WorkId, WorkKey};
+use crate::hub::{CollectionId, Hub, HubError, UploadError, WorkId, WorkKey};
 use crate::next::{self, Next};
 use crate::output::{errln, outln};
 use crate::paper::{Choice, PaperError};
@@ -438,6 +438,36 @@ fn reviews_show_help() -> String {
     )
 }
 
+const UPLOAD_APPROVAL: &str =
+    "Uploading reviews needs approval from Valency. To ask for access, email support@valency.io.";
+
+fn reviews_upload_help() -> String {
+    format!(
+        "{UPLOAD_APPROVAL}\n\n\
+         Sends Hub OCRS 0.9.3 reviews of papers in one of your collections, where you are its \
+         owner, a manager or an editor. Only the people named on the collection can read them. \
+         Each file is one review of at most 1,000,000 bytes, and names its paper by arXiv id, DOI \
+         or Valency id. A folder sends its own .json files in name order, without its subfolders \
+         or hidden files.\n\n\
+         Hub answers for each file, and a refused file doesn't stop the others. Hub stores a file \
+         once in a collection, so the same command is safe to run again: after a stop it \
+         continues, as a new upload with its own id.\n\n\
+         With --json, prints one object: status (uploaded, some_refused or incomplete), message, \
+         upload_id, collection, remove_command, counts (stored, already_uploaded, refused, \
+         not_confirmed), files, stop, next, retry and who. Each of files has file, outcome (as in \
+         counts), review {{\"id\", \"paper_title\", \"url\"}} and error {{\"code\", \"message\", \
+         \"path\"}}, whose path is the place in the file.\n\n\
+         Exit 1: a file was refused, also one that can't be opened, or Hub refused the upload \
+         (review_upload_not_granted, \
+         collection_edit_required, collection_not_found).\n\
+         Exit 2: a PATH that doesn't exist, or a folder that can't be read or has no .json files \
+         (review_input_invalid).\n\
+         Exit 75: stopped partway, on Ctrl-C, or because Hub was rate limiting requests or \
+         couldn't be reached. Follow next; the same command continues it. When Hub can't be \
+         reached to start the upload, it exits 1 with retry true.\n{UPDATED_EXIT}"
+    )
+}
+
 const SKILL_INSTALL_HELP: &str = "\
 Installs two skills: valency, to submit a paper and answer its review, and valency-review-loop, to
 repeat that until nothing major is left. The curl and PowerShell installers, and valency upgrade,
@@ -636,6 +666,10 @@ pub enum Command {
 
 fn work_key(raw: &str) -> Result<WorkKey, String> {
     WorkKey::parse(raw)
+}
+
+fn collection_id(raw: &str) -> Result<CollectionId, String> {
+    CollectionId::parse(raw)
 }
 
 #[derive(Debug, Clone, clap::Args)]
@@ -911,6 +945,19 @@ pub enum ReviewsCommand {
         #[arg(value_name = "DIR")]
         dir: Option<PathBuf>,
     },
+
+    /// Upload OCRS reviews to one of your collections, from files or a folder of .json files.
+    /// Needs approval from Valency
+    #[command(after_help = reviews_upload_help())]
+    Upload {
+        /// A review file, or a folder of .json files
+        #[arg(value_name = "PATH", required = true)]
+        paths: Vec<PathBuf>,
+
+        /// The collection's id, or the address of its page on Hub
+        #[arg(long, value_name = "ID_OR_URL", value_parser = collection_id)]
+        collection: CollectionId,
+    },
 }
 
 impl ReviewsCommand {
@@ -923,6 +970,7 @@ impl ReviewsCommand {
             | Self::Edit { dir, .. }
             | Self::Delete { dir, .. }
             | Self::Done { dir, .. } => dir.as_deref(),
+            Self::Upload { .. } => None,
         }
     }
 
@@ -1958,6 +2006,14 @@ async fn reviews(command: ReviewsCommand, json: bool) -> Result<Exit, CliError> 
                 json,
             };
             commands::reviews::done(&hub, &ui, root, options, yes, ctrl_c()).await
+        }
+        ReviewsCommand::Upload { paths, collection } => {
+            let options = commands::reviews::UploadOptions {
+                paths,
+                collection,
+                json,
+            };
+            commands::reviews::upload(&hub, &ui, options, ctrl_c()).await
         }
     }
 }

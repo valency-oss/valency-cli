@@ -341,6 +341,40 @@ pub fn run_flow(server: &ServerHandle, binary: &Path) -> Result<()> {
         "expected counts.needs_response == 1 after delete, got {final_show}"
     );
 
+    review_uploads(&runner)
+}
+
+fn review_uploads(runner: &Runner) -> Result<()> {
+    let folder = runner.home.join("reviews");
+    fs::create_dir_all(&folder)?;
+    let good = folder.join("a.json");
+    fs::write(&good, r#"{"review_id": "r-1", "findings": {}}"#)?;
+    fs::write(folder.join("b.json"), r#"{"review_id": "r-2"}"#)?;
+    let folder = folder.to_str().context("a UTF-8 temp folder")?;
+    let good = good.to_str().context("a UTF-8 temp folder")?;
+    let page = "https://hub.valency.io/saved/3e2d1c0b-9a8f-4e7d-8c6b-5a4f3e2d1c0b";
+    let upload = |path, code, token| {
+        let args = ["reviews", "upload", path, "--collection", page];
+        runner.run(&args, code, Some(token), None)
+    };
+
+    let unapproved = upload(folder, 1, "tok_not_approved")?;
+    ensure!(
+        unapproved["error"]["code"] == "review_upload_not_granted",
+        "expected review_upload_not_granted, got {unapproved}"
+    );
+    let mixed = upload(folder, 1, "tok_fixture")?;
+    ensure!(
+        mixed["status"] == "some_refused"
+            && mixed["files"][0]["outcome"] == "stored"
+            && mixed["files"][1]["error"]["code"] == "invalid_ocrs",
+        "expected one stored and one refused file, got {mixed}"
+    );
+    let again = upload(good, 0, "tok_fixture")?;
+    ensure!(
+        again["files"][0]["outcome"] == "already_uploaded",
+        "expected the same file to be stored once, got {again}"
+    );
     Ok(())
 }
 
