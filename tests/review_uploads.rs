@@ -144,7 +144,7 @@ fn json_of(out: &Output) -> Value {
 
 #[tokio::test]
 async fn one_file_prints_its_papers_title_and_its_address() {
-    let hub = Fixture::new(&[("a.json", "{\n  \"é\": 1\n}\n")])
+    let hub = Fixture::new(&[("a.json", "\u{feff}{\n  \"é\": 1\n}\n")])
         .await
         .opens()
         .await
@@ -166,7 +166,7 @@ async fn one_file_prints_its_papers_title_and_its_address() {
     assert_eq!(
         requests[1].body_json::<Value>().unwrap(),
         json!({ "files": [{ "name": "a.json", "content": "{\n  \"é\": 1\n}\n" }] }),
-        "the file's own text, and its name without its folder"
+        "the file's own text without its byte-order mark, and its name without its folder"
     );
 
     let again = hub.upload(&["reviews/a.json"], false);

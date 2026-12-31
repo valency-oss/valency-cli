@@ -340,7 +340,7 @@ Several files print the counts, then each refused file and why:
 | Exit | When |
 | --- | --- |
 | `0` | Every file is in the collection. |
-| `1` | At least one file was refused, which includes a file that can't be opened, or Hub refused the upload: `review_upload_not_granted`, `collection_edit_required` or `collection_not_found`. Hub checks these before any file is sent. Also when Hub can't be reached to start the upload, with `retry` true. |
+| `1` | At least one file was refused, which includes a file that can't be opened, or Hub refused the upload: `review_upload_not_granted`, `collection_edit_required` or `collection_not_found`. Hub checks these before any file is sent. If one of them stops being true partway, `status` is `incomplete` and `retry` is false. Also when Hub can't be reached to start the upload, with `retry` true. |
 | `2` | A `PATH` doesn't exist, or a folder can't be read or has no `.json` files (`review_input_invalid`). |
 | `75` | Stopped partway, on Ctrl-C, or because Hub was rate limiting or couldn't be reached. Run the same command again. Hub stores a file once in a collection, so it continues where it stopped. The new run is a new upload with its own ID. |
 
